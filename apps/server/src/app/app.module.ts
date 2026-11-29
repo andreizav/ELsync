@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
+import { AgentsModule } from '../agents/agents.module.js';
 import { AiWorkerModule } from '../ai-worker/ai-worker.module.js';
 import { AlertsModule } from '../alerts/alerts.module.js';
 import { AuditModule } from '../audit/audit.service.js';
@@ -11,7 +12,9 @@ import { DevicesModule } from '../devices/devices.module.js';
 import { ElementsModule } from '../elements/elements.module.js';
 import { EngineModule } from '../engine/engine.module.js';
 import { GoogleIntegrationModule } from '../integrations/google/google.module.js';
+import { McpModule } from '../mcp/mcp.module.js';
 import { MemoryModule } from '../memory/memory.module.js';
+import { PreviewModule } from '../preview/preview.module.js';
 import { ProvidersModule } from '../providers/providers.module.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { RedisModule } from '../redis/redis.module.js';
@@ -48,6 +51,9 @@ import { HealthModule } from './health.module.js';
     GoogleIntegrationModule,
     TriggersModule,
     WorktreesModule,
+    PreviewModule,
+    McpModule,
+    AgentsModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ElsyncExceptionFilter }],
 })

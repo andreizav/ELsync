@@ -226,6 +226,14 @@ enum DedupStatus {
   @@map("dedup_status")
 }
 
+/// Тип токена доступа MCP (§10.3, T08b).
+enum McpTokenKind {
+  JOB
+  ELEMENT
+
+  @@map("mcp_token_kind")
+}
+
 // ── Tenant ──────────────────────────────────────────────────────────
 
 /// seed: id = 'local'
@@ -267,6 +275,7 @@ model Tenant {
   auditLogs          AuditLog[]
   chatThreads        ChatThread[]
   chatMessages       ChatMessage[]
+  mcpAccessTokens    McpAccessToken[]
 
   @@map("tenants")
 }
@@ -953,11 +962,36 @@ model AgentJob {
   userInputRequests UserInputRequest[]
   routines          Routine[]
   chatThreads       ChatThread[]
+  mcpAccessTokens   McpAccessToken[]
 
   @@index([tenantId])
   @@index([worktreeId])
   @@index([cliAgentId])
   @@map("agent_jobs")
+}
+
+/// Токены доступа MCP-шлюза (JOB на время запуска CLI или ELEMENT для внешнего подключения, §10.3).
+model McpAccessToken {
+  id              String       @id @default(uuid())
+  tenantId        String       @map("tenant_id")
+  kind            McpTokenKind
+  tokenHash       String       @unique @map("token_hash")
+  last4           String?
+  jobId           String?      @map("job_id")
+  elementKeys     String[]     @default([]) @map("element_keys")
+  label           String?
+  createdByUserId String?      @map("created_by_user_id")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  expiresAt       DateTime?    @map("expires_at")
+  revokedAt       DateTime?    @map("revoked_at")
+  lastUsedAt      DateTime?    @map("last_used_at")
+
+  tenant Tenant    @relation(fields: [tenantId], references: [id])
+  job    AgentJob? @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([jobId])
+  @@map("mcp_access_tokens")
 }
 
 model AgentMessage {

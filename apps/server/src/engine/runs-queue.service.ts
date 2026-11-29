@@ -18,6 +18,10 @@ import { RunExecutorService } from './run-executor.service.js';
 
 export const RUNS_QUEUE_NAME = 'runs';
 
+export function previewRunsPrefix(jobId: string): string {
+  return `preview:${jobId}`;
+}
+
 export const TRIGGER_BASE_PRIORITY: Record<TriggerType | 'alert_retry', number> = {
   MANUAL: 1,
   alert_retry: 2,
@@ -40,6 +44,7 @@ export interface RunJobData {
   runId: string;
   tenantId: string;
   routineId: string;
+  previewJobId?: string | null;
 }
 
 /**
@@ -47,11 +52,20 @@ export interface RunJobData {
  * Ожидающие запуски хранятся в PostgreSQL (`QUEUED`) и ставятся в BullMQ только при наличии
  * свободного слота (`active < routine.concurrency`) в порядке `(priority ASC, queuedAt ASC)`,
  * чтобы `manual` (1) всегда обгонял `cron` (10).
+ *
+ * В режиме `ELSYNC_MODE=preview` потребляет только префикс `preview:<jobId>` (§10.5);
+ * на основном сервере DEMO-запуски с активным превью маршрутизируются в `preview:<jobId>`.
  */
 @Injectable()
 export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RunsQueueService.name);
-  private readonly prefix = process.env['BULLMQ_PREFIX']?.trim() || 'elsync';
+  private readonly previewModeJobId =
+    process.env['ELSYNC_MODE']?.trim() === 'preview'
+      ? process.env['PREVIEW_JOB_ID']?.trim() || null
+      : null;
+  private readonly prefix =
+    process.env['BULLMQ_PREFIX']?.trim() ||
+    (this.previewModeJobId ? previewRunsPrefix(this.previewModeJobId) : 'elsync');
   private readonly engineConcurrency = Math.max(
     1,
     Number(process.env['ENGINE_CONCURRENCY'] ?? 4) || 4,
@@ -60,6 +74,7 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
   private worker: Worker<RunJobData> | null = null;
   private queueConn: Redis | null = null;
   private workerConn: Redis | null = null;
+  private readonly previewQueues = new Map<string, Queue<RunJobData>>();
   private readonly localActiveRuns = new Set<string>();
   private readonly routineChains = new Map<string, Promise<void>>();
 
@@ -112,6 +127,10 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
       await this.worker.close().catch(() => {});
       this.worker = null;
     }
+    for (const previewQueue of this.previewQueues.values()) {
+      await previewQueue.close().catch(() => {});
+    }
+    this.previewQueues.clear();
     if (this.queue) {
       await this.queue.close().catch(() => {});
       this.queue = null;
@@ -132,8 +151,13 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Ставит в BullMQ следующие по приоритету `QUEUED`-запуски рутины в пределах `routine.concurrency`.
+   * Если передан `previewJobId`, запуск отправляется в очередь превью (`preview:<jobId>:runs`).
    */
-  async dispatchRoutine(tenantId: string, routineId: string): Promise<void> {
+  async dispatchRoutine(
+    tenantId: string,
+    routineId: string,
+    previewJobId: string | null = null,
+  ): Promise<void> {
     if (!this.queue || !this.redis.isConfigured) {
       throw new ElsyncError(
         'QUEUE_UNAVAILABLE',
@@ -143,20 +167,49 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const prev = this.routineChains.get(routineId) ?? Promise.resolve();
+    const effectivePreviewJobId = this.previewModeJobId ?? previewJobId;
+    const chainKey = `${routineId}:${effectivePreviewJobId ?? 'main'}`;
+    const prev = this.routineChains.get(chainKey) ?? Promise.resolve();
     const next = prev
       .catch(() => {})
-      .then(() => this.dispatchRoutineSerialized(tenantId, routineId));
-    this.routineChains.set(routineId, next);
+      .then(() => this.dispatchRoutineSerialized(tenantId, routineId, effectivePreviewJobId));
+    this.routineChains.set(chainKey, next);
     await next;
   }
 
-  private async dispatchRoutineSerialized(tenantId: string, routineId: string): Promise<void> {
-    const queue = this.queue;
+  private getTargetQueue(effectivePreviewJobId: string | null): {
+    queue: Queue<RunJobData> | null;
+    prefix: string;
+  } {
+    if (this.previewModeJobId !== null || effectivePreviewJobId === null) {
+      return { queue: this.queue, prefix: this.prefix };
+    }
+    const prefix = previewRunsPrefix(effectivePreviewJobId);
+    let previewQueue = this.previewQueues.get(prefix);
+    if (!previewQueue && this.queueConn) {
+      previewQueue = new Queue<RunJobData>(RUNS_QUEUE_NAME, {
+        connection: this.queueConn,
+        prefix,
+        defaultJobOptions: {
+          removeOnComplete: 200,
+          removeOnFail: 200,
+        },
+      });
+      this.previewQueues.set(prefix, previewQueue);
+    }
+    return { queue: previewQueue ?? null, prefix };
+  }
+
+  private async dispatchRoutineSerialized(
+    tenantId: string,
+    routineId: string,
+    effectivePreviewJobId: string | null,
+  ): Promise<void> {
+    const { queue, prefix: effectivePrefix } = this.getTargetQueue(effectivePreviewJobId);
     const redisClient = this.redis.getClient();
     if (!queue || !redisClient) return;
 
-    const lockKey = `${this.prefix}:lock:routine:${routineId}`;
+    const lockKey = `${effectivePrefix}:lock:routine:${routineId}`;
     const lockToken = randomUUID();
     const acquired = await this.acquireLock(redisClient, lockKey, lockToken, 5_000, 3_000);
     if (!acquired) {
@@ -171,12 +224,13 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
       });
       if (!routine) return;
 
-      const dispatchedSetKey = `${this.prefix}:dispatched:${routineId}`;
+      const dispatchedSetKey = `${effectivePrefix}:dispatched:${routineId}`;
       const [activeDbRuns, dispatchedIds] = await Promise.all([
         this.prisma.run.findMany({
           where: {
             tenantId,
             routineId,
+            previewJobId: effectivePreviewJobId,
             status: { in: ['RUNNING', 'AWAITING_CONFIRM', 'PAUSED_ALERT'] },
           },
           select: { id: true },
@@ -192,6 +246,7 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
         where: {
           tenantId,
           routineId,
+          previewJobId: effectivePreviewJobId,
           status: 'QUEUED',
           id: { notIn: [...activeIds] },
         },
@@ -206,7 +261,12 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
         try {
           await queue.add(
             'execute-run',
-            { runId: candidate.id, tenantId, routineId },
+            {
+              runId: candidate.id,
+              tenantId,
+              routineId,
+              ...(effectivePreviewJobId !== null && { previewJobId: effectivePreviewJobId }),
+            },
             {
               jobId: `run-${candidate.id}-${Date.now()}`,
               priority: Math.max(1, candidate.priority),
@@ -233,7 +293,11 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
       if (redisClient) {
         await redisClient.srem(dispatchedSetKey, data.runId).catch(() => {});
       }
-      await this.dispatchRoutine(data.tenantId, data.routineId).catch((err: unknown) => {
+      await this.dispatchRoutine(
+        data.tenantId,
+        data.routineId,
+        this.previewModeJobId ?? data.previewJobId ?? null,
+      ).catch((err: unknown) => {
         this.logger.warn(`Ошибка повторного диспетчера ${data.routineId}: ${describeError(err)}`);
       });
     }

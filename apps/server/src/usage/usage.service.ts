@@ -17,7 +17,25 @@ import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { LlmGatewayService } from './llm-gateway.service.js';
+
+export interface RecordReportedUsageInput {
+  tenantId: string;
+  provider: ProviderType;
+  modelId: string;
+  source: string;
+  routineId?: string | null;
+  runId?: string | null;
+  agentJobId?: string | null;
+  nodeKey?: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  costUsd: number | null;
+  costSource: 'reported' | 'unknown';
+}
 
 @Injectable()
 export class UsageService {
@@ -25,6 +43,7 @@ export class UsageService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly llmGateway: LlmGatewayService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async listModelProfiles(tenantId: string): Promise<ModelProfile[]> {
@@ -245,6 +264,46 @@ export class UsageService {
       unknownCostCalls: total.unknownCostCalls,
       buckets,
     };
+  }
+
+  /**
+   * Фиксирует токены и стоимость из CLI (`costSource = 'reported'`, §11.3) и шлёт `usage.updated`.
+   */
+  async recordReportedUsage(input: RecordReportedUsageInput): Promise<{ id: string }> {
+    const cacheReadTokens = Math.max(0, Math.trunc(input.cacheReadTokens ?? 0));
+    const cacheWriteTokens = Math.max(0, Math.trunc(input.cacheWriteTokens ?? 0));
+    const inputTokens = Math.max(0, Math.trunc(input.inputTokens));
+    const outputTokens = Math.max(0, Math.trunc(input.outputTokens));
+
+    const row = await this.prisma.tokenUsage.create({
+      data: {
+        tenantId: input.tenantId,
+        provider: input.provider,
+        modelId: input.modelId,
+        source: input.source,
+        routineId: input.routineId ?? null,
+        runId: input.runId ?? null,
+        agentJobId: input.agentJobId ?? null,
+        nodeKey: input.nodeKey ?? null,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        costUsd: input.costUsd,
+        costSource: input.costSource,
+      },
+      select: { id: true },
+    });
+
+    this.realtime.publish(input.tenantId, 'usage.updated', {
+      provider: input.provider,
+      modelId: input.modelId,
+      inputTokens,
+      outputTokens,
+      costUsd: input.costUsd,
+    });
+
+    return row;
   }
 }
 

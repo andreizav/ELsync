@@ -27,9 +27,16 @@ export class RunRecoveryService implements OnApplicationBootstrap {
   }
 
   async recoverOrphanedRuns(): Promise<number> {
+    const isPreview = process.env['ELSYNC_MODE']?.trim() === 'preview';
+    const previewJobId = isPreview ? process.env['PREVIEW_JOB_ID']?.trim() || null : null;
+    if (isPreview && !previewJobId) return 0;
+
     const candidates = await this.prisma.run.findMany({
-      where: { status: { in: ['RUNNING', 'QUEUED'] } },
-      select: { id: true, tenantId: true, routineId: true, status: true },
+      where: {
+        status: { in: ['RUNNING', 'QUEUED'] },
+        previewJobId: isPreview ? previewJobId : null,
+      },
+      select: { id: true, tenantId: true, routineId: true, previewJobId: true, status: true },
     });
 
     const orphaned = candidates.filter((r) => !this.queue.isRunActiveLocally(r.id));
@@ -51,16 +58,20 @@ export class RunRecoveryService implements OnApplicationBootstrap {
       });
     });
 
-    const routines = new Map<string, { tenantId: string; routineId: string }>();
+    const routines = new Map<
+      string,
+      { tenantId: string; routineId: string; previewJobId: string | null }
+    >();
     for (const r of orphaned) {
-      routines.set(`${r.tenantId}:${r.routineId}`, {
+      routines.set(`${r.tenantId}:${r.routineId}:${r.previewJobId ?? 'main'}`, {
         tenantId: r.tenantId,
         routineId: r.routineId,
+        previewJobId: r.previewJobId,
       });
     }
 
-    for (const { tenantId, routineId } of routines.values()) {
-      await this.queue.dispatchRoutine(tenantId, routineId);
+    for (const { tenantId, routineId, previewJobId: runPreviewJobId } of routines.values()) {
+      await this.queue.dispatchRoutine(tenantId, routineId, runPreviewJobId);
     }
 
     this.logger.log(`Восстановлено запусков после рестарта: ${orphaned.length}`);

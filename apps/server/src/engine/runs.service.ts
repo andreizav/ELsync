@@ -55,9 +55,9 @@ export class RunsService {
       );
     }
 
-    const target = routine.status === 'DEMO' ? 'PREVIEW' : (body.target ?? 'MAIN');
+    const initialTarget = routine.status === 'DEMO' ? 'PREVIEW' : (body.target ?? 'MAIN');
     const versionId =
-      target === 'PREVIEW'
+      initialTarget === 'PREVIEW'
         ? (routine.draftVersionId ?? routine.publishedVersionId)
         : (routine.publishedVersionId ?? routine.draftVersionId);
     if (!versionId) {
@@ -68,6 +68,18 @@ export class RunsService {
         { status: 400 },
       );
     }
+
+    const version = await this.prisma.routineVersion.findFirst({
+      where: { id: versionId, tenantId },
+      select: { id: true, status: true },
+    });
+    const previewJobId = await this.resolveActivePreviewJobId(
+      tenantId,
+      routine,
+      version?.status ?? null,
+      initialTarget,
+    );
+    const target = previewJobId !== null ? 'PREVIEW' : initialTarget;
 
     const runId = randomUUID();
     const runOrigin: OriginContext = {
@@ -89,6 +101,7 @@ export class RunsService {
         routineVersionId: versionId,
         status: 'QUEUED',
         target,
+        previewJobId,
         triggerType: 'MANUAL',
         priority: computeRunPriority('MANUAL', routine.priority),
         origin: runOrigin as unknown as Prisma.InputJsonValue,
@@ -101,7 +114,7 @@ export class RunsService {
       actor: { userId },
       action: 'run.create',
       target: `run:${runId}`,
-      details: { routineId, target, triggerType: 'MANUAL' },
+      details: { routineId, target, triggerType: 'MANUAL', ...(previewJobId && { previewJobId }) },
     });
 
     this.realtime.publish(
@@ -111,9 +124,55 @@ export class RunsService {
       { routineId, runId },
     );
 
-    await this.queue.dispatchRoutine(tenantId, routineId);
+    await this.queue.dispatchRoutine(tenantId, routineId, previewJobId);
     const fresh = await this.prisma.run.findUnique({ where: { id: runId } });
     return toRunView(fresh ?? row);
+  }
+
+  private async resolveActivePreviewJobId(
+    tenantId: string,
+    routine: { id: string; worktreeJobId: string | null },
+    versionStatus: string | null,
+    target: 'MAIN' | 'PREVIEW',
+  ): Promise<string | null> {
+    if (process.env['ELSYNC_MODE']?.trim() === 'preview') {
+      return process.env['PREVIEW_JOB_ID']?.trim() || null;
+    }
+    if (target !== 'PREVIEW' && versionStatus !== 'DEMO') {
+      return null;
+    }
+
+    if (routine.worktreeJobId) {
+      const linkedJob = await this.prisma.agentJob.findFirst({
+        where: { id: routine.worktreeJobId, tenantId },
+        include: { worktree: { select: { previewPort: true, status: true } } },
+      });
+      if (
+        linkedJob?.worktree?.previewPort !== null &&
+        linkedJob?.worktree?.previewPort !== undefined &&
+        ['CREATING', 'ACTIVE', 'TESTING', 'READY'].includes(linkedJob.worktree.status)
+      ) {
+        return linkedJob.id;
+      }
+    }
+
+    const activeWorktree = await this.prisma.worktree.findFirst({
+      where: {
+        tenantId,
+        routineId: routine.id,
+        previewPort: { not: null },
+        status: { in: ['CREATING', 'ACTIVE', 'TESTING', 'READY'] },
+      },
+      include: {
+        agentJobs: {
+          where: { tenantId },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { id: true },
+        },
+      },
+    });
+    return activeWorktree?.agentJobs[0]?.id ?? null;
   }
 
   async list(tenantId: string, query: RunsQuery): Promise<RunView[]> {
@@ -226,7 +285,7 @@ export class RunsService {
       { runId, routineId: updated.routineId, status: 'ABORTED', target: updated.target },
       { routineId: updated.routineId, runId },
     );
-    await this.queue.dispatchRoutine(tenantId, updated.routineId);
+    await this.queue.dispatchRoutine(tenantId, updated.routineId, updated.previewJobId);
     return toRunView(updated);
   }
 
@@ -293,7 +352,7 @@ export class RunsService {
       });
     });
 
-    await this.queue.dispatchRoutine(tenantId, updatedRun.routineId);
+    await this.queue.dispatchRoutine(tenantId, updatedRun.routineId, updatedRun.previewJobId);
     return toRunView(updatedRun);
   }
 }

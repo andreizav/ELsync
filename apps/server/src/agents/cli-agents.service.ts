@@ -1,0 +1,321 @@
+import { execFile } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import type {
+  CliAgentCheckResult,
+  CliAgentView,
+  CliAuthMode,
+  PatchCliAgentRequest,
+} from '@elsync/shared';
+import { AuditService, type AuditActor } from '../audit/audit.service.js';
+import { ElsyncError } from '../common/elsync-error.js';
+import { describeError } from '../common/timeout.js';
+import { PrismaService } from '../database/prisma.service.js';
+import type { CliAgent, CliAgentType } from '../generated/prisma/client.js';
+import {
+  SECRET_META_SELECT,
+  toSecretMeta,
+  type SecretMetaRow,
+} from '../secrets/secrets.service.js';
+import { SecretScrubber } from '../security/secret-scrubber.js';
+
+const execFileAsync = promisify(execFile);
+
+export const CLI_VERSION_EXEC = Symbol('CLI_VERSION_EXEC');
+
+export type CliVersionExecutor = (
+  binPath: string,
+  args: readonly string[],
+  options: { env: NodeJS.ProcessEnv; timeout: number },
+) => Promise<{ stdout: string; stderr: string }>;
+
+type CliAgentWithSecret = CliAgent & { secret: SecretMetaRow | null };
+
+const CLI_AGENT_INCLUDE = {
+  secret: { select: SECRET_META_SELECT },
+} as const;
+
+const VERSION_CHECK_TIMEOUT_MS = 10_000;
+
+/**
+ * Ищет исполняемый файл `claude` на `PATH` без запуска оболочки.
+ */
+export function discoverClaudeBinary(
+  pathEnv: string | undefined = process.env['PATH'],
+): string | null {
+  if (!pathEnv) return null;
+  for (const dir of pathEnv.split(path.delimiter)) {
+    const trimmed = dir.trim();
+    if (!trimmed) continue;
+    const candidate = path.join(trimmed, 'claude');
+    try {
+      accessSync(candidate, constants.X_OK);
+      if (statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Переходим к следующему каталогу PATH
+    }
+  }
+  return null;
+}
+
+export function extractCliVersion(output: string): string | null {
+  const cleaned = output.trim();
+  if (!cleaned) return null;
+  const semverMatch = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(cleaned);
+  if (semverMatch?.[1]) return semverMatch[1];
+  const firstLine = cleaned.split(/\r?\n/)[0]?.trim();
+  return firstLine || null;
+}
+
+export function toCliAgentView(row: CliAgentWithSecret): CliAgentView {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    type: row.type,
+    binPath: row.binPath,
+    version: row.version,
+    isDefault: row.isDefault,
+    authMode: row.authMode === 'api_key' ? 'api_key' : 'subscription_login',
+    secretId: row.secretId,
+    secret: row.secret ? toSecretMeta(row.secret) : null,
+    lastCheckAt: row.lastCheckAt?.toISOString() ?? null,
+    lastCheckOk: row.lastCheckOk,
+    lastCheckOutput: row.lastCheckOutput,
+  };
+}
+
+/**
+ * Управление CLI-агентами (`Claude Code`, `Gemini CLI`, §8.2, §10.2, T08b):
+ * обнаружение `claude` на PATH, проверка `--version`, настройка `binPath` / `authMode` / `isDefault`.
+ */
+@Injectable()
+export class CliAgentsService {
+  private readonly execVersion: CliVersionExecutor;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    @Optional() @Inject(CLI_VERSION_EXEC) execVersion?: CliVersionExecutor | null,
+  ) {
+    this.execVersion =
+      execVersion ??
+      ((binPath, args, options) =>
+        execFileAsync(binPath, [...args], {
+          env: options.env,
+          timeout: options.timeout,
+          maxBuffer: 1024 * 1024,
+        }));
+  }
+
+  async ensureClaudeDiscovered(tenantId: string): Promise<void> {
+    const existing = await this.prisma.cliAgent.findFirst({
+      where: { tenantId, type: 'CLAUDE_CLI' },
+      select: { id: true },
+    });
+    if (existing) return;
+
+    const discovered = discoverClaudeBinary();
+    if (!discovered) return;
+
+    const hasDefault =
+      (await this.prisma.cliAgent.count({ where: { tenantId, isDefault: true } })) > 0;
+
+    await this.prisma.cliAgent.create({
+      data: {
+        tenantId,
+        type: 'CLAUDE_CLI',
+        binPath: discovered,
+        isDefault: !hasDefault,
+        authMode: 'subscription_login',
+      },
+    });
+  }
+
+  async list(tenantId: string): Promise<CliAgentView[]> {
+    await this.ensureClaudeDiscovered(tenantId);
+    const rows = await this.prisma.cliAgent.findMany({
+      where: { tenantId },
+      include: CLI_AGENT_INCLUDE,
+      orderBy: [{ isDefault: 'desc' }, { type: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map(toCliAgentView);
+  }
+
+  async check(tenantId: string, id: string, actor: AuditActor): Promise<CliAgentCheckResult> {
+    const row = await this.prisma.cliAgent.findFirst({
+      where: { id, tenantId },
+    });
+    if (!row) {
+      throw new ElsyncError('CLI_AGENT_NOT_FOUND', 'CLI-агент не найден', { id }, { status: 404 });
+    }
+
+    const safeEnv: NodeJS.ProcessEnv = {
+      PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
+      HOME: process.env['ELSYNC_CLAUDE_HOME']?.trim() || homedir(),
+    };
+
+    const checkedAt = new Date();
+    let ok = false;
+    let output: string | null = null;
+    let version: string | null = null;
+
+    try {
+      const res = await this.execVersion(row.binPath, ['--version'], {
+        env: safeEnv,
+        timeout: VERSION_CHECK_TIMEOUT_MS,
+      });
+      const combined = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
+      output = combined ? SecretScrubber.scrubString(combined).slice(0, 2000) : null;
+      version = output ? extractCliVersion(output) : null;
+      ok = true;
+    } catch (error) {
+      const errObj = error as { stdout?: unknown; stderr?: unknown };
+      const stderr = typeof errObj.stderr === 'string' ? errObj.stderr : '';
+      const stdout = typeof errObj.stdout === 'string' ? errObj.stdout : '';
+      const combined = `${stdout}\n${stderr}\n${describeError(error)}`.trim();
+      output = SecretScrubber.scrubString(combined).slice(0, 2000);
+      ok = false;
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.cliAgent.update({
+        where: { id: row.id },
+        data: {
+          version: ok ? version : row.version,
+          lastCheckAt: checkedAt,
+          lastCheckOk: ok,
+          lastCheckOutput: output,
+        },
+        include: CLI_AGENT_INCLUDE,
+      });
+      await this.audit.record(
+        {
+          tenantId,
+          actor,
+          action: 'cli_agent.check',
+          target: `cli_agent:${row.id}`,
+          details: { type: row.type, ok, ...(version && { version }) },
+        },
+        tx,
+      );
+      return saved;
+    });
+
+    return {
+      ok,
+      checkedAt: checkedAt.toISOString(),
+      version: updated.version,
+      output,
+      agent: toCliAgentView(updated),
+    };
+  }
+
+  async patch(
+    tenantId: string,
+    id: string,
+    body: PatchCliAgentRequest,
+    actor: AuditActor,
+  ): Promise<CliAgentView> {
+    const existing = await this.prisma.cliAgent.findFirst({ where: { id, tenantId } });
+    if (!existing) {
+      throw new ElsyncError('CLI_AGENT_NOT_FOUND', 'CLI-агент не найден', { id }, { status: 404 });
+    }
+
+    if (body.secretId !== undefined && body.secretId !== null) {
+      const secret = await this.prisma.secret.findFirst({
+        where: { id: body.secretId, tenantId },
+        select: { id: true },
+      });
+      if (!secret) {
+        throw new ElsyncError(
+          'SECRET_NOT_FOUND',
+          'Секрет для CLI-агента не найден',
+          { secretId: body.secretId },
+          { status: 404 },
+        );
+      }
+    }
+
+    const binPathChanged = body.binPath !== undefined && body.binPath !== existing.binPath;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (body.isDefault === true) {
+        await tx.cliAgent.updateMany({
+          where: { tenantId, id: { not: id } },
+          data: { isDefault: false },
+        });
+      }
+
+      const nextAuthMode: CliAuthMode =
+        body.authMode ?? (existing.authMode === 'api_key' ? 'api_key' : 'subscription_login');
+
+      const row = await tx.cliAgent.update({
+        where: { id },
+        data: {
+          ...(body.isDefault !== undefined && { isDefault: body.isDefault }),
+          ...(body.binPath !== undefined && { binPath: body.binPath }),
+          ...(body.authMode !== undefined && { authMode: nextAuthMode }),
+          ...(body.secretId !== undefined && { secretId: body.secretId }),
+          ...(binPathChanged && {
+            version: null,
+            lastCheckAt: null,
+            lastCheckOk: null,
+            lastCheckOutput: null,
+          }),
+        },
+        include: CLI_AGENT_INCLUDE,
+      });
+
+      await this.audit.record(
+        {
+          tenantId,
+          actor,
+          action: 'cli_agent.update',
+          target: `cli_agent:${id}`,
+          details: {
+            fields: Object.keys(body).filter(
+              (k) => body[k as keyof PatchCliAgentRequest] !== undefined,
+            ),
+          },
+        },
+        tx,
+      );
+
+      return row;
+    });
+
+    return toCliAgentView(updated);
+  }
+
+  async resolveForJob(tenantId: string, agentKind: 'claude_cli' | 'gemini_cli'): Promise<CliAgent> {
+    if (agentKind === 'claude_cli') {
+      await this.ensureClaudeDiscovered(tenantId);
+    }
+
+    const type: CliAgentType = agentKind === 'gemini_cli' ? 'GEMINI_CLI' : 'CLAUDE_CLI';
+    const existing = await this.prisma.cliAgent.findFirst({
+      where: { tenantId, type },
+      orderBy: [{ isDefault: 'desc' }, { id: 'asc' }],
+    });
+    if (existing) return existing;
+
+    const binPath = agentKind === 'gemini_cli' ? 'gemini' : (discoverClaudeBinary() ?? 'claude');
+    const hasDefault =
+      (await this.prisma.cliAgent.count({ where: { tenantId, isDefault: true } })) > 0;
+
+    return this.prisma.cliAgent.create({
+      data: {
+        tenantId,
+        type,
+        binPath,
+        isDefault: type === 'CLAUDE_CLI' && !hasDefault,
+        authMode: 'subscription_login',
+      },
+    });
+  }
+}

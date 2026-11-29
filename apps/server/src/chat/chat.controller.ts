@@ -81,6 +81,6 @@ export class ChatController {
     @Param('id', idPipe) id: string,
     @Body(new ZodValidationPipe(PostChatMessageRequestSchema)) body: PostChatMessageRequest,
   ): Promise<PostChatMessageResponse> {
-    return this.chat.postMessage(origin.tenantId, id, body);
+    return this.chat.postMessage(origin.tenantId, id, body, { userId: origin.userId });
   }
 }

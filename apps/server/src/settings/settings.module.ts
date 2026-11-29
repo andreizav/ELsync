@@ -40,5 +40,9 @@ export class SettingsController {
   }
 }
 
-@Module({ controllers: [SettingsController], providers: [SettingsService] })
+@Module({
+  controllers: [SettingsController],
+  providers: [SettingsService],
+  exports: [SettingsService],
+})
 export class SettingsModule {}
