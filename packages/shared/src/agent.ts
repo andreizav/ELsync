@@ -237,6 +237,8 @@ export const WorktreeDiffSchema = z.strictObject({
   branch: z.string().min(1),
   baseCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
   headCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
+  /** На сколько коммитов ветка worktree отстаёт от `main` (§10.4, §18). */
+  behindMainCount: z.int().nonnegative().optional(),
   files: z.array(DiffFileSchema),
   patch: z.string().optional(),
   truncated: z.boolean(),
@@ -297,6 +299,16 @@ export const PublishAgentJobResponseSchema = z.strictObject({
   skillPath: z.string().optional(),
 });
 export type PublishAgentJobResponse = z.infer<typeof PublishAgentJobResponseSchema>;
+
+export const RebaseAgentJobResponseSchema = z.strictObject({
+  jobId: IdSchema,
+  branch: z.string().min(1),
+  baseCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
+  headCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
+  behindMainCount: z.int().nonnegative(),
+  gates: AgentGatesResultSchema,
+});
+export type RebaseAgentJobResponse = z.infer<typeof RebaseAgentJobResponseSchema>;
 
 // ── REST запросы задач, CLI-агенты и превью (T08b) ──────────────────
 

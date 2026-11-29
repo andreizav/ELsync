@@ -249,12 +249,38 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
               }
             </li>
           } @empty {
-            <li class="py-6 text-center text-xs text-[var(--el-text-muted)]">
-              {{ 'CHAT.EMPTY_MESSAGES' | translate }}
+            @if (!pendingUserText()) {
+              <li class="py-6 text-center text-xs text-[var(--el-text-muted)]">
+                {{ 'CHAT.EMPTY_MESSAGES' | translate }}
+              </li>
+            }
+          }
+          @if (pendingUserText(); as pending) {
+            <li
+              class="rounded-[var(--el-radius)] border border-[var(--el-accent)] bg-[rgba(47,129,247,0.1)] p-3 text-xs opacity-80"
+              data-testid="chat-pending-user"
+            >
+              <div
+                class="mb-1 flex items-center justify-between text-[11px] text-[var(--el-text-muted)]"
+              >
+                <span class="font-semibold uppercase">user</span>
+                <span>{{ 'COMMON.LOADING' | translate }}</span>
+              </div>
+              <p class="whitespace-pre-wrap text-[var(--el-text)]">{{ pending }}</p>
             </li>
           }
         </ul>
       </div>
+
+      @if (errorText(); as errorMsg) {
+        <p
+          class="border-t border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-3 py-1.5 text-xs text-[var(--el-danger)]"
+          role="alert"
+          data-testid="chat-error"
+        >
+          {{ errorMsg }}
+        </p>
+      }
 
       <form class="border-t border-[var(--el-border)] p-3" (ngSubmit)="submitMessage()">
         <label for="chat-composer-input" class="visually-hidden">
@@ -309,6 +335,8 @@ export class ChatPanelComponent {
   readonly messages = signal<ChatMessage[]>([]);
   readonly draftText = signal('');
   readonly sending = signal(false);
+  readonly pendingUserText = signal<string | null>(null);
+  readonly errorText = signal<string | null>(null);
 
   private inputMode: 'text' | 'voice' = 'text';
   private lastCompositionEndAt: number | null = null;
@@ -482,6 +510,9 @@ export class ChatPanelComponent {
     if (!text || !target || this.sending()) return;
 
     this.sending.set(true);
+    this.errorText.set(null);
+    this.pendingUserText.set(text);
+    this.draftText.set('');
     try {
       let currentThread = this.thread();
       if (!currentThread) {
@@ -499,19 +530,20 @@ export class ChatPanelComponent {
         text,
         inputMode: this.inputMode,
       });
+      this.pendingUserText.set(null);
       this.appendMessageUnique(response.message);
       if (response.reply) {
         this.appendMessageUnique(response.reply);
       }
       // FILE_WRITE: сообщение поставило задачу CHAT_FILE_WRITE — подписываемся на её ленту и публикацию.
       if (response.jobId) void this.jobSession.open(response.jobId);
-      this.draftText.set('');
       this.inputMode = 'text';
     } catch (error) {
-      this.store.notify(
-        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
-        'error',
-      );
+      this.pendingUserText.set(null);
+      this.draftText.set(text);
+      const msg = apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC'));
+      this.errorText.set(msg);
+      this.store.notify(msg, 'error');
     } finally {
       this.sending.set(false);
     }
@@ -539,8 +571,8 @@ export class ChatPanelComponent {
       if (this.thread()?.id === threadId) {
         this.messages.set(list);
       }
-    } catch {
-      // ошибки загрузки сообщений игнорируются в скелете
+    } catch (error) {
+      this.errorText.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
     }
   }
 

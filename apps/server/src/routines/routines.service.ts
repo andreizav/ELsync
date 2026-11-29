@@ -263,8 +263,10 @@ export class RoutinesService {
     actor: AuditActor,
     options: { status?: 'DRAFT' | 'DEMO'; gitBranch?: string | null } = {},
   ): Promise<RoutineVersionView> {
-    const validated = await this.validator.validate(tenantId, rawGraph);
     const targetStatus = options.status ?? 'DRAFT';
+    const validated = await this.validator.validate(tenantId, rawGraph, {
+      mode: targetStatus === 'DRAFT' ? 'draft' : 'strict',
+    });
 
     const { versionRow, routineRow } = await this.prisma.$transaction(async (tx) => {
       const routine = await tx.routine.findFirst({ where: { id: routineId, tenantId } });
@@ -409,6 +411,7 @@ export class RoutinesService {
           { status: 404 },
         );
       }
+      await this.validator.validate(tenantId, target.graph, { mode: 'strict' });
 
       const [nextNodes, nextTriggers] = await Promise.all([
         tx.nodeInstance.findMany({

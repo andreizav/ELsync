@@ -3,12 +3,17 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
+  inject,
   input,
   linkedSignal,
   output,
+  signal,
 } from '@angular/core';
-import type { JsonSchema } from '@elsync/shared';
+import type { GoogleAccountView, JsonSchema } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
+import { ApiService } from '../../core/api.service';
+import { FolderBrowserComponent } from '../agent-job/folder-browser.component';
 
 export type ConfigFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'enum' | 'json';
 
@@ -112,7 +117,7 @@ export function buildConfig(
 /** Форма настроек узла из `configSchema` элемента (§14.2); редактируемая только у DRAFT-рутины. */
 @Component({
   selector: 'els-node-config-form',
-  imports: [JsonPipe, TranslatePipe],
+  imports: [JsonPipe, TranslatePipe, FolderBrowserComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (fields().length === 0) {
@@ -172,14 +177,55 @@ export function buildConfig(
                 ></textarea>
               }
               @default {
-                <input
-                  class="els-input"
-                  [attr.data-testid]="'config-' + field.key"
-                  [type]="field.type === 'string' ? 'text' : 'number'"
-                  [readOnly]="!editable()"
-                  [value]="draft()[field.key]"
-                  (input)="setValue(field.key, $any($event.target).value)"
-                />
+                @if (editable() && field.key === 'accountId') {
+                  @if (googleAccounts().length > 0) {
+                    <select
+                      class="els-input mb-1"
+                      data-testid="account-id-select"
+                      [value]="draft()[field.key]"
+                      (change)="setValue(field.key, $any($event.target).value)"
+                    >
+                      <option value="">{{ 'CANVAS.SELECT_GOOGLE_ACCOUNT' | translate }}</option>
+                      @for (acc of googleAccounts(); track acc.id) {
+                        <option
+                          [value]="'google:' + acc.accountEmail"
+                          [selected]="draft()[field.key] === 'google:' + acc.accountEmail"
+                        >
+                          {{ acc.accountEmail }}
+                        </option>
+                      }
+                    </select>
+                  } @else {
+                    <span class="text-[11px] text-[var(--el-text-muted)]">
+                      {{ 'CANVAS.NO_GOOGLE_ACCOUNTS_HINT' | translate }}
+                    </span>
+                  }
+                }
+                <div class="flex gap-1">
+                  <input
+                    class="els-input min-w-0 flex-1"
+                    [attr.data-testid]="'config-' + field.key"
+                    [type]="field.type === 'string' ? 'text' : 'number'"
+                    [readOnly]="!editable()"
+                    [value]="draft()[field.key]"
+                    (input)="setValue(field.key, $any($event.target).value)"
+                  />
+                  @if (editable() && field.key === 'path') {
+                    <button
+                      type="button"
+                      class="els-btn shrink-0"
+                      data-testid="toggle-folder-picker"
+                      (click)="toggleFolderPicker(field.key)"
+                    >
+                      📁
+                    </button>
+                  }
+                </div>
+                @if (editable() && folderPickerFor() === field.key) {
+                  <div class="mt-1">
+                    <els-folder-browser (picked)="pickFolder(field.key, $event.path)" />
+                  </div>
+                }
               }
             }
             @if (field.description) {
@@ -206,10 +252,16 @@ export function buildConfig(
   `,
 })
 export class NodeConfigFormComponent {
+  private readonly api = inject(ApiService, { optional: true });
+
   readonly schema = input<JsonSchema | null>(null);
   readonly config = input<unknown>({});
   readonly editable = input(false);
   readonly save = output<Record<string, unknown>>();
+
+  readonly folderPickerFor = signal<string | null>(null);
+  readonly googleAccounts = signal<GoogleAccountView[]>([]);
+  private accountsLoaded = false;
 
   readonly fields = computed(() => configFields(this.schema()));
   readonly draft = linkedSignal<Record<string, DraftValue>>(() => {
@@ -221,6 +273,32 @@ export class NodeConfigFormComponent {
     this.config();
     return [];
   });
+
+  constructor() {
+    effect(() => {
+      if (
+        !this.accountsLoaded &&
+        this.editable() &&
+        this.fields().some((f) => f.key === 'accountId') &&
+        this.api
+      ) {
+        this.accountsLoaded = true;
+        void this.api
+          .listGoogleAccounts()
+          .then((list) => this.googleAccounts.set(list))
+          .catch(() => []);
+      }
+    });
+  }
+
+  toggleFolderPicker(key: string): void {
+    this.folderPickerFor.update((cur) => (cur === key ? null : key));
+  }
+
+  pickFolder(key: string, pickedPath: string): void {
+    this.setValue(key, pickedPath);
+    this.folderPickerFor.set(null);
+  }
 
   setValue(key: string, value: DraftValue): void {
     this.draft.update((d) => ({ ...d, [key]: value }));

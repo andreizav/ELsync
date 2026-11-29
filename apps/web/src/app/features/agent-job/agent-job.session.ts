@@ -48,7 +48,7 @@ export class AgentJobSession {
   readonly diff = signal<WorktreeDiff | null>(null);
   readonly publishStages = signal<PublishStageEvent[]>([]);
   readonly previewUrl = signal<string | null>(null);
-  readonly busy = signal<'gates' | 'publish' | 'discard' | 'send' | null>(null);
+  readonly busy = signal<'gates' | 'rebase' | 'publish' | 'discard' | 'send' | null>(null);
   readonly error = signal<string | null>(null);
 
   readonly status = computed(() => this.job()?.status ?? null);
@@ -130,6 +130,9 @@ export class AgentJobSession {
       this.job.set(job);
       for (const message of messages) this.appendMessage(message);
       for (const request of requests) this.upsertRequest(request);
+      if (job.status === 'READY_FOR_REVIEW' && job.worktreeId) {
+        void this.loadDiff();
+      }
     } catch (error) {
       this.error.set(errorText(error));
     }
@@ -190,6 +193,16 @@ export class AgentJobSession {
     });
   }
 
+  async rebase(): Promise<boolean> {
+    const jobId = this.jobId;
+    if (!jobId) return false;
+    return this.run('rebase', async () => {
+      const res = await this.api.rebaseJob(jobId);
+      this.gates.set(res.gates);
+      this.diff.set(await this.api.getJobDiff(jobId));
+    });
+  }
+
   async loadDiff(): Promise<void> {
     if (!this.jobId) return;
     try {
@@ -219,7 +232,7 @@ export class AgentJobSession {
   }
 
   private async run(
-    kind: 'gates' | 'publish' | 'discard' | 'send' | null,
+    kind: 'gates' | 'rebase' | 'publish' | 'discard' | 'send' | null,
     action: () => Promise<void>,
   ): Promise<boolean> {
     if (kind) this.busy.set(kind);

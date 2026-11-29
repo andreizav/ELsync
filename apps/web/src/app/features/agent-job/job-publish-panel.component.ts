@@ -34,6 +34,25 @@ const PUBLISH_STAGES: readonly PublishStage[] = [
         >
           {{ (session.busy() === 'gates' ? 'JOB.GATES_RUNNING' : 'JOB.RUN_GATES') | translate }}
         </button>
+        @if ((session.diff()?.behindMainCount ?? 0) > 0) {
+          <span
+            class="rounded border border-[var(--el-demo)] px-2 py-0.5 text-[11px] text-[var(--el-demo)]"
+            data-testid="behind-main-badge"
+          >
+            {{ 'JOB.BEHIND_MAIN' | translate: { count: session.diff()?.behindMainCount ?? 0 } }}
+          </span>
+          <button
+            type="button"
+            class="els-btn"
+            data-testid="rebase-from-main"
+            [disabled]="busy()"
+            (click)="session.rebase()"
+          >
+            {{
+              (session.busy() === 'rebase' ? 'JOB.REBASING' : 'JOB.REBASE_FROM_MAIN') | translate
+            }}
+          </button>
+        }
         <button
           type="button"
           class="els-btn-primary"

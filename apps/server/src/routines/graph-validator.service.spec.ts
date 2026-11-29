@@ -242,4 +242,32 @@ describe('GraphValidatorService', () => {
       'GRAPH_TRIGGER_INVALID',
     );
   });
+
+  it('в режиме draft разрешает пустую конфигурацию и несвязанный узел, сохраняя проверку циклов и совместимости', async () => {
+    const res = await validator.validate(
+      'local',
+      {
+        schemaVersion: 1,
+        nodes: [node(SRC_ID, 'test.source', {}), node(MANIP_ID, 'test.manip', {})],
+        edges: [],
+        triggers: [],
+      },
+      { mode: 'draft' },
+    );
+    expect(res.topologicalOrder).toEqual([SRC_ID, MANIP_ID]);
+
+    await expectErrorCode(
+      validator.validate(
+        'local',
+        {
+          schemaVersion: 1,
+          nodes: [node(SRC_ID, 'test.source', {}), node(DST1_ID, 'test.image.receiver', {})],
+          edges: [{ id: EDGE1, from: SRC_ID, to: DST1_ID }],
+          triggers: [],
+        },
+        { mode: 'draft' },
+      ),
+      'GRAPH_KIND_MISMATCH',
+    );
+  });
 });

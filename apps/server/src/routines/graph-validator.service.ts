@@ -40,7 +40,12 @@ export class GraphValidatorService {
     private readonly registry: ElementRegistry,
   ) {}
 
-  async validate(tenantId: string, rawGraph: unknown): Promise<ValidatedRoutineGraph> {
+  async validate(
+    tenantId: string,
+    rawGraph: unknown,
+    options: { mode?: 'draft' | 'strict' } = {},
+  ): Promise<ValidatedRoutineGraph> {
+    const mode = options.mode ?? 'strict';
     const parsed = RoutineGraphSchema.safeParse(rawGraph);
     if (!parsed.success) {
       throw new ElsyncError(
@@ -77,11 +82,28 @@ export class GraphValidatorService {
         );
       }
       const catalogItem = this.registry.toCatalogItem(def);
-      const validatedConfig = this.registry.validateConfig(
-        catalogItem.manifest,
-        node.config,
-        'GRAPH_NODE_CONFIG_INVALID',
-      );
+      let validatedConfig: unknown;
+      if (mode === 'strict') {
+        validatedConfig = this.registry.validateConfig(
+          catalogItem.manifest,
+          node.config,
+          'GRAPH_NODE_CONFIG_INVALID',
+        );
+      } else {
+        try {
+          validatedConfig = this.registry.validateConfig(
+            catalogItem.manifest,
+            node.config,
+            'GRAPH_NODE_CONFIG_INVALID',
+          );
+        } catch {
+          // В черновике (DRAFT) разрешаем положить узел на холст с пустой или неполной конфигурацией.
+          validatedConfig =
+            typeof node.config === 'object' && node.config !== null && !Array.isArray(node.config)
+              ? node.config
+              : {};
+        }
+      }
       nodesByKey.set(node.id, {
         elementDefinitionId: def.id,
         manifest: catalogItem.manifest,
@@ -156,7 +178,7 @@ export class GraphValidatorService {
           { status: 400 },
         );
       }
-      if (meta.manifest.kind !== 'SOURCE' && inDeg === 0) {
+      if (mode === 'strict' && meta.manifest.kind !== 'SOURCE' && inDeg === 0) {
         throw new ElsyncError(
           'GRAPH_TOPOLOGY_INVALID',
           `Узел ${node.label} (${meta.manifest.kind}) должен быть связан с источником`,

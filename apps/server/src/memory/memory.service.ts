@@ -11,6 +11,8 @@ import {
   type EmbedMode,
   type ExperienceKind,
   type ExperiencePayload,
+  type ExperienceSearchQuery,
+  type ExperienceSearchResponse,
 } from '@elsync/shared';
 import { z } from 'zod';
 import { AiWorkerService } from '../ai-worker/ai-worker.service.js';
@@ -37,7 +39,8 @@ export type QdrantApi = Pick<
   | 'createPayloadIndex'
   | 'upsert'
   | 'query'
->;
+> &
+  Partial<Pick<QdrantClient, 'scroll'>>;
 
 /** HNSW строится по тенантам, а не глобально (§7.2). */
 const HNSW_CONFIG = { m: 0, payload_m: 16 } as const;
@@ -264,6 +267,81 @@ export class MemoryService implements OnApplicationBootstrap {
     }
     const { query: _query, ...rest } = request;
     return this.search({ ...rest, vector });
+  }
+
+  /**
+   * Поиск похожего опыта для UI (§14.3, §18): векторный поиск через ai-worker,
+   * с безопасным fallback на текстовый скан в рамках `tenant_id`, если ai-worker отключён.
+   */
+  async searchExperience(
+    tenantId: string,
+    query: ExperienceSearchQuery,
+  ): Promise<ExperienceSearchResponse> {
+    TenantIdSchema.parse(tenantId);
+    const kinds =
+      query.kinds === undefined
+        ? undefined
+        : Array.isArray(query.kinds)
+          ? query.kinds
+          : [query.kinds];
+
+    try {
+      const hits = await this.searchByText({
+        tenantId,
+        query: query.query,
+        ...(kinds && kinds.length > 0 && { kinds }),
+        success: true,
+        limit: query.limit,
+      });
+      return { hits, mode: 'vector' };
+    } catch (error) {
+      if (error instanceof ElsyncError && error.code === 'MEMORY_TENANT_MISMATCH') {
+        throw error;
+      }
+      if (!this.client.scroll) {
+        return { hits: [], mode: 'fallback' };
+      }
+      await this.ready();
+      const scrolled = await this.client.scroll(this.collection, {
+        filter: buildFilter({
+          tenantId,
+          vector: [],
+          ...(kinds && kinds.length > 0 && { kinds }),
+          success: true,
+        }),
+        limit: 50,
+        with_payload: true,
+        with_vector: false,
+      });
+      const terms = query.query
+        .toLowerCase()
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2);
+      const hits: ExperienceHit[] = [];
+      for (const point of scrolled.points) {
+        const parsed = ExperiencePayloadSchema.safeParse(point.payload);
+        if (!parsed.success) continue;
+        if (parsed.data.tenant_id !== tenantId) {
+          throw new ElsyncError(
+            'MEMORY_TENANT_MISMATCH',
+            `Qdrant вернул точку другого tenant (${String(point.id)})`,
+          );
+        }
+        const haystack =
+          `${parsed.data.title} ${parsed.data.text} ${parsed.data.graph_summary ?? ''}`.toLowerCase();
+        const matched =
+          terms.length === 0 ? 1 : terms.filter((term) => haystack.includes(term)).length;
+        if (matched === 0) continue;
+        hits.push({
+          id: String(point.id),
+          score: terms.length === 0 ? 1 : matched / terms.length,
+          payload: parsed.data,
+        });
+      }
+      hits.sort((a, b) => b.score - a.score);
+      return { hits: hits.slice(0, query.limit), mode: 'fallback' };
+    }
   }
 
   async search(request: ExperienceSearchRequest): Promise<ExperienceHit[]> {

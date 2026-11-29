@@ -159,6 +159,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
               [selectedNodeId]="selectedNodeId()"
               (nodeSelected)="selectedNodeId.set($event)"
               (nodesMoved)="onNodesMoved($event)"
+              (edgeCreated)="onEdgeCreated($event)"
             />
           </div>
 
@@ -221,6 +222,46 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                     />
                   </dd>
                 </div>
+                @if (current.routine.status === 'DRAFT') {
+                  <div>
+                    <dt class="text-[var(--el-text-muted)]">
+                      {{ 'CANVAS.INSPECTOR_EDGES' | translate }}
+                    </dt>
+                    <dd class="mt-1 flex flex-col gap-1">
+                      @for (edge of selectedNodeEdges(); track edge.id) {
+                        <div
+                          class="flex items-center justify-between gap-2 rounded border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1"
+                        >
+                          <span class="truncate">
+                            {{ nodeLabel(edge.from) }} → {{ nodeLabel(edge.to) }}
+                          </span>
+                          <button
+                            type="button"
+                            class="text-[var(--el-danger)] hover:underline"
+                            data-testid="remove-edge"
+                            (click)="removeEdge(edge.id)"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      } @empty {
+                        <span class="text-[var(--el-text-muted)]">
+                          {{ 'CANVAS.INSPECTOR_NO_EDGES' | translate }}
+                        </span>
+                      }
+                    </dd>
+                  </div>
+                  <div class="border-t border-[var(--el-border)] pt-2">
+                    <button
+                      type="button"
+                      class="els-btn-danger w-full"
+                      data-testid="delete-node"
+                      (click)="removeNode(node.id)"
+                    >
+                      {{ 'CANVAS.INSPECTOR_DELETE_NODE' | translate }}
+                    </button>
+                  </div>
+                }
               </dl>
             </aside>
           }
@@ -607,8 +648,67 @@ export class RoutineWorkspaceComponent {
     }
   }
 
+  readonly selectedNodeEdges = computed(() => {
+    const id = this.selectedNodeId();
+    if (!id) return [];
+    return this.activeGraph().edges.filter((edge) => edge.from === id || edge.to === id);
+  });
+
   nodeLabel(nodeId: string): string {
     return this.activeGraph().nodes.find((n) => n.id === nodeId)?.label ?? nodeId;
+  }
+
+  async onEdgeCreated(edge: { from: string; to: string }): Promise<void> {
+    const current = this.detail();
+    if (!current || current.routine.status !== 'DRAFT') return;
+    const graph = this.activeGraph();
+    if (graph.edges.some((e) => e.from === edge.from && e.to === edge.to)) return;
+
+    const updatedGraph: RoutineGraph = {
+      ...graph,
+      edges: [...graph.edges, { id: crypto.randomUUID(), from: edge.from, to: edge.to }],
+    };
+    try {
+      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
+      await this.store.loadRoutine(current.routine.id);
+    } catch (error) {
+      this.notifyError(error);
+    }
+  }
+
+  async removeEdge(edgeId: string): Promise<void> {
+    const current = this.detail();
+    if (!current || current.routine.status !== 'DRAFT') return;
+    const graph = this.activeGraph();
+    const updatedGraph: RoutineGraph = {
+      ...graph,
+      edges: graph.edges.filter((edge) => edge.id !== edgeId),
+    };
+    try {
+      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
+      await this.store.loadRoutine(current.routine.id);
+    } catch (error) {
+      this.notifyError(error);
+    }
+  }
+
+  async removeNode(nodeId: string): Promise<void> {
+    const current = this.detail();
+    if (!current || current.routine.status !== 'DRAFT') return;
+    const graph = this.activeGraph();
+    const updatedGraph: RoutineGraph = {
+      ...graph,
+      nodes: graph.nodes.filter((node) => node.id !== nodeId),
+      edges: graph.edges.filter((edge) => edge.from !== nodeId && edge.to !== nodeId),
+      triggers: graph.triggers.filter((trigger) => trigger.sourceNodeId !== nodeId),
+    };
+    try {
+      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
+      this.selectedNodeId.set(null);
+      await this.store.loadRoutine(current.routine.id);
+    } catch (error) {
+      this.notifyError(error);
+    }
   }
 
   async onNodesMoved(

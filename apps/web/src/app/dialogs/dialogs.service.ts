@@ -4,6 +4,7 @@ import type { ElementCatalogItem, GraphNode } from '@elsync/shared';
 import { TranslateService } from '@ngx-translate/core';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../core/api.service';
+import { apiErrorMessage } from '../core/api-error';
 import { I18nService } from '../core/i18n.service';
 import { ShellStoreService } from '../core/shell-store.service';
 import type { AddElementDialogData } from './add-element-dialog.component';
@@ -111,8 +112,11 @@ export class DialogsService {
       });
       await this.store.loadRoutine(detail.routine.id);
       this.store.notify(this.translate.instant('COMMON.NODE_ADDED'));
-    } catch {
-      await this.openElementDetail(item);
+    } catch (error) {
+      this.store.notify(
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
+        'error',
+      );
     }
   }
 }

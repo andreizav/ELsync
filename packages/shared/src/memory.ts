@@ -46,3 +46,24 @@ export const ExperiencePayloadSchema = z.strictObject({
   created_at: IsoDateTimeSchema,
 });
 export type ExperiencePayload = z.infer<typeof ExperiencePayloadSchema>;
+
+/** Параметры поиска похожего опыта (`GET /api/v1/memory/experience`, §14.3, §18). */
+export const ExperienceSearchQuerySchema = z.strictObject({
+  query: z.string().trim().min(1).max(2_000),
+  kinds: z.union([ExperienceKindSchema, z.array(ExperienceKindSchema)]).optional(),
+  limit: z.coerce.number().int().min(1).max(20).default(5),
+});
+export type ExperienceSearchQuery = z.infer<typeof ExperienceSearchQuerySchema>;
+
+export const ExperienceSearchHitSchema = z.strictObject({
+  id: z.string().min(1),
+  score: z.number(),
+  payload: ExperiencePayloadSchema,
+});
+export type ExperienceSearchHit = z.infer<typeof ExperienceSearchHitSchema>;
+
+export const ExperienceSearchResponseSchema = z.strictObject({
+  hits: z.array(ExperienceSearchHitSchema),
+  mode: z.enum(['vector', 'fallback']),
+});
+export type ExperienceSearchResponse = z.infer<typeof ExperienceSearchResponseSchema>;

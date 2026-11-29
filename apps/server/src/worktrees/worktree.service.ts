@@ -17,6 +17,7 @@ import {
   type GateCheckResult,
   type PublishAgentJobResponse,
   type PublishStage,
+  type RebaseAgentJobResponse,
   type RoutineGraph,
   type WorktreeDiff,
 } from '@elsync/shared';
@@ -449,16 +450,91 @@ export class WorktreeService {
       headCommit,
       kind,
     );
+    const behindMainCount = await this.computeBehindMainCount(wt.path, headCommit);
 
     return {
       jobId: job.id,
       branch: wt.branch,
       baseCommit: wt.baseCommit,
       headCommit,
+      behindMainCount,
       files,
       ...(patch !== undefined && { patch }),
       truncated,
     };
+  }
+
+  /** Rebase ветки worktree на свежий `main` и повторный прогон гейтов (§10.4, §18). */
+  async rebaseOnMain(
+    tenantId: string,
+    jobId: string,
+    actor: AuditActor = {},
+  ): Promise<RebaseAgentJobResponse> {
+    const job = await this.loadJobWithWorktree(tenantId, jobId);
+    const wt = this.requireWorktree(job);
+    if (
+      job.status === 'PUBLISHED' ||
+      job.status === 'DISCARDED' ||
+      wt.status === 'MERGED' ||
+      wt.status === 'DISCARDED'
+    ) {
+      throw new ElsyncError(
+        'WORKTREE_REBASE_INVALID_STATE',
+        'Ветка уже завершена и не может быть обновлена из main',
+        { jobId, status: job.status },
+        { status: 409 },
+      );
+    }
+
+    await this.commitDirtyWorktreeChanges(wt.path, `chore(elsync): pre-rebase ${job.id}`);
+    const mainHead = await this.git(wt.path, ['rev-parse', 'main']);
+    try {
+      await this.git(wt.path, ['rebase', 'main']);
+    } catch (error) {
+      await this.git(wt.path, ['rebase', '--abort']).catch(() => {});
+      throw new ElsyncError(
+        'WORKTREE_REBASE_CONFLICT',
+        `Конфликт при обновлении ветки из main: ${describeError(error)}`,
+        { jobId, branch: wt.branch },
+        { status: 409 },
+      );
+    }
+
+    const headCommit = await this.git(wt.path, ['rev-parse', 'HEAD']);
+    await this.prisma.worktree.update({
+      where: { id: wt.id },
+      data: { baseCommit: mainHead, headCommit },
+    });
+
+    const gatesOut = await this.runGates(tenantId, job.id, 'publish', actor);
+    const behindMainCount = await this.computeBehindMainCount(wt.path, headCommit);
+
+    await this.audit.record({
+      tenantId,
+      actor: { ...actor, agentJobId: job.id },
+      action: 'agent_job.rebase',
+      target: `agent_job:${job.id}`,
+      details: { branch: wt.branch, baseCommit: mainHead, headCommit, behindMainCount },
+    });
+
+    return {
+      jobId: job.id,
+      branch: wt.branch,
+      baseCommit: mainHead,
+      headCommit,
+      behindMainCount,
+      gates: gatesOut.result,
+    };
+  }
+
+  private async computeBehindMainCount(wtPath: string, headCommit: string): Promise<number> {
+    try {
+      const raw = await this.git(wtPath, ['rev-list', '--count', `${headCommit}..main`]);
+      const parsed = Number.parseInt(raw.trim(), 10);
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    } catch {
+      return 0;
+    }
   }
 
   async runGates(

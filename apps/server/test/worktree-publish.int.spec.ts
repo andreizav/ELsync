@@ -13,12 +13,14 @@ import {
   AiProviderSchema,
   ChatMessageSchema,
   ChatThreadSchema,
+  ExperienceSearchResponseSchema,
   ModelPriceViewSchema,
   ModelProfileSchema,
   PostChatMessageResponseSchema,
   ProviderCheckResponseSchema,
   ProviderModelInfoSchema,
   PublishAgentJobResponseSchema,
+  RebaseAgentJobResponseSchema,
   RoutineDetailSchema,
   UsageSummaryResponseSchema,
   WorktreeDiffSchema,
@@ -417,6 +419,19 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     expect(hits.length).toBeGreaterThanOrEqual(2);
     expect(hits.every((h) => h.payload.ref.routineId === routineId)).toBe(true);
 
+    // REST GET /api/v1/memory/experience (векторный поиск + фильтр tenant)
+    const expRes = ExperienceSearchResponseSchema.parse(
+      (
+        await api(
+          'GET',
+          `/memory/experience?query=${encodeURIComponent('Сделай рутину конвертации фото в ч/б')}&limit=20`,
+        )
+      ).json,
+    );
+    expect(expRes.mode).toBe('vector');
+    expect(expRes.hits.some((h) => h.payload.title === 'Demo Publish Routine')).toBe(true);
+    expect(expRes.hits.every((h) => h.payload.tenant_id === LOCAL_TENANT_ID)).toBe(true);
+
     // Сценарий с поломкой сборки main после merge → авто-revert + Alert
     const detail = RoutineDetailSchema.parse((await api('GET', `/routines/${routineId}`)).json);
     const pubVerId = detail.publishedVersion?.id;
@@ -491,6 +506,44 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     expect(alerts.length).toBeGreaterThanOrEqual(1);
 
     await api('POST', `/agent-jobs/${brokenJob.id}/discard`, {});
+
+    // Отставание ветки от main (behindMainCount) + POST /agent-jobs/:id/rebase (§18)
+    failPostMergeBuild = false;
+    const lagJob = AgentJobViewSchema.parse(
+      await worktrees.createWorktreeForJob(
+        LOCAL_TENANT_ID,
+        {
+          kind: 'EDIT_ROUTINE',
+          routineId,
+          text: 'Rebase behind main',
+          inputMode: 'text',
+          model: { agent: 'claude_cli' },
+        },
+        { slugHint: 'lag-rebase' },
+      ),
+    );
+    if (!lagJob.worktreeId) throw new Error('missing worktreeId');
+    const lagWt = await prisma.worktree.findUniqueOrThrow({ where: { id: lagJob.worktreeId } });
+    await writeFile(
+      path.join(lagWt.path, 'apps/server/src/elements/manipulator/bw/extra.ts'),
+      'export const extra = 1;\n',
+    );
+    await writeFile(path.join(repoDir, 'CHANGELOG.md'), 'upstream commit\n');
+    await git(repoDir, 'add', 'CHANGELOG.md');
+    await git(repoDir, 'commit', '-m', 'chore: upstream main commit');
+
+    const diffBeforeRebase = WorktreeDiffSchema.parse(
+      (await api('GET', `/agent-jobs/${lagJob.id}/diff`)).json,
+    );
+    expect(diffBeforeRebase.behindMainCount).toBe(1);
+
+    const rebased = RebaseAgentJobResponseSchema.parse(
+      (await api('POST', `/agent-jobs/${lagJob.id}/rebase`, {})).json,
+    );
+    expect(rebased.behindMainCount).toBe(0);
+    expect(rebased.gates.build.ok).toBe(true);
+
+    await api('POST', `/agent-jobs/${lagJob.id}/discard`, {});
   });
 
   it('LlmGateway fallback (429/5xx/refusal), ModelPrice computed vs unknown, ModelProfile валидация, usage/summary и CHAT_ONLY', async () => {

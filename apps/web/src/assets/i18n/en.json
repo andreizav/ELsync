@@ -104,7 +104,12 @@
     "CONFIG_SAVE": "Save settings",
     "CONFIG_SAVED": "Node settings saved",
     "CONFIG_INVALID": "Invalid value",
-    "CONFIG_READONLY_HINT": "Settings are edited in a draft; for a DEMO routine use the node chat."
+    "CONFIG_READONLY_HINT": "Settings are edited in a draft; for a DEMO routine use the node chat.",
+    "INSPECTOR_EDGES": "Connections",
+    "INSPECTOR_NO_EDGES": "No connections (drag from output handle)",
+    "INSPECTOR_DELETE_NODE": "Delete node",
+    "SELECT_GOOGLE_ACCOUNT": "Select connected Google account…",
+    "NO_GOOGLE_ACCOUNTS_HINT": "No Google accounts connected (Settings → Integrations)"
   },
   "DIALOGS": {
     "CANCEL": "Cancel",
@@ -210,6 +215,9 @@
       "CONFIRM_UPGRADE": "Confirm upgrade",
       "CONNECT": "Connect Google account",
       "EMPTY": "No Google accounts connected",
+      "OAUTH_CONFIG_TITLE": "Google OAuth 2.0 (for Google Drive)",
+      "OAUTH_MISSING": "Not configured",
+      "OAUTH_READY": "Ready to connect",
       "REASON": "Why access is needed",
       "REQUEST_READONLY": "Request drive.readonly",
       "UPGRADE_WARNING": "The app will be able to read your whole Google Drive."
@@ -420,7 +428,10 @@
     "BLOCKED_GATES": "Gates must pass first",
     "BLOCKED_NODES": "Press Done on every DEMO node",
     "STAGE_DEMO": "Stage 2 — demo test",
-    "STAGE_BUILD": "Agent build"
+    "STAGE_BUILD": "Agent build",
+    "BEHIND_MAIN": "behind main by {{count}}",
+    "REBASE_FROM_MAIN": "Rebase on main",
+    "REBASING": "Rebasing…"
   },
   "WIZARD": {
     "AGENT": "Agent",
@@ -474,5 +485,10 @@
     "KIND": "Kind: {{kind}}",
     "TRUNCATED": "Showing the beginning of the data, full size {{size}}",
     "NO_DATA": "No data"
+  },
+  "EXPERIENCE": {
+    "TITLE": "Similar experience",
+    "EMPTY": "No similar experience yet",
+    "APPLY": "Use"
   }
 }
