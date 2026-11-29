@@ -1,0 +1,174 @@
+import { z } from 'zod';
+import {
+  AgentGatesResultSchema,
+  AgentJobStatusSchema,
+  AgentMessageSchema,
+  PublishStageSchema,
+  UserInputRequestSchema,
+} from './agent.js';
+import { AlertSchema } from './alert.js';
+import { ErrorBodySchema, HealthComponentsSchema } from './api.js';
+import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
+import { LifecycleStatusSchema } from './element.js';
+import { RoutineGraphSchema } from './routine.js';
+import { RunProgressSchema, RunStatusSchema, RunTargetSchema, StepStatusSchema } from './run.js';
+import { ProviderTypeSchema } from './settings.js';
+
+/** Socket.IO: namespace и путь (§9). */
+export const REALTIME_NAMESPACE = '/realtime';
+export const REALTIME_PATH = '/socket.io';
+
+export const CoreStatusSchema = z.enum(['active', 'degraded', 'restarting']);
+
+const runLifecycleSchema = z.strictObject({
+  runId: IdSchema,
+  routineId: IdSchema,
+  status: RunStatusSchema,
+  target: RunTargetSchema,
+});
+
+/** Схемы `data` событий server → client (§9). Ключ — `type` конверта. */
+export const RealtimeEventSchemas = {
+  'core.status': z.strictObject({ status: CoreStatusSchema, components: HealthComponentsSchema }),
+  'tree.changed': z.strictObject({ folderId: IdSchema.optional(), routineId: IdSchema.optional() }),
+  'routine.updated': z.strictObject({
+    routineId: IdSchema,
+    status: LifecycleStatusSchema,
+    draftVersionId: IdSchema.optional(),
+    publishedVersionId: IdSchema.optional(),
+  }),
+  'routine.graph.updated': z.strictObject({
+    routineId: IdSchema,
+    versionId: IdSchema,
+    graph: RoutineGraphSchema,
+  }),
+  'run.queued': runLifecycleSchema,
+  'run.started': runLifecycleSchema,
+  'run.finished': runLifecycleSchema,
+  'run.progress': RunProgressSchema,
+  'run.step.updated': z.strictObject({
+    runId: IdSchema,
+    stepId: IdSchema,
+    nodeId: IdSchema,
+    itemKey: z.string().min(1),
+    status: StepStatusSchema,
+    attempt: z.int().nonnegative(),
+    error: ErrorBodySchema.optional(),
+  }),
+  'run.step.awaiting_confirm': z.strictObject({
+    runId: IdSchema,
+    stepId: IdSchema,
+    nodeId: IdSchema,
+    itemLabel: z.string(),
+    inputPreview: z.unknown(),
+  }),
+  'alert.created': AlertSchema,
+  'alert.updated': AlertSchema,
+  'agent.job.status': z.strictObject({
+    jobId: IdSchema,
+    status: AgentJobStatusSchema,
+    previewUrl: z.string().min(1).optional(),
+  }),
+  /** Стрим текста агента — чанками `kind: 'progress'`. */
+  'agent.message': AgentMessageSchema,
+  'agent.input_request': UserInputRequestSchema,
+  'agent.gates.result': AgentGatesResultSchema,
+  'agent.publish.progress': z.strictObject({
+    jobId: IdSchema,
+    stage: PublishStageSchema,
+    ok: z.boolean(),
+    message: z.string().optional(),
+  }),
+  'usage.updated': z.strictObject({
+    provider: ProviderTypeSchema,
+    modelId: z.string().min(1),
+    inputTokens: z.int().nonnegative(),
+    outputTokens: z.int().nonnegative(),
+    /** null — цена модели не задана (§11.3). */
+    costUsd: z.number().nonnegative().nullable(),
+  }),
+  /** UI показывает баннер и переподключается. */
+  'server.restarting': z.strictObject({
+    reason: z.enum(['publish', 'deploy']),
+    etaSec: z.int().nonnegative(),
+  }),
+} as const;
+
+export type RealtimeEventType = keyof typeof RealtimeEventSchemas;
+
+/** Типизированная карта событий server → client: `type` → `data`. */
+export type RealtimeEvents = {
+  [K in RealtimeEventType]: z.infer<(typeof RealtimeEventSchemas)[K]>;
+};
+
+export const REALTIME_EVENT_TYPES = Object.keys(RealtimeEventSchemas) as [
+  RealtimeEventType,
+  ...RealtimeEventType[],
+];
+
+export type RealtimeRoomKind = 'tenant' | 'routine' | 'run' | 'job';
+
+/** В какие комнаты публикуется событие (таблица §9). */
+export const REALTIME_EVENT_ROOMS = {
+  'core.status': ['tenant'],
+  'tree.changed': ['tenant'],
+  'routine.updated': ['routine'],
+  'routine.graph.updated': ['routine'],
+  'run.queued': ['routine', 'run'],
+  'run.started': ['routine', 'run'],
+  'run.finished': ['routine', 'run'],
+  'run.progress': ['routine', 'run'],
+  'run.step.updated': ['run'],
+  'run.step.awaiting_confirm': ['run'],
+  'alert.created': ['tenant'],
+  'alert.updated': ['tenant'],
+  'agent.job.status': ['job', 'routine'],
+  'agent.message': ['job'],
+  'agent.input_request': ['job', 'tenant'],
+  'agent.gates.result': ['job'],
+  'agent.publish.progress': ['job', 'tenant'],
+  'usage.updated': ['tenant'],
+  'server.restarting': ['tenant'],
+} as const satisfies Record<RealtimeEventType, readonly RealtimeRoomKind[]>;
+
+/** Конверт каждого события: `{ type, ts, tenantId, data }`. */
+export interface RealtimeEnvelope<K extends RealtimeEventType = RealtimeEventType> {
+  type: K;
+  ts: string;
+  tenantId: string;
+  data: RealtimeEvents[K];
+}
+
+const envelopeBaseSchema = z.strictObject({
+  type: z.enum(REALTIME_EVENT_TYPES),
+  ts: IsoDateTimeSchema,
+  tenantId: TenantIdSchema,
+  data: z.unknown(),
+});
+
+/** Разбор конверта: сначала тип события, затем `data` по схеме этого типа. */
+export function parseRealtimeEnvelope(input: unknown): RealtimeEnvelope {
+  const base = envelopeBaseSchema.parse(input);
+  const data: unknown = RealtimeEventSchemas[base.type].parse(base.data);
+  return { ...base, data } as RealtimeEnvelope;
+}
+
+// ── client → server ────────────────────────────────────────────────
+
+/** Комната подписки; `tenant:<id>` клиент получает автоматически. */
+export const RealtimeRoomSchema = z
+  .string()
+  .regex(
+    /^(routine|run|job):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    'комната вида routine:<uuid>',
+  );
+export type RealtimeRoom = z.infer<typeof RealtimeRoomSchema>;
+
+export const RealtimeClientEventSchemas = {
+  subscribe: z.strictObject({ room: RealtimeRoomSchema }),
+  unsubscribe: z.strictObject({ room: RealtimeRoomSchema }),
+} as const;
+
+export type RealtimeClientEvents = {
+  [K in keyof typeof RealtimeClientEventSchemas]: z.infer<(typeof RealtimeClientEventSchemas)[K]>;
+};

@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import {
+  REALTIME_EVENT_ROOMS,
+  REALTIME_EVENT_TYPES,
+  RealtimeClientEventSchemas,
+  RealtimeEventSchemas,
+  parseRealtimeEnvelope,
+  type RealtimeEnvelope,
+  type RealtimeEvents,
+} from './realtime.js';
+
+const RUN_ID = '01937a5e-8f00-7c3a-9b1e-2d4c6e8f0a1b';
+const ROUTINE_ID = '0b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
+
+describe('RealtimeEvents', () => {
+  it('покрывает все события §9 и у каждого есть комнаты', () => {
+    expect([...REALTIME_EVENT_TYPES].sort()).toEqual(
+      [
+        'core.status',
+        'tree.changed',
+        'routine.updated',
+        'routine.graph.updated',
+        'run.queued',
+        'run.started',
+        'run.finished',
+        'run.progress',
+        'run.step.updated',
+        'run.step.awaiting_confirm',
+        'alert.created',
+        'alert.updated',
+        'agent.job.status',
+        'agent.message',
+        'agent.input_request',
+        'agent.gates.result',
+        'agent.publish.progress',
+        'usage.updated',
+        'server.restarting',
+      ].sort(),
+    );
+    expect(Object.keys(REALTIME_EVENT_ROOMS).sort()).toEqual([...REALTIME_EVENT_TYPES].sort());
+  });
+
+  it('разбирает конверт run.progress в типизированные данные', () => {
+    const progress: RealtimeEvents['run.progress'] = {
+      runId: RUN_ID,
+      status: 'RUNNING',
+      itemsTotal: 100,
+      itemsDone: 86,
+      itemsFailed: 0,
+      perNode: { [ROUTINE_ID]: { done: 86, failed: 0 } },
+    };
+    const envelope: RealtimeEnvelope<'run.progress'> = {
+      type: 'run.progress',
+      ts: '2026-11-29T10:00:00.000Z',
+      tenantId: 'local',
+      data: progress,
+    };
+    expect(parseRealtimeEnvelope(envelope)).toEqual(envelope);
+  });
+
+  it('проверяет data по схеме конкретного события', () => {
+    const envelope = {
+      type: 'run.progress',
+      ts: '2026-11-29T10:00:00.000Z',
+      tenantId: 'local',
+      data: {
+        runId: RUN_ID,
+        status: 'RUNNING',
+        itemsTotal: -1,
+        itemsDone: 0,
+        itemsFailed: 0,
+        perNode: {},
+      },
+    };
+    expect(() => parseRealtimeEnvelope(envelope)).toThrow();
+  });
+
+  it.each([
+    [
+      'неизвестный тип',
+      { type: 'run.deleted', ts: '2026-11-29T10:00:00Z', tenantId: 'local', data: {} },
+    ],
+    ['без tenantId', { type: 'tree.changed', ts: '2026-11-29T10:00:00Z', data: {} }],
+    ['ts не ISO', { type: 'tree.changed', ts: 'now', tenantId: 'local', data: {} }],
+  ])('отклоняет конверт: %s', (_name, envelope) => {
+    expect(() => parseRealtimeEnvelope(envelope)).toThrow();
+  });
+
+  it('usage.updated допускает costUsd = null (цена не задана)', () => {
+    const data = {
+      provider: 'ANTHROPIC',
+      modelId: 'm',
+      inputTokens: 10,
+      outputTokens: 5,
+      costUsd: null,
+    };
+    expect(RealtimeEventSchemas['usage.updated'].safeParse(data).success).toBe(true);
+  });
+
+  it('подписка только на комнаты routine/run/job с UUID', () => {
+    const { subscribe } = RealtimeClientEventSchemas;
+    expect(subscribe.safeParse({ room: `run:${RUN_ID}` }).success).toBe(true);
+    expect(subscribe.safeParse({ room: 'tenant:local' }).success).toBe(false);
+    expect(subscribe.safeParse({ room: 'run:*' }).success).toBe(false);
+  });
+});

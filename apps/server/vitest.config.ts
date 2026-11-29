@@ -13,7 +13,8 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['src/**/*.spec.ts', 'test/**/*.spec.ts'],
+    // Юнит-тесты без инфраструктуры; интеграционные (реальные PostgreSQL/Qdrant) — vitest.int.config.ts.
+    include: ['src/**/*.spec.ts'],
     environment: 'node',
   },
 });

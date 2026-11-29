@@ -1,0 +1,12 @@
+{
+  "key": "google.picker.appId",
+  "group": "integrations.google",
+  "label": { "ru": "Google Picker: App ID", "en": "Google Picker: App ID" },
+  "help": {
+    "ru": "Номер проекта Google Cloud (Project number) — нужен Picker для доступа drive.file.",
+    "en": "Google Cloud project number — required by Picker for drive.file access."
+  },
+  "type": "string",
+  "required": false,
+  "origin": "BUILTIN"
+}

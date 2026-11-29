@@ -1,0 +1,12 @@
+{
+  "key": "google.oauth.clientId",
+  "group": "integrations.google",
+  "label": { "ru": "Google OAuth: Client ID", "en": "Google OAuth: Client ID" },
+  "help": {
+    "ru": "Google Cloud Console → APIs & Services → Credentials → OAuth client ID (тип «Web application»).",
+    "en": "Google Cloud Console → APIs & Services → Credentials → OAuth client ID (type “Web application”)."
+  },
+  "type": "string",
+  "required": false,
+  "origin": "BUILTIN"
+}

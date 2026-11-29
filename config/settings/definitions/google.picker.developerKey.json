@@ -1,0 +1,12 @@
+{
+  "key": "google.picker.developerKey",
+  "group": "integrations.google",
+  "label": { "ru": "Google Picker: API key", "en": "Google Picker: API key" },
+  "help": {
+    "ru": "API-ключ браузера для Google Picker (ограничьте его по HTTP referrer).",
+    "en": "Browser API key for Google Picker (restrict it by HTTP referrer)."
+  },
+  "type": "string",
+  "required": false,
+  "origin": "BUILTIN"
+}

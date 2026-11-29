@@ -15,6 +15,10 @@ catalog:
 allowBuilds:
   '@nestjs/core': false
   '@parcel/watcher': false
+  # Скачивает бинарь schema-engine — без него не работает `prisma migrate deploy` (T02).
+  '@prisma/engines': true
+  # preinstall только проверяет версию Node.
+  prisma: true
   '@swc/core': false
   esbuild: false
   lmdb: false

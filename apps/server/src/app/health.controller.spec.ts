@@ -1,9 +1,15 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { HealthResponseSchema } from '@elsync/shared';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { HealthResponseSchema, type ComponentHealth } from '@elsync/shared';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrismaService } from '../database/prisma.service.js';
+import { MemoryService, QDRANT_CLIENT } from '../memory/memory.service.js';
 import { AppModule } from './app.module.js';
 import { configureApp } from './configure-app.js';
+
+/** Реальные БД/Qdrant здесь не нужны: проверяется сборка ответа из компонентов. */
+const db = { health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>() };
+const memory = { health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>() };
 
 describe('GET /api/v1/health', () => {
   let app: INestApplication;
@@ -11,10 +17,22 @@ describe('GET /api/v1/health', () => {
 
   beforeAll(async () => {
     vi.stubEnv('ELSYNC_GIT_COMMIT', '2BA2828');
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(db)
+      .overrideProvider(MemoryService)
+      .useValue(memory)
+      .overrideProvider(QDRANT_CLIENT)
+      .useValue({})
+      .compile();
     app = configureApp(moduleRef.createNestApplication({ logger: false }));
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
+  });
+
+  beforeEach(() => {
+    db.health.mockResolvedValue({ status: 'ok' });
+    memory.health.mockResolvedValue({ status: 'ok' });
   });
 
   afterAll(async () => {
@@ -22,18 +40,41 @@ describe('GET /api/v1/health', () => {
     vi.unstubAllEnvs();
   });
 
-  it('отвечает 200 и телом по контракту HealthResponse', async () => {
+  async function getHealth() {
     const res = await fetch(`${baseUrl}/api/v1/health`);
-    expect(res.status).toBe(200);
+    return { status: res.status, body: HealthResponseSchema.parse(await res.json()) };
+  }
 
-    const body = HealthResponseSchema.parse(await res.json());
-    expect(body).toMatchObject({
+  it('отвечает 200 и телом по контракту HealthResponse с db и qdrant', async () => {
+    const { status, body } = await getHealth();
+    expect(status).toBe(200);
+    expect(body).toEqual({
       status: 'ok',
       version: '0.1.0',
       gitCommit: '2ba2828',
       publishing: false,
-      components: {},
+      components: { db: { status: 'ok' }, qdrant: { status: 'ok' } },
     });
+    expect(db.health).toHaveBeenCalledWith(expect.any(Number));
+  });
+
+  it('недоступная БД → status degraded, HTTP 200, причина в components.db', async () => {
+    db.health.mockResolvedValue({ status: 'down', message: 'connect ECONNREFUSED' });
+    const { status, body } = await getHealth();
+    expect(status).toBe(200);
+    expect(body.status).toBe('degraded');
+    expect(body.components.db).toEqual({ status: 'down', message: 'connect ECONNREFUSED' });
+    expect(body.components.qdrant).toEqual({ status: 'ok' });
+  });
+
+  it('Qdrant без коллекции → degraded', async () => {
+    memory.health.mockResolvedValue({
+      status: 'degraded',
+      message: 'коллекция elsync_experience_v1 не создана',
+    });
+    const { body } = await getHealth();
+    expect(body.status).toBe('degraded');
+    expect(body.components.qdrant?.status).toBe('degraded');
   });
 
   it('без префикса /api/v1 эндпоинта нет', async () => {

@@ -11,6 +11,7 @@ export default defineConfig(
     '**/node_modules/**',
     '**/.angular/**',
     '**/coverage/**',
+    'apps/server/src/generated/**',
     'apps/ai-worker/**',
     '.deploy-staging/**',
     'backups/**',

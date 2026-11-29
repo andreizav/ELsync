@@ -1,0 +1,40 @@
+import {
+  AgentJobStatusSchema,
+  ContextModeSchema,
+  DefinitionOriginSchema,
+  DeviceCategorySchema,
+  ElementKindSchema,
+  ExecutionModeSchema,
+  LifecycleStatusSchema,
+  ProviderTypeSchema,
+  RunStatusSchema,
+  RunTargetSchema,
+  StepStatusSchema,
+  TriggerTypeSchema,
+  UserInputKindSchema,
+  UserInputStatusSchema,
+} from '@elsync/shared';
+import { describe, expect, it } from 'vitest';
+import * as Db from '../generated/prisma/enums.js';
+
+/** Enum Prisma (§6) и Zod-контракты (§3) обязаны совпадать — иначе значение из БД не пройдёт схему. */
+describe('enum Prisma ≡ контракты @elsync/shared', () => {
+  it.each([
+    ['Lifecycle', Db.Lifecycle, LifecycleStatusSchema.options],
+    ['ElementKind', Db.ElementKind, ElementKindSchema.options],
+    ['ElementOrigin', Db.ElementOrigin, DefinitionOriginSchema.options],
+    ['ExecutionMode', Db.ExecutionMode, ExecutionModeSchema.options],
+    ['ContextMode', Db.ContextMode, ContextModeSchema.options],
+    ['TriggerType', Db.TriggerType, TriggerTypeSchema.options],
+    ['RunStatus', Db.RunStatus, RunStatusSchema.options],
+    ['StepStatus', Db.StepStatus, StepStatusSchema.options],
+    ['RunTarget', Db.RunTarget, RunTargetSchema.options],
+    ['DeviceCategory', Db.DeviceCategory, DeviceCategorySchema.options],
+    ['ProviderType', Db.ProviderType, ProviderTypeSchema.options],
+    ['AgentJobStatus', Db.AgentJobStatus, AgentJobStatusSchema.options],
+    ['InputKind', Db.InputKind, UserInputKindSchema.options],
+    ['InputStatus', Db.InputStatus, UserInputStatusSchema.options],
+  ])('%s', (_name, prismaEnum, contract) => {
+    expect(Object.values(prismaEnum)).toEqual([...contract]);
+  });
+});

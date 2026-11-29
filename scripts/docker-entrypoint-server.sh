@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # elsync server entrypoint (§15.1). Репозиторий примонтирован в $ELSYNC_REPO_DIR.
-#   start   (по умолчанию) — install+build при смене HEAD → prisma migrate deploy → node
+#   start   (по умолчанию) — install+build при смене HEAD → prisma migrate deploy → seed → node
 #   prepare — только install+build (bootstrap.sh вызывает до первого `up`, без БД)
 #   <cmd>   — выполнить произвольную команду в окружении образа
 # Сборка запускается до миграций: если код не собрался, схема БД не трогается.
@@ -37,6 +37,10 @@ migrate() {
   if [[ -f apps/server/prisma/schema.prisma ]]; then
     log "prisma migrate deploy"
     pnpm --filter server exec prisma migrate deploy
+    # Seed идемпотентен: дописывает tenant/OWNER/устройство и обновляет встроенные элементы и
+    # определения настроек из кода; пользовательские изменения не трогает.
+    log "prisma db seed"
+    pnpm --filter server exec prisma db seed
   fi
 }
 
