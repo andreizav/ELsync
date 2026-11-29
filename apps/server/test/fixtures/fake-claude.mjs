@@ -428,6 +428,149 @@ const SCENARIOS = {
     });
   },
 
+  /**
+   * Playwright e2e T10 (обёртка fake-claude-e2e.mjs): сценарий выбирается по тексту промпта.
+   * - «Telegram» — Сценарий 4: INSTRUCTIONS → SECRET → define_setting;
+   * - «запускай при добавлении» — чат узла: в граф добавляется DRIVE_CHANGES-триггер;
+   * - иначе — Сценарий 1: граф gdrive.folder.source → image.grayscale → gdrive.folder.receiver.
+   */
+  async e2e_auto(ctx) {
+    ctx.emit({
+      type: 'system',
+      subtype: 'init',
+      cwd: ctx.cwd,
+      session_id: ctx.sessionId,
+      model: ctx.modelId ?? 'claude-sonnet-fake',
+      tools: [
+        'Read',
+        'Edit',
+        'Write',
+        'mcp__elsync__update_routine_graph',
+        'mcp__elsync__ask_user',
+      ],
+    });
+    const server = ctx.parseMcpConfig()?.mcpServers?.elsync;
+    if (!server) throw new Error('нет mcpServers.elsync в .elsync/mcp.json');
+    const client = createStdioMcpClient(server, ctx.cwd);
+    const say = (text) =>
+      ctx.emit({
+        type: 'assistant',
+        session_id: ctx.sessionId,
+        message: {
+          id: `msg_${randomUUID().slice(0, 8)}`,
+          role: 'assistant',
+          content: [{ type: 'text', text }],
+        },
+      });
+    const call = async (name, args) => {
+      const result = await client.request('tools/call', { name, arguments: args });
+      if (result?.isError) throw new Error(`${name}: ${result?.content?.[0]?.text ?? 'ошибка'}`);
+      return result;
+    };
+    const graphFile = path.join(ctx.cwd, '.elsync', 'e2e-graph.json');
+    try {
+      await client.request('initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'fake-claude-e2e', version: '1.0.0' },
+      });
+      client.notify('notifications/initialized', {});
+      let summary;
+
+      if (/telegram/i.test(ctx.prompt)) {
+        await call('ask_user', {
+          kind: 'INSTRUCTIONS',
+          title: 'Как получить токен Telegram-бота',
+          body: '1. Откройте @BotFather\n2. Отправьте /newbot\n3. Скопируйте токен',
+          timeoutMin: 10,
+        });
+        await call('ask_user', {
+          kind: 'SECRET',
+          title: 'Токен Telegram-бота',
+          body: 'Вставьте токен от @BotFather',
+          settingKey: 'telegram.botToken',
+          timeoutMin: 10,
+        });
+        await call('define_setting', {
+          key: 'telegram.botToken',
+          group: 'telegram',
+          label: { ru: 'Токен Telegram-бота', en: 'Telegram bot token' },
+          type: 'secret',
+          required: true,
+          origin: 'GENERATED',
+        });
+        summary = 'Поле telegram.botToken добавлено в Настройки → Дополнительные';
+      } else if (/запускай при добавлении/i.test(ctx.prompt) && existsSync(graphFile)) {
+        const graph = JSON.parse(readFileSync(graphFile, 'utf8'));
+        const source = graph.nodes.find((n) => n.elementKey === 'gdrive.folder.source');
+        graph.triggers = [
+          {
+            id: randomUUID(),
+            type: 'DRIVE_CHANGES',
+            enabled: true,
+            sourceNodeId: source.id,
+            config: { pollSec: 60 },
+          },
+        ];
+        await call('update_routine_graph', { graph });
+        writeFileSync(graphFile, JSON.stringify(graph), 'utf8');
+        summary = 'Добавлен триггер DRIVE_CHANGES: рутина запускается при появлении нового фото';
+      } else {
+        const account = 'google:e2e@example.com';
+        const node = (elementKey, label, config, x) => ({
+          id: randomUUID(),
+          elementKey,
+          elementVersion: '1.0.0',
+          label,
+          config,
+          contextMode: 'result_only',
+          status: 'DEMO',
+          approved: false,
+          position: { x, y: 80 },
+        });
+        const src = node(
+          'gdrive.folder.source',
+          'GDrive: Фото',
+          { accountId: account, folderId: 'e2e-photos' },
+          40,
+        );
+        const bw = node(
+          'image.grayscale',
+          'Ч/б (sharp)',
+          { provider: 'local', nameTemplate: '{name}_bw{ext}' },
+          340,
+        );
+        const dst = node(
+          'gdrive.folder.receiver',
+          'GDrive: Фото ЧБ',
+          { accountId: account, folderId: 'e2e-photos-bw' },
+          640,
+        );
+        const graph = {
+          schemaVersion: 1,
+          nodes: [src, bw, dst],
+          edges: [
+            { id: randomUUID(), from: src.id, to: bw.id },
+            { id: randomUUID(), from: bw.id, to: dst.id },
+          ],
+          triggers: [],
+        };
+        await call('update_routine_graph', { graph });
+        mkdirSync(path.dirname(graphFile), { recursive: true });
+        writeFileSync(graphFile, JSON.stringify(graph), 'utf8');
+        // Правка в allowlist, чтобы у ветки был коммит для merge.
+        const notes = path.join(ctx.cwd, 'apps', 'server', 'src', 'elements', 'E2E_NOTES.md');
+        mkdirSync(path.dirname(notes), { recursive: true });
+        writeFileSync(notes, '# Ч/б фото\nСобрано фейковым CLI для e2e.\n', 'utf8');
+        summary = 'Граф собран: gdrive.folder.source → image.grayscale → gdrive.folder.receiver';
+      }
+      say(summary);
+      ctx.emitResult({ resultText: summary });
+    } finally {
+      await client.close();
+    }
+  },
+
   async mcp_ask_user_secret(ctx) {
     ctx.emit({
       type: 'system',

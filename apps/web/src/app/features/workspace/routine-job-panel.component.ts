@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
 import type { GraphNode, LifecycleStatus, RoutineGraph } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
+import { ShellStoreService } from '../../core/shell-store.service';
 import { AgentJobFeedComponent } from '../agent-job/agent-job-feed.component';
 import { AgentJobSession } from '../agent-job/agent-job.session';
 import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.component';
@@ -65,7 +66,7 @@ import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.compone
                 type="button"
                 class="els-btn-primary"
                 data-testid="node-done"
-                (click)="session.approveNode(node.id)"
+                (click)="approve(node.id)"
               >
                 {{ 'JOB.DONE_BUTTON' | translate }}
               </button>
@@ -86,7 +87,9 @@ import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.compone
 })
 export class RoutineJobPanelComponent {
   readonly session = inject(AgentJobSession);
+  private readonly store = inject(ShellStoreService);
   readonly jobId = input.required<string>();
+  readonly routineId = input.required<string>();
   readonly graph = input.required<RoutineGraph>();
   readonly routineStatus = input.required<LifecycleStatus>();
   readonly selectedNode = input<GraphNode | null>(null);
@@ -109,5 +112,14 @@ export class RoutineJobPanelComponent {
     effect(() => {
       void this.session.open(this.jobId());
     });
+    // Опубликовано/отменено: сервер отвязывает задачу от рутины — панель уходит после перечитывания.
+    effect(() => {
+      if (this.session.terminal()) void this.store.loadRoutine(this.routineId());
+    });
+  }
+
+  /** Флаг approved хранится в графе версии — перечитываем рутину, чтобы холст его показал. */
+  async approve(nodeId: string): Promise<void> {
+    if (await this.session.approveNode(nodeId)) await this.store.loadRoutine(this.routineId());
   }
 }

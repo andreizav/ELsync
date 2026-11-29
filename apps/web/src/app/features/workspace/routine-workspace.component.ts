@@ -189,6 +189,7 @@ function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
           @if (current.routine.worktreeJobId; as jobId) {
             <els-routine-job-panel
               [jobId]="jobId"
+              [routineId]="current.routine.id"
               [graph]="activeGraph()"
               [routineStatus]="current.routine.status"
               [selectedNode]="selectedNode()"

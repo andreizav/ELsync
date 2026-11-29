@@ -25,12 +25,13 @@ import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
-import type { Prisma, WorktreeKind, WorktreeStatus } from '../generated/prisma/client.js';
+import { Prisma, type WorktreeKind, type WorktreeStatus } from '../generated/prisma/client.js';
 import { MemoryService } from '../memory/memory.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { RoutinesService } from '../routines/routines.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
+import { settingSecretName } from '../settings/settings.service.js';
 import {
   ALLOWLIST_CONFIRM_OPTIONS,
   ALLOWLIST_CONFIRM_TITLE,
@@ -592,6 +593,14 @@ export class WorktreeService {
         where: { id: job.id },
         data: { status: 'DISCARDED', finishedAt: new Date() },
       });
+      await this.prisma.routine.updateMany({
+        where: { tenantId, worktreeJobId: job.id },
+        data: { worktreeJobId: null },
+      });
+      await this.prisma.chatThread.updateMany({
+        where: { tenantId, worktreeJobId: job.id },
+        data: { worktreeJobId: null },
+      });
       await this.prisma.mcpAccessToken.updateMany({
         where: { tenantId, jobId: job.id, revokedAt: null },
         data: { revokedAt: new Date() },
@@ -899,6 +908,15 @@ export class WorktreeService {
         where: { id: job.id },
         data: { status: 'PUBLISHED', finishedAt: new Date() },
       });
+      // Задача больше не активна: рутина и тред чата отвязываются (можно начать новую правку).
+      await tx.routine.updateMany({
+        where: { tenantId, worktreeJobId: job.id },
+        data: { worktreeJobId: null },
+      });
+      await tx.chatThread.updateMany({
+        where: { tenantId, worktreeJobId: job.id },
+        data: { worktreeJobId: null },
+      });
       await this.audit.record(
         {
           tenantId,
@@ -1097,7 +1115,7 @@ export class WorktreeService {
       try {
         const raw = JSON.parse(await readFile(path.join(dir, file), 'utf8')) as unknown;
         const def = SettingDefinitionSchema.parse(raw);
-        await this.prisma.settingDefinition.upsert({
+        const saved = await this.prisma.settingDefinition.upsert({
           where: { tenantId_key: { tenantId, key: def.key } },
           create: {
             tenantId,
@@ -1118,11 +1136,36 @@ export class WorktreeService {
             options: def.options ?? [],
             required: def.required,
           },
+          select: { id: true },
         });
+        if (def.type === 'secret') await this.linkPendingSettingSecret(tenantId, saved.id, def.key);
       } catch {
         // Игнорируем некорректные несвязанные json
       }
     }
+  }
+
+  /**
+   * Ключ, введённый через карточку SECRET до публикации (`ADD_SETTING`), уже лежит секретом
+   * `setting:<key>`, но определения в БД тогда ещё не было — связываем значение при публикации.
+   */
+  private async linkPendingSettingSecret(
+    tenantId: string,
+    definitionId: string,
+    key: string,
+  ): Promise<void> {
+    const existing = await this.prisma.settingValue.findUnique({ where: { definitionId } });
+    if (existing?.secretId) return;
+    const secret = await this.prisma.secret.findUnique({
+      where: { tenantId_name: { tenantId, name: settingSecretName(key) } },
+      select: { id: true },
+    });
+    if (!secret) return;
+    await this.prisma.settingValue.upsert({
+      where: { definitionId },
+      create: { tenantId, definitionId, value: Prisma.DbNull, secretId: secret.id },
+      update: { value: Prisma.DbNull, secretId: secret.id },
+    });
   }
 
   private async resolveUnconfirmedAllowlist(
