@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IdSchema, IsoDateTimeSchema } from './common.js';
+import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
 import { SettingKeySchema } from './settings.js';
 
@@ -246,3 +246,29 @@ export const PublishStageSchema = z.enum([
   'done',
 ]);
 export type PublishStage = z.infer<typeof PublishStageSchema>;
+
+export const AgentJobViewSchema = z.strictObject({
+  id: IdSchema,
+  tenantId: TenantIdSchema,
+  worktreeId: IdSchema.nullable(),
+  kind: AgentJobKindSchema,
+  status: AgentJobStatusSchema,
+  prompt: AgentPromptSchema,
+  cliAgentId: IdSchema,
+  cliSessionId: z.string().nullable(),
+  nodeKey: z.string().nullable(),
+  summary: z.string().nullable(),
+  error: z.unknown().nullable(),
+  createdAt: IsoDateTimeSchema,
+  startedAt: IsoDateTimeSchema.nullable(),
+  finishedAt: IsoDateTimeSchema.nullable(),
+});
+export type AgentJobView = z.infer<typeof AgentJobViewSchema>;
+
+export const PublishAgentJobResponseSchema = z.strictObject({
+  jobId: IdSchema,
+  status: z.literal('PUBLISHED'),
+  mergeCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
+  skillPath: z.string().optional(),
+});
+export type PublishAgentJobResponse = z.infer<typeof PublishAgentJobResponseSchema>;

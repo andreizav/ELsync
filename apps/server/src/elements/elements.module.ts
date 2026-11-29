@@ -30,11 +30,14 @@ import { DedupModule } from '../triggers/dedup.module.js';
 import { DedupService } from '../triggers/dedup.service.js';
 import { TriggerBatchService } from '../triggers/trigger-batch.service.js';
 import { WriteLedgerService } from '../triggers/write-ledger.service.js';
+import { LlmGatewayService } from '../usage/llm-gateway.service.js';
+import { UsageModule } from '../usage/usage.module.js';
 import { ArtifactsService } from './artifacts.service.js';
 import { ElementInvoker, LLM_GATEWAY } from './element-invoker.service.js';
 import { ElementRegistry } from './element-registry.service.js';
 import { ElementStateService } from './element-state.service.js';
 import { createImageGrayscaleHandler } from './manipulator/image.grayscale/handler.js';
+import { createLlmTransformHandler } from './manipulator/llm.transform/handler.js';
 import { createGdriveFolderReceiverHandler } from './receiver/gdrive.folder.receiver/handler.js';
 import { createLocalFolderReceiverHandler } from './receiver/local.folder.receiver/handler.js';
 import { createUiNotifyReceiverHandler } from './receiver/ui.notify.receiver/handler.js';
@@ -81,14 +84,14 @@ export class ElementsController {
 }
 
 @Module({
-  imports: [DevicesModule, DedupModule, GoogleIntegrationModule],
+  imports: [DevicesModule, DedupModule, GoogleIntegrationModule, UsageModule],
   controllers: [ElementsController],
   providers: [
     ArtifactsService,
     ElementStateService,
     ElementRegistry,
     ElementInvoker,
-    { provide: LLM_GATEWAY, useValue: undefined },
+    { provide: LLM_GATEWAY, useExisting: LlmGatewayService },
   ],
   exports: [ArtifactsService, ElementStateService, ElementRegistry, ElementInvoker, LLM_GATEWAY],
 })
@@ -128,6 +131,7 @@ export class ElementsModule implements OnModuleInit {
       createGdriveFolderReceiverHandler(this.googleDrive),
     );
     this.registry.registerHandler('image.grayscale', createImageGrayscaleHandler());
+    this.registry.registerHandler('llm.transform', createLlmTransformHandler());
     this.registry.registerHandler('ui.notify.receiver', createUiNotifyReceiverHandler());
   }
 }

@@ -28,8 +28,9 @@ export interface LlmMessage {
   content: string;
 }
 
-/** Запрос к `LlmGateway.complete` (§11.1); маршрутизация — по `ModelProfile(purpose)`. Реализация — T08a. */
+/** Запрос к `LlmGateway.complete` (§11.1); маршрутизация — по `ModelProfile(purpose)`. */
 export interface LlmCompleteRequest {
+  tenantId?: string;
   purpose: ModelPurpose;
   messages: LlmMessage[];
   /** JSON Schema ответа (Structured Outputs). */
@@ -45,6 +46,9 @@ export interface LlmCompleteResult {
   text: string;
   /** Разобранный ответ, если передана `schema`. */
   data?: unknown;
+  tokenUsageId?: string;
+  costUsd?: number | null;
+  costSource?: string;
   usage: {
     inputTokens: number;
     outputTokens: number;

@@ -1,0 +1,16 @@
+import { Module } from '@nestjs/common';
+import { AuditModule } from '../audit/audit.service.js';
+import { MemoryModule } from '../memory/memory.module.js';
+import { RealtimeModule } from '../realtime/realtime.module.js';
+import { RedisModule } from '../redis/redis.module.js';
+import { RoutinesModule } from '../routines/routines.module.js';
+import { WORKTREE_COMMAND_RUNNER, WorktreeService } from './worktree.service.js';
+import { WorktreesController } from './worktrees.controller.js';
+
+@Module({
+  imports: [RedisModule, RoutinesModule, AuditModule, MemoryModule, RealtimeModule],
+  controllers: [WorktreesController],
+  providers: [{ provide: WORKTREE_COMMAND_RUNNER, useValue: null }, WorktreeService],
+  exports: [WorktreeService],
+})
+export class WorktreesModule {}

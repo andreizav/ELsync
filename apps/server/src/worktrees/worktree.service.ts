@@ -1,0 +1,1385 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  AgentPromptSchema,
+  SettingDefinitionSchema,
+  agentPathAllowlist,
+  type AgentGatesResult,
+  type AgentJobKind,
+  type AgentJobView,
+  type AgentMessage,
+  type DiffFile,
+  type GateCheckResult,
+  type PublishAgentJobResponse,
+  type PublishStage,
+  type RoutineGraph,
+  type WorktreeDiff,
+} from '@elsync/shared';
+import type { Redis } from 'ioredis';
+import { AuditService, type AuditActor } from '../audit/audit.service.js';
+import { ElsyncError } from '../common/elsync-error.js';
+import { describeError } from '../common/timeout.js';
+import { PrismaService } from '../database/prisma.service.js';
+import type { Prisma, WorktreeKind } from '../generated/prisma/client.js';
+import { MemoryService } from '../memory/memory.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
+import { RedisService } from '../redis/redis.service.js';
+import { RoutinesService } from '../routines/routines.service.js';
+import { SecretScrubber } from '../security/secret-scrubber.js';
+
+const execFileAsync = promisify(execFile);
+
+export const WORKTREE_COMMAND_RUNNER = Symbol('WORKTREE_COMMAND_RUNNER');
+
+export type GateStage = 'build' | 'typecheck' | 'test';
+export type GateMode = 'testing' | 'publish';
+
+export interface WorktreeCommandRunner {
+  runGateStep(params: {
+    cwd: string;
+    stage: GateStage;
+    mode: GateMode;
+    baseCommit: string;
+    context: 'worktree' | 'post_merge';
+  }): Promise<GateCheckResult>;
+}
+
+const MAX_PATCH_CHARS = 120_000;
+
+const SECRET_DIFF_PATTERNS: readonly RegExp[] = [
+  /sk-ant-[A-Za-z0-9_-]{8,}/,
+  /AIza[0-9A-Za-z_-]{20,}/,
+  /ya29\.[0-9A-Za-z._-]{10,}/,
+  /ghp_[0-9A-Za-z]{20,}/,
+  /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/,
+];
+
+const FORBIDDEN_PATH_PATTERNS: readonly string[] = [
+  'apps/server/prisma/migrations/**',
+  '.env',
+  '.env.*',
+  '**/.env*',
+  'docker/**',
+  'scripts/**',
+];
+
+export function matchGlobPath(relPath: string, pattern: string): boolean {
+  const normalized = relPath.split(path.sep).join('/');
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*\//g, '@@GLOBSTAR_SLASH@@')
+    .replace(/\*\*/g, '@@GLOBSTAR@@')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\?/g, '[^/]')
+    .replace(/@@GLOBSTAR_SLASH@@/g, '(?:.+/)?')
+    .replace(/@@GLOBSTAR@@/g, '.*');
+  return new RegExp(`^${escaped}$`).test(normalized);
+}
+
+function sortNodesTopologically<T extends { nodeKey: string }>(
+  nodes: readonly T[],
+  edges: ReadonlyArray<{ fromNodeKey: string; toNodeKey: string }>,
+): T[] {
+  const byKey = new Map(nodes.map((n) => [n.nodeKey, n]));
+  const inDegree = new Map<string, number>(nodes.map((n) => [n.nodeKey, 0]));
+  const adj = new Map<string, string[]>(nodes.map((n) => [n.nodeKey, []]));
+  for (const e of edges) {
+    if (byKey.has(e.fromNodeKey) && byKey.has(e.toNodeKey)) {
+      adj.get(e.fromNodeKey)?.push(e.toNodeKey);
+      inDegree.set(e.toNodeKey, (inDegree.get(e.toNodeKey) ?? 0) + 1);
+    }
+  }
+  const queue = nodes.filter((n) => (inDegree.get(n.nodeKey) ?? 0) === 0).map((n) => n.nodeKey);
+  const ordered: T[] = [];
+  while (queue.length > 0) {
+    const key = queue.shift();
+    if (key === undefined) continue;
+    const item = byKey.get(key);
+    if (item) ordered.push(item);
+    for (const next of adj.get(key) ?? []) {
+      const deg = (inDegree.get(next) ?? 1) - 1;
+      inDegree.set(next, deg);
+      if (deg === 0) queue.push(next);
+    }
+  }
+  if (ordered.length < nodes.length) {
+    const seen = new Set(ordered.map((n) => n.nodeKey));
+    for (const n of nodes) if (!seen.has(n.nodeKey)) ordered.push(n);
+  }
+  return ordered;
+}
+
+function slugifyBranchPart(input: string): string {
+  const cleaned = input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return cleaned || `job-${randomUUID().slice(0, 8)}`;
+}
+
+function kindToWorktreeKind(kind: AgentJobKind): WorktreeKind {
+  switch (kind) {
+    case 'CREATE_ROUTINE':
+    case 'EDIT_ROUTINE':
+    case 'EDIT_NODE':
+      return 'ROUTINE';
+    case 'CREATE_ELEMENT':
+      return 'ELEMENT';
+    case 'ADD_SETTING':
+      return 'SETTING';
+    case 'CHAT_FILE_WRITE':
+      return 'CHAT';
+  }
+}
+
+function kindToBranchPrefix(wtKind: WorktreeKind): string {
+  return wtKind.toLowerCase();
+}
+
+export function createPnpmCommandRunner(): WorktreeCommandRunner {
+  return {
+    async runGateStep({ cwd, stage, mode, baseCommit }): Promise<GateCheckResult> {
+      const started = Date.now();
+      const args = mode === 'testing' ? ['--filter', `...[${baseCommit}]`, stage] : [stage];
+      try {
+        await execFileAsync('pnpm', args, {
+          cwd,
+          timeout: 300_000,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+        return { ok: true, durationMs: Math.max(0, Date.now() - started) };
+      } catch (error) {
+        const stderr =
+          typeof (error as { stderr?: unknown }).stderr === 'string'
+            ? (error as { stderr: string }).stderr
+            : describeError(error);
+        return {
+          ok: false,
+          durationMs: Math.max(0, Date.now() - started),
+          message: SecretScrubber.scrubString(stderr).slice(-2000),
+        };
+      }
+    },
+  };
+}
+
+/**
+ * Управление git worktree, гейтами, диффом и публикацией (`WorktreeService`, §10.4, §10.6, T08a).
+ */
+@Injectable()
+export class WorktreeService {
+  private readonly logger = new Logger(WorktreeService.name);
+  private readonly runner: WorktreeCommandRunner;
+  private localGitChain: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+    private readonly routines: RoutinesService,
+    private readonly audit: AuditService,
+    private readonly memory: MemoryService,
+    private readonly realtime: RealtimeService,
+    @Optional() @Inject(WORKTREE_COMMAND_RUNNER) runner?: WorktreeCommandRunner | null,
+  ) {
+    this.runner = runner ?? createPnpmCommandRunner();
+  }
+
+  private get repoDir(): string {
+    return path.resolve(process.env['ELSYNC_REPO_DIR']?.trim() || process.cwd());
+  }
+
+  private get worktreesDir(): string {
+    const raw = process.env['ELSYNC_WORKTREES_DIR']?.trim();
+    if (raw) return path.resolve(raw);
+    return path.resolve(this.repoDir, '..', 'elsync-worktrees');
+  }
+
+  private get maxActiveWorktrees(): number {
+    const raw = Number(process.env['MAX_ACTIVE_WORKTREES'] ?? 5);
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 5;
+  }
+
+  /** Создаёт изолированный worktree вне репозитория и `AgentJob` (для тестов T08a и оркестратора T08b). */
+  async createWorktreeForJob(
+    tenantId: string,
+    promptRaw: unknown,
+    options: {
+      slugHint?: string;
+      cliAgentId?: string;
+      actor?: AuditActor;
+    } = {},
+  ): Promise<AgentJobView> {
+    const prompt = AgentPromptSchema.parse(promptRaw);
+    const wtKind = kindToWorktreeKind(prompt.kind);
+
+    const repoReal = await realpath(this.repoDir);
+    await mkdir(this.worktreesDir, { recursive: true });
+    const worktreesReal = await realpath(this.worktreesDir);
+
+    if (worktreesReal === repoReal || worktreesReal.startsWith(repoReal + path.sep)) {
+      throw new ElsyncError(
+        'WORKTREE_PATH_INSIDE_REPO',
+        'ELSYNC_WORKTREES_DIR должен находиться вне ELSYNC_REPO_DIR (§10.4)',
+        { repoDir: repoReal, worktreesDir: worktreesReal },
+        { status: 500 },
+      );
+    }
+
+    const activeCount = await this.prisma.worktree.count({
+      where: { tenantId, status: { in: ['CREATING', 'ACTIVE', 'READY', 'TESTING', 'MERGING'] } },
+    });
+    if (activeCount >= this.maxActiveWorktrees) {
+      throw new ElsyncError(
+        'WORKTREE_LIMIT_EXCEEDED',
+        `Достигнут лимит активных worktree (${this.maxActiveWorktrees})`,
+        { activeCount, limit: this.maxActiveWorktrees },
+        { status: 409 },
+      );
+    }
+
+    const cliAgentId =
+      options.cliAgentId ?? (await this.resolveCliAgentId(tenantId, prompt.model.agent));
+    const baseSlug = slugifyBranchPart(options.slugHint ?? prompt.text);
+    const branchPrefix = kindToBranchPrefix(wtKind);
+
+    let chosenSlug = baseSlug;
+    let branch = `feat/${branchPrefix}-${baseSlug}`;
+    for (let idx = 1; idx <= 50; idx++) {
+      const candidateSlug = idx === 1 ? baseSlug : `${baseSlug}-${idx}`;
+      const candidateBranch = `feat/${branchPrefix}-${candidateSlug}`;
+      const [dbExists, gitExists] = await Promise.all([
+        this.prisma.worktree.findUnique({
+          where: { branch: candidateBranch },
+          select: { id: true },
+        }),
+        this.gitBranchExists(repoReal, candidateBranch),
+      ]);
+      if (!dbExists && !gitExists) {
+        chosenSlug = candidateSlug;
+        branch = candidateBranch;
+        break;
+      }
+    }
+
+    const wtPath = path.join(worktreesReal, `${branchPrefix}-${chosenSlug}`);
+    const baseCommit = await this.git(repoReal, ['rev-parse', 'HEAD']);
+    await this.git(repoReal, ['worktree', 'add', '-b', branch, wtPath, 'main']);
+
+    const job = await this.prisma.$transaction(async (tx) => {
+      const wt = await tx.worktree.create({
+        data: {
+          tenantId,
+          kind: wtKind,
+          slug: chosenSlug,
+          branch,
+          path: wtPath,
+          baseCommit,
+          headCommit: baseCommit,
+          status: 'READY',
+          ...(prompt.routineId && { routineId: prompt.routineId }),
+        },
+      });
+      const createdJob = await tx.agentJob.create({
+        data: {
+          tenantId,
+          worktreeId: wt.id,
+          kind: prompt.kind,
+          status: 'READY_FOR_REVIEW',
+          prompt: prompt as unknown as Prisma.InputJsonValue,
+          cliAgentId,
+        },
+      });
+      await this.audit.record(
+        {
+          tenantId,
+          actor: { ...options.actor, agentJobId: createdJob.id },
+          action: 'agent_job.worktree.create',
+          target: `agent_job:${createdJob.id}`,
+          details: { kind: prompt.kind, branch, worktreePath: wtPath },
+        },
+        tx,
+      );
+      return createdJob;
+    });
+
+    return toAgentJobView(job);
+  }
+
+  async getJob(tenantId: string, jobId: string): Promise<AgentJobView> {
+    const job = await this.prisma.agentJob.findFirst({ where: { id: jobId, tenantId } });
+    if (!job) {
+      throw new ElsyncError(
+        'AGENT_JOB_NOT_FOUND',
+        'Агентская задача не найдена',
+        { jobId },
+        { status: 404 },
+      );
+    }
+    return toAgentJobView(job);
+  }
+
+  async getJobMessages(tenantId: string, jobId: string): Promise<AgentMessage[]> {
+    await this.getJob(tenantId, jobId);
+    const rows = await this.prisma.agentMessage.findMany({
+      where: { tenantId, jobId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      jobId: row.jobId,
+      ...(row.nodeKey !== null && { nodeId: row.nodeKey }),
+      role: row.role as AgentMessage['role'],
+      kind: row.kind as AgentMessage['kind'],
+      content: row.content,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  async approveNode(
+    tenantId: string,
+    jobId: string,
+    nodeKey: string,
+    actor: AuditActor,
+  ): Promise<{ approved: true; nodeId: string }> {
+    const job = await this.loadJobWithWorktree(tenantId, jobId);
+    const prompt = AgentPromptSchema.parse(job.prompt);
+    const routineId = prompt.routineId ?? job.worktree?.routineId;
+    if (!routineId) {
+      throw new ElsyncError(
+        'ROUTINE_NOT_ATTACHED',
+        'У задачи нет привязанной рутины для подтверждения узла',
+        { jobId },
+        { status: 400 },
+      );
+    }
+
+    const routine = await this.prisma.routine.findFirst({
+      where: { id: routineId, tenantId },
+      select: { draftVersionId: true },
+    });
+    const draftVersionId = routine?.draftVersionId;
+    if (!draftVersionId) {
+      throw new ElsyncError(
+        'ROUTINE_DRAFT_NOT_FOUND',
+        'Черновик/DEMO версия рутины не найдена',
+        { routineId },
+        { status: 404 },
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const node = await tx.nodeInstance.findFirst({
+        where: { routineVersionId: draftVersionId, tenantId, nodeKey },
+      });
+      if (!node) {
+        throw new ElsyncError('NODE_NOT_FOUND', 'Узел не найден', { nodeKey }, { status: 404 });
+      }
+      await tx.nodeInstance.update({ where: { id: node.id }, data: { approvedAt: new Date() } });
+
+      const ver = await tx.routineVersion.findUniqueOrThrow({
+        where: { id: draftVersionId },
+      });
+      const graph = ver.graph as unknown as RoutineGraph;
+      const updatedGraph: RoutineGraph = {
+        ...graph,
+        nodes: graph.nodes.map((n) => (n.id === nodeKey ? { ...n, approved: true } : n)),
+      };
+      await tx.routineVersion.update({
+        where: { id: ver.id },
+        data: { graph: updatedGraph as unknown as Prisma.InputJsonValue },
+      });
+      await this.audit.record(
+        {
+          tenantId,
+          actor: { ...actor, agentJobId: jobId },
+          action: 'agent_job.node.approve',
+          target: `agent_job:${jobId}:node:${nodeKey}`,
+          details: { routineId, nodeKey },
+        },
+        tx,
+      );
+    });
+
+    return { approved: true, nodeId: nodeKey };
+  }
+
+  async getDiff(tenantId: string, jobId: string): Promise<WorktreeDiff> {
+    const job = await this.loadJobWithWorktree(tenantId, jobId);
+    const wt = this.requireWorktree(job);
+    const kind = AgentPromptSchema.parse(job.prompt).kind;
+
+    await this.commitDirtyWorktreeChanges(wt.path, `chore(elsync): snapshot ${job.id}`);
+    const headCommit = await this.git(wt.path, ['rev-parse', 'HEAD']);
+    await this.prisma.worktree.update({ where: { id: wt.id }, data: { headCommit } });
+
+    const { files, patch, truncated } = await this.computeDiffDetails(
+      wt.path,
+      wt.baseCommit,
+      headCommit,
+      kind,
+    );
+
+    return {
+      jobId: job.id,
+      branch: wt.branch,
+      baseCommit: wt.baseCommit,
+      headCommit,
+      files,
+      ...(patch !== undefined && { patch }),
+      truncated,
+    };
+  }
+
+  async runGates(
+    tenantId: string,
+    jobId: string,
+    mode: GateMode = 'publish',
+    actor: AuditActor = {},
+  ): Promise<{
+    result: AgentGatesResult;
+    forbiddenViolations: string[];
+    secretFindings: string[];
+    unconfirmedAllowlistViolations: string[];
+  }> {
+    const totalStart = Date.now();
+    const job = await this.loadJobWithWorktree(tenantId, jobId);
+    const wt = this.requireWorktree(job);
+    const kind = AgentPromptSchema.parse(job.prompt).kind;
+
+    await this.commitDirtyWorktreeChanges(wt.path, `chore(elsync): gate snapshot ${job.id}`);
+    const headCommit = await this.git(wt.path, ['rev-parse', 'HEAD']);
+
+    const { files, secretFindings } = await this.computeDiffDetails(
+      wt.path,
+      wt.baseCommit,
+      headCommit,
+      kind,
+    );
+
+    const forbiddenViolations = files
+      .filter((f) => FORBIDDEN_PATH_PATTERNS.some((p) => matchGlobPath(f.path, p)))
+      .map((f) => f.path);
+
+    const outsidePaths = files.filter((f) => f.outsideAllowlist).map((f) => f.path);
+    const unconfirmedAllowlistViolations = await this.resolveUnconfirmedAllowlist(
+      tenantId,
+      job.id,
+      outsidePaths,
+    );
+
+    const [buildRes, typecheckRes, testRes] = await Promise.all([
+      this.runner.runGateStep({
+        cwd: wt.path,
+        stage: 'build',
+        mode,
+        baseCommit: wt.baseCommit,
+        context: 'worktree',
+      }),
+      this.runner.runGateStep({
+        cwd: wt.path,
+        stage: 'typecheck',
+        mode,
+        baseCommit: wt.baseCommit,
+        context: 'worktree',
+      }),
+      this.runner.runGateStep({
+        cwd: wt.path,
+        stage: 'test',
+        mode,
+        baseCommit: wt.baseCommit,
+        context: 'worktree',
+      }),
+    ]);
+
+    const allowlistOk =
+      forbiddenViolations.length === 0 &&
+      secretFindings.length === 0 &&
+      unconfirmedAllowlistViolations.length === 0;
+
+    const allViolations = [
+      ...forbiddenViolations.map((p) => `FORBIDDEN:${p}`),
+      ...secretFindings,
+      ...unconfirmedAllowlistViolations,
+    ];
+
+    const result: AgentGatesResult = {
+      jobId: job.id,
+      build: buildRes,
+      typecheck: typecheckRes,
+      test: testRes,
+      allowlist: { ok: allowlistOk, violations: allViolations },
+      durationMs: Math.max(0, Date.now() - totalStart),
+    };
+
+    await this.prisma.agentMessage.create({
+      data: {
+        tenantId,
+        jobId: job.id,
+        role: 'system',
+        kind: 'gate_result',
+        content: result as unknown as Prisma.InputJsonValue,
+      },
+    });
+    await this.audit.record({
+      tenantId,
+      actor: { ...actor, agentJobId: job.id },
+      action: 'agent_job.gates',
+      target: `agent_job:${job.id}`,
+      details: { mode, allowlistOk, buildOk: buildRes.ok, testOk: testRes.ok },
+    });
+    this.realtime.publish(tenantId, 'agent.gates.result', result, { jobId: job.id });
+
+    return {
+      result,
+      forbiddenViolations,
+      secretFindings,
+      unconfirmedAllowlistViolations,
+    };
+  }
+
+  async publish(
+    tenantId: string,
+    jobId: string,
+    actor: AuditActor,
+  ): Promise<PublishAgentJobResponse> {
+    return this.withGitLock(() => this.publishUnderLock(tenantId, jobId, actor));
+  }
+
+  async discard(tenantId: string, jobId: string, actor: AuditActor): Promise<{ discarded: true }> {
+    return this.withGitLock(async () => {
+      const job = await this.loadJobWithWorktree(tenantId, jobId);
+      const wt = job.worktree;
+      if (wt) {
+        const repoReal = await realpath(this.repoDir);
+        await this.cleanupGitWorktree(repoReal, wt.path, wt.branch);
+        await this.prisma.worktree.update({
+          where: { id: wt.id },
+          data: { status: 'DISCARDED', removedAt: new Date() },
+        });
+      }
+      await this.prisma.agentJob.update({
+        where: { id: job.id },
+        data: { status: 'DISCARDED', finishedAt: new Date() },
+      });
+      await this.audit.record({
+        tenantId,
+        actor: { ...actor, agentJobId: job.id },
+        action: 'agent_job.discard',
+        target: `agent_job:${job.id}`,
+      });
+      return { discarded: true };
+    });
+  }
+
+  private async publishUnderLock(
+    tenantId: string,
+    jobId: string,
+    actor: AuditActor,
+  ): Promise<PublishAgentJobResponse> {
+    const job = await this.loadJobWithWorktree(tenantId, jobId);
+    const wt = this.requireWorktree(job);
+    const prompt = AgentPromptSchema.parse(job.prompt);
+    const routineId = prompt.routineId ?? wt.routineId;
+    const repoReal = await realpath(this.repoDir);
+
+    const emitStage = (stage: PublishStage, ok: boolean, message?: string): void => {
+      this.realtime.publish(
+        tenantId,
+        'agent.publish.progress',
+        { jobId, stage, ok, ...(message !== undefined && { message }) },
+        { jobId },
+      );
+    };
+
+    // 1) Проверяем подтверждение узлов DEMO-рутины (§10.6 #4)
+    if (
+      routineId &&
+      (prompt.kind === 'CREATE_ROUTINE' ||
+        prompt.kind === 'EDIT_ROUTINE' ||
+        prompt.kind === 'EDIT_NODE')
+    ) {
+      const routineRow = await this.prisma.routine.findFirst({
+        where: { id: routineId, tenantId },
+        select: { draftVersionId: true },
+      });
+      if (routineRow?.draftVersionId) {
+        const unapproved = await this.prisma.nodeInstance.findMany({
+          where: { routineVersionId: routineRow.draftVersionId, tenantId, approvedAt: null },
+          select: { nodeKey: true },
+        });
+        if (unapproved.length > 0) {
+          emitStage('gates', false, 'Не все узлы отмечены Done');
+          throw new ElsyncError(
+            'PUBLISH_NODES_NOT_APPROVED',
+            'Перед публикацией отметьте Done для всех узлов DEMO-рутины',
+            { nodeKeys: unapproved.map((n) => n.nodeKey) },
+            { status: 409 },
+          );
+        }
+      }
+    }
+
+    // 2) Гейты перед публикацией (§10.6 #1-3)
+    const gates = await this.runGates(tenantId, jobId, 'publish', actor);
+    if (
+      !gates.result.build.ok ||
+      !gates.result.typecheck.ok ||
+      !gates.result.test.ok ||
+      !gates.result.allowlist.ok
+    ) {
+      emitStage('gates', false, 'Гейты публикации не пройдены');
+      throw new ElsyncError(
+        gates.secretFindings.length > 0
+          ? 'PUBLISH_SECRET_DETECTED'
+          : gates.forbiddenViolations.length > 0
+            ? 'PUBLISH_FORBIDDEN_PATH'
+            : !gates.result.allowlist.ok
+              ? 'PUBLISH_ALLOWLIST_CONFIRM_REQUIRED'
+              : 'PUBLISH_GATES_FAILED',
+        'Публикация заблокирована гейтами',
+        gates,
+        { status: 409 },
+      );
+    }
+    emitStage('gates', true);
+
+    await this.prisma.agentJob.update({ where: { id: job.id }, data: { status: 'PUBLISHING' } });
+
+    // 3) Merge в main с 1 автоматической попыткой rebase при конфликте
+    const routineName = routineId
+      ? ((await this.prisma.routine.findFirst({ where: { id: routineId, tenantId } }))?.name ??
+        wt.slug)
+      : wt.slug;
+
+    let mergeCommit: string;
+    try {
+      await this.git(repoReal, ['checkout', 'main']);
+      try {
+        await this.git(repoReal, [
+          'merge',
+          '--no-ff',
+          wt.branch,
+          '-m',
+          `feat(routine): ${routineName} [elsync-job:${job.id}]`,
+        ]);
+      } catch {
+        await this.git(repoReal, ['merge', '--abort']).catch(() => {});
+        await this.git(wt.path, ['rebase', 'main']);
+        const reGates = await this.runGates(tenantId, jobId, 'publish', actor);
+        if (
+          !reGates.result.build.ok ||
+          !reGates.result.typecheck.ok ||
+          !reGates.result.test.ok ||
+          !reGates.result.allowlist.ok
+        ) {
+          throw new Error('Гейты после rebase не пройдены');
+        }
+        await this.git(repoReal, [
+          'merge',
+          '--no-ff',
+          wt.branch,
+          '-m',
+          `feat(routine): ${routineName} [elsync-job:${job.id}]`,
+        ]);
+      }
+      mergeCommit = await this.git(repoReal, ['rev-parse', 'HEAD']);
+      emitStage('merge', true, mergeCommit);
+    } catch (error) {
+      await this.prisma.agentJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'FAILED',
+          error: { code: 'PUBLISH_MERGE_FAILED', message: describeError(error) },
+        },
+      });
+      emitStage('merge', false, describeError(error));
+      throw new ElsyncError(
+        'PUBLISH_MERGE_FAILED',
+        `Ошибка merge в main: ${describeError(error)}`,
+        undefined,
+        {
+          status: 409,
+        },
+      );
+    }
+
+    // 4) Генерация SKILL.md (§10.8) + синхронизация SettingDefinition из JSON
+    let skillPathRel: string | undefined;
+    let skillCommit: string | undefined;
+    if (routineId) {
+      const skillRes = await this.generateAndCommitRoutineSkill(
+        repoReal,
+        tenantId,
+        routineId,
+        mergeCommit,
+        prompt.text,
+      );
+      if (skillRes) {
+        skillPathRel = skillRes.relPath;
+        skillCommit = skillRes.commitHash;
+      }
+    }
+    emitStage('skill', true, skillPathRel);
+
+    await this.syncSettingsDefinitionsFromRepo(repoReal, tenantId);
+
+    // 5) Проверка сборки main после merge; при поломке — git revert + Alert (§10.6)
+    const postBuild = await this.runner.runGateStep({
+      cwd: repoReal,
+      stage: 'build',
+      mode: 'publish',
+      baseCommit: mergeCommit,
+      context: 'post_merge',
+    });
+
+    if (!postBuild.ok) {
+      emitStage('restart', false, postBuild.message);
+      const revertCommit = await (async () => {
+        if (skillCommit) {
+          await this.git(repoReal, ['revert', '--no-edit', skillCommit]).catch(() => {});
+        }
+        await this.git(repoReal, ['revert', '-m', '1', '--no-edit', mergeCommit]);
+        return this.git(repoReal, ['rev-parse', 'HEAD']);
+      })();
+
+      const alertMsg = `Мёрж ${mergeCommit.slice(0, 7)} автоматически откачен (${revertCommit.slice(0, 7)}): ${postBuild.message ?? 'build failed'}`;
+
+      let alertId: string | undefined;
+      if (routineId) {
+        const latestStep = await this.prisma.runStep.findFirst({
+          where: { tenantId, run: { routineId } },
+          orderBy: { startedAt: 'desc' },
+          select: { id: true, runId: true },
+        });
+        if (latestStep) {
+          const alert = await this.prisma.alert.create({
+            data: {
+              tenantId,
+              routineId,
+              runId: latestStep.runId,
+              stepId: latestStep.id,
+              severity: 'error',
+              title: 'Откат публикации: сломанная сборка main',
+              message: alertMsg,
+              actions: ['abort_run'],
+              allowFreeText: false,
+              status: 'OPEN',
+              channels: ['ui'],
+            },
+          });
+          alertId = alert.id;
+          this.realtime.publish(tenantId, 'alert.created', {
+            id: alert.id,
+            runId: latestStep.runId,
+            stepId: latestStep.id,
+            routineId,
+            origin: {
+              tenantId,
+              namespace: `routine:${routineId}`,
+              runId: latestStep.runId,
+              sourceType: 'api',
+              triggeredAt: new Date().toISOString(),
+            },
+            severity: 'error',
+            title: alert.title,
+            message: alert.message,
+            actions: ['abort_run'],
+            allowFreeText: false,
+            status: 'OPEN',
+            channels: ['ui'],
+          });
+        }
+      }
+
+      await this.prisma.agentMessage.create({
+        data: {
+          tenantId,
+          jobId: job.id,
+          role: 'system',
+          kind: 'text',
+          content: {
+            alert: true,
+            severity: 'error',
+            title: 'Откат публикации: сломанная сборка main',
+            message: alertMsg,
+            mergeCommit,
+            revertCommit,
+          } as unknown as Prisma.InputJsonValue,
+        },
+      });
+      await this.audit.record({
+        tenantId,
+        actor: { ...actor, agentJobId: job.id },
+        action: 'agent_job.publish.reverted',
+        target: `agent_job:${job.id}`,
+        details: { mergeCommit, revertCommit, ...(alertId && { alertId }) },
+      });
+
+      await this.prisma.agentJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'FAILED',
+          error: {
+            code: 'PUBLISH_BUILD_REVERTED',
+            message: postBuild.message ?? 'build failed',
+            mergeCommit,
+            revertCommit,
+          },
+        },
+      });
+      this.realtime.publish(
+        tenantId,
+        'agent.job.status',
+        { jobId: job.id, status: 'FAILED' },
+        { jobId: job.id, ...(routineId && { routineId }) },
+      );
+
+      throw new ElsyncError(
+        'PUBLISH_BUILD_REVERTED',
+        'Сборка main после мёржа сломалась; выполнен автоматический revert-коммит',
+        { mergeCommit, revertCommit, ...(alertId !== undefined && { alertId }) },
+        { status: 500 },
+      );
+    }
+
+    // 6) Публикация БД + индексация в Qdrant + restart signal + cleanup worktree
+    if (routineId) {
+      const rRow = await this.prisma.routine.findFirst({
+        where: { id: routineId, tenantId },
+        select: { draftVersionId: true },
+      });
+      if (rRow?.draftVersionId) {
+        await this.routines.publishVersion(tenantId, routineId, rRow.draftVersionId, actor, {
+          gitCommit: mergeCommit,
+        });
+      }
+    }
+
+    await this.indexExperienceOnPublish(tenantId, job.id, wt, prompt.text, routineId ?? undefined);
+    emitStage('index', true);
+
+    this.realtime.publish(tenantId, 'server.restarting', { reason: 'publish', etaSec: 5 });
+    emitStage('restart', true);
+
+    await this.cleanupGitWorktree(repoReal, wt.path, wt.branch);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.worktree.update({
+        where: { id: wt.id },
+        data: { status: 'MERGED', mergeCommit, removedAt: new Date() },
+      });
+      await tx.agentJob.update({
+        where: { id: job.id },
+        data: { status: 'PUBLISHED', finishedAt: new Date() },
+      });
+      await this.audit.record(
+        {
+          tenantId,
+          actor: { ...actor, agentJobId: job.id },
+          action: 'agent_job.publish',
+          target: `agent_job:${job.id}`,
+          details: {
+            mergeCommit,
+            branch: wt.branch,
+            ...(skillPathRel && { skillPath: skillPathRel }),
+          },
+        },
+        tx,
+      );
+    });
+
+    emitStage('cleanup', true);
+    emitStage('done', true, mergeCommit);
+
+    return {
+      jobId: job.id,
+      status: 'PUBLISHED',
+      mergeCommit,
+      ...(skillPathRel !== undefined && { skillPath: skillPathRel }),
+    };
+  }
+
+  private async generateAndCommitRoutineSkill(
+    repoDir: string,
+    tenantId: string,
+    routineId: string,
+    mergeCommit: string,
+    originalPrompt: string,
+  ): Promise<{ relPath: string; commitHash: string } | null> {
+    const routine = await this.prisma.routine.findFirst({
+      where: { id: routineId, tenantId },
+      include: {
+        folder: true,
+        draftVersion: {
+          include: {
+            nodeInstances: { include: { elementDefinition: true } },
+            edges: true,
+            triggers: true,
+          },
+        },
+        publishedVersion: {
+          include: {
+            nodeInstances: { include: { elementDefinition: true } },
+            edges: true,
+            triggers: true,
+          },
+        },
+      },
+    });
+    if (!routine) return null;
+    const version = routine.draftVersion ?? routine.publishedVersion;
+    const nodes = sortNodesTopologically(version?.nodeInstances ?? [], version?.edges ?? []);
+    const graphSummary = nodes.map((n) => n.elementDefinition.key).join(' → ') || '(пусто)';
+    const triggerList =
+      (version?.triggers ?? []).map((t) => `${t.type}${t.enabled ? '' : ' (off)'}`).join(', ') ||
+      'MANUAL';
+
+    const nodeLines = nodes
+      .map(
+        (n) =>
+          `- \`${n.elementDefinition.key}@${n.elementDefinition.version}\` (\`${n.nodeKey}\`): mode=${n.contextMode}`,
+      )
+      .join('\n');
+
+    const md = [
+      '---',
+      `name: routine-${routine.slug}`,
+      `description: ${routine.description ?? routine.name}`,
+      '---',
+      `# ${routine.name}`,
+      `- Папка: ${routine.folder.name} · Статус: PUBLISHED · Версия: v${version?.version ?? 1} · Коммит: ${mergeCommit.slice(0, 7)}`,
+      `- Граф: ${graphSummary}`,
+      `- Триггеры: ${triggerList}`,
+      '',
+      '## Элементы и настройки',
+      nodeLines || '- (нет узлов)',
+      '',
+      '## Как изменять',
+      'Правки — только через AgentJob EDIT_ROUTINE/EDIT_NODE (worktree → гейты → publish). Исходный промпт и правки из чата:',
+      originalPrompt,
+      '',
+      '## Как проверять',
+      '- `pnpm build && pnpm typecheck && pnpm test`',
+      '',
+    ].join('\n');
+
+    const relPath = `.claude/skills/routines/${routine.slug}/SKILL.md`;
+    const absPath = path.join(repoDir, relPath);
+    await mkdir(path.dirname(absPath), { recursive: true });
+    await writeFile(absPath, md, 'utf8');
+    await this.git(repoDir, ['add', relPath]);
+    const commitHash = await this.gitAndHead(repoDir, [
+      'commit',
+      '-m',
+      `chore(skills): routine ${routine.slug}`,
+    ]);
+    return { relPath, commitHash };
+  }
+
+  private async indexExperienceOnPublish(
+    tenantId: string,
+    jobId: string,
+    wt: { slug: string; branch: string },
+    promptText: string,
+    routineId?: string,
+  ): Promise<void> {
+    if (!routineId) return;
+    try {
+      const routine = await this.prisma.routine.findFirst({
+        where: { id: routineId, tenantId },
+        include: {
+          publishedVersion: {
+            include: { nodeInstances: { include: { elementDefinition: true } }, edges: true },
+          },
+        },
+      });
+      if (!routine) return;
+      const nodes = sortNodesTopologically(
+        routine.publishedVersion?.nodeInstances ?? [],
+        routine.publishedVersion?.edges ?? [],
+      );
+      const graphSummary = nodes.map((n) => n.elementDefinition.key).join(' → ');
+      const now = new Date().toISOString();
+
+      await this.memory.upsertTexts({
+        tenantId,
+        items: [
+          {
+            id: randomUUID(),
+            text: promptText,
+            payload: {
+              namespace: `routine:${routine.id}`,
+              kind: 'routine_prompt',
+              ref: {
+                routineId: routine.id,
+                ...(routine.publishedVersionId && { routineVersionId: routine.publishedVersionId }),
+              },
+              title: routine.name,
+              text: promptText,
+              ...(graphSummary && { graph_summary: graphSummary }),
+              success: true,
+              lang: 'ru',
+              created_at: now,
+            },
+          },
+          ...(graphSummary
+            ? [
+                {
+                  id: randomUUID(),
+                  text: `${routine.name}: ${graphSummary}`,
+                  payload: {
+                    namespace: `routine:${routine.id}`,
+                    kind: 'routine_architecture' as const,
+                    ref: {
+                      routineId: routine.id,
+                      ...(routine.publishedVersionId && {
+                        routineVersionId: routine.publishedVersionId,
+                      }),
+                    },
+                    title: `${routine.name} (${wt.branch})`,
+                    text: graphSummary,
+                    graph_summary: graphSummary,
+                    success: true,
+                    lang: 'ru' as const,
+                    created_at: now,
+                  },
+                },
+              ]
+            : []),
+        ],
+      });
+    } catch (error) {
+      // Если ai-worker / Qdrant недоступны в изолированном окружении, логируем предупреждение, но не рвём публикацию
+      this.logger.warn(
+        `Не удалось проиндексировать опыт в Qdrant для job ${jobId}: ${describeError(error)}`,
+      );
+    }
+  }
+
+  private async syncSettingsDefinitionsFromRepo(repoDir: string, tenantId: string): Promise<void> {
+    const dir = path.join(repoDir, 'config', 'settings', 'definitions');
+    let entries: string[];
+    try {
+      const { readdir } = await import('node:fs/promises');
+      entries = (await readdir(dir)).filter((f) => f.endsWith('.json'));
+    } catch {
+      return;
+    }
+
+    for (const file of entries) {
+      try {
+        const raw = JSON.parse(await readFile(path.join(dir, file), 'utf8')) as unknown;
+        const def = SettingDefinitionSchema.parse(raw);
+        await this.prisma.settingDefinition.upsert({
+          where: { tenantId_key: { tenantId, key: def.key } },
+          create: {
+            tenantId,
+            key: def.key,
+            group: def.group,
+            label: def.label as unknown as Prisma.InputJsonValue,
+            ...(def.help !== undefined && { help: def.help as unknown as Prisma.InputJsonValue }),
+            type: def.type,
+            options: def.options ?? [],
+            required: def.required,
+            origin: def.origin,
+          },
+          update: {
+            group: def.group,
+            label: def.label as unknown as Prisma.InputJsonValue,
+            ...(def.help !== undefined && { help: def.help as unknown as Prisma.InputJsonValue }),
+            type: def.type,
+            options: def.options ?? [],
+            required: def.required,
+          },
+        });
+      } catch {
+        // Игнорируем некорректные несвязанные json
+      }
+    }
+  }
+
+  private async resolveUnconfirmedAllowlist(
+    tenantId: string,
+    jobId: string,
+    outsidePaths: readonly string[],
+  ): Promise<string[]> {
+    if (outsidePaths.length === 0) return [];
+    const sortedKey = [...outsidePaths].sort().join(',');
+
+    const existing = await this.prisma.userInputRequest.findMany({
+      where: { tenantId, jobId, kind: 'CONFIRM' },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const confirmed = existing.find((r) => {
+      if (r.status !== 'ANSWERED') return false;
+      const ans = r.answer as { confirmed?: boolean } | null;
+      const opts = r.options as { pathsKey?: string } | null;
+      return ans?.confirmed === true && (!opts?.pathsKey || opts.pathsKey === sortedKey);
+    });
+    if (confirmed) return [];
+
+    const hasPending = existing.some((r) => r.status === 'PENDING');
+    if (!hasPending) {
+      await this.prisma.userInputRequest.create({
+        data: {
+          tenantId,
+          jobId,
+          kind: 'CONFIRM',
+          title: 'Подтверждение изменений вне allowlist',
+          body: `Агент затронул файлы вне path-allowlist:\n${outsidePaths.map((p) => `- \`${p}\``).join('\n')}`,
+          options: {
+            pathsKey: sortedKey,
+            paths: [...outsidePaths],
+          } as unknown as Prisma.InputJsonValue,
+          status: 'PENDING',
+        },
+      });
+    }
+
+    return [...outsidePaths];
+  }
+
+  private async computeDiffDetails(
+    wtPath: string,
+    baseCommit: string,
+    headCommit: string,
+    kind: AgentJobKind,
+  ): Promise<{ files: DiffFile[]; patch?: string; truncated: boolean; secretFindings: string[] }> {
+    const allowlist = agentPathAllowlist(kind);
+    const numstatRaw = await this.git(wtPath, [
+      'diff',
+      '--numstat',
+      `${baseCommit}..${headCommit}`,
+    ]);
+    const nameStatusRaw = await this.git(wtPath, [
+      'diff',
+      '--name-status',
+      `${baseCommit}..${headCommit}`,
+    ]);
+
+    const statusByPath = new Map<string, { status: DiffFile['status']; oldPath?: string }>();
+    for (const line of nameStatusRaw.split('\n')) {
+      if (!line.trim()) continue;
+      const parts = line.split('\t');
+      const code = parts[0]?.[0];
+      if (code === 'R' && parts[1] && parts[2]) {
+        statusByPath.set(parts[2], { status: 'renamed', oldPath: parts[1] });
+      } else if (parts[1]) {
+        const mapped: DiffFile['status'] =
+          code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified';
+        statusByPath.set(parts[1], { status: mapped });
+      }
+    }
+
+    const files: DiffFile[] = [];
+    for (const line of numstatRaw.split('\n')) {
+      if (!line.trim()) continue;
+      const [addStr, delStr, ...rest] = line.split('\t');
+      const rawFilePath = rest.join('\t');
+      if (!rawFilePath) continue;
+      const additions = Number(addStr) || 0;
+      const deletions = Number(delStr) || 0;
+      const st = statusByPath.get(rawFilePath) ?? { status: 'modified' as const };
+      const insideAllowlist = allowlist.some((pattern) => matchGlobPath(rawFilePath, pattern));
+      files.push({
+        path: rawFilePath,
+        status: st.status,
+        ...(st.oldPath !== undefined && { oldPath: st.oldPath }),
+        additions,
+        deletions,
+        outsideAllowlist: !insideAllowlist,
+      });
+    }
+
+    const rawPatch = await this.git(wtPath, ['diff', `${baseCommit}..${headCommit}`]);
+    const secretFindings: string[] = [];
+    for (const line of rawPatch.split('\n')) {
+      if (!line.startsWith('+') || line.startsWith('+++')) continue;
+      if (SECRET_DIFF_PATTERNS.some((re) => re.test(line))) {
+        secretFindings.push('SECRET_PATTERN_IN_DIFF');
+        break;
+      }
+    }
+
+    const scrubbed = SecretScrubber.scrubString(rawPatch);
+    const truncated = scrubbed.length > MAX_PATCH_CHARS;
+    const patch = truncated ? scrubbed.slice(0, MAX_PATCH_CHARS) : scrubbed;
+
+    return {
+      files,
+      ...(patch.length > 0 && { patch }),
+      truncated,
+      secretFindings,
+    };
+  }
+
+  private async commitDirtyWorktreeChanges(wtPath: string, message: string): Promise<void> {
+    const status = await this.git(wtPath, ['status', '--porcelain']);
+    if (!status.trim()) return;
+    await this.git(wtPath, ['add', '-A']);
+    await this.git(wtPath, ['commit', '-m', message]);
+  }
+
+  private async cleanupGitWorktree(
+    repoReal: string,
+    wtPath: string,
+    branch: string,
+  ): Promise<void> {
+    await this.git(repoReal, ['worktree', 'remove', '--force', wtPath]).catch(async () => {
+      await rm(wtPath, { recursive: true, force: true });
+      await this.git(repoReal, ['worktree', 'prune']).catch(() => {});
+    });
+    await this.git(repoReal, ['branch', '-D', branch]).catch(() => {});
+  }
+
+  private async loadJobWithWorktree(tenantId: string, jobId: string) {
+    const job = await this.prisma.agentJob.findFirst({
+      where: { id: jobId, tenantId },
+      include: { worktree: true },
+    });
+    if (!job) {
+      throw new ElsyncError(
+        'AGENT_JOB_NOT_FOUND',
+        'Агентская задача не найдена',
+        { jobId },
+        { status: 404 },
+      );
+    }
+    return job;
+  }
+
+  private requireWorktree<
+    T extends { worktree: Prisma.WorktreeGetPayload<Record<string, never>> | null },
+  >(job: T) {
+    if (!job.worktree) {
+      throw new ElsyncError('WORKTREE_NOT_FOUND', 'У задачи отсутствует worktree', undefined, {
+        status: 409,
+      });
+    }
+    return job.worktree;
+  }
+
+  private async resolveCliAgentId(
+    tenantId: string,
+    agentKind: 'claude_cli' | 'gemini_cli',
+  ): Promise<string> {
+    const type = agentKind === 'gemini_cli' ? 'GEMINI_CLI' : 'CLAUDE_CLI';
+    const existing = await this.prisma.cliAgent.findFirst({
+      where: { tenantId, type },
+      select: { id: true },
+    });
+    if (existing) return existing.id;
+
+    const created = await this.prisma.cliAgent.create({
+      data: {
+        tenantId,
+        type,
+        binPath: agentKind === 'gemini_cli' ? 'gemini' : 'claude',
+        isDefault: type === 'CLAUDE_CLI',
+        authMode: 'subscription_login',
+      },
+    });
+    return created.id;
+  }
+
+  private async gitBranchExists(repoDir: string, branch: string): Promise<boolean> {
+    try {
+      await execFileAsync('git', ['-C', repoDir, 'rev-parse', '--verify', '--quiet', branch]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async git(cwd: string, args: readonly string[]): Promise<string> {
+    const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    return stdout.trim();
+  }
+
+  private async gitAndHead(cwd: string, args: readonly string[]): Promise<string> {
+    await this.git(cwd, args);
+    return this.git(cwd, ['rev-parse', 'HEAD']);
+  }
+
+  private async withGitLock<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.localGitChain;
+    let releaseLocal!: () => void;
+    this.localGitChain = new Promise<void>((res) => {
+      releaseLocal = res;
+    });
+    await prev;
+
+    const redisClient: Redis | null = this.redis.getClient();
+    const lockKey = 'elsync:lock:git';
+    const token = randomUUID();
+    if (redisClient) {
+      const deadline = Date.now() + 15_000;
+      let acquired = false;
+      while (Date.now() < deadline) {
+        const res = await redisClient.set(lockKey, token, 'PX', 30_000, 'NX');
+        if (res === 'OK') {
+          acquired = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      if (!acquired) {
+        releaseLocal();
+        throw new ElsyncError('GIT_LOCK_TIMEOUT', 'Не удалось захватить lock:git', undefined, {
+          status: 409,
+        });
+      }
+    }
+
+    try {
+      return await fn();
+    } finally {
+      if (redisClient) {
+        const script = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
+        await redisClient.eval(script, 1, lockKey, token).catch(() => {});
+      }
+      releaseLocal();
+    }
+  }
+}
+
+function toAgentJobView(row: {
+  id: string;
+  tenantId: string;
+  worktreeId: string | null;
+  kind: string;
+  status: AgentJobView['status'];
+  prompt: unknown;
+  cliAgentId: string;
+  cliSessionId: string | null;
+  nodeKey: string | null;
+  summary: string | null;
+  error: unknown;
+  createdAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+}): AgentJobView {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    worktreeId: row.worktreeId,
+    kind: row.kind as AgentJobKind,
+    status: row.status,
+    prompt: AgentPromptSchema.parse(row.prompt),
+    cliAgentId: row.cliAgentId,
+    cliSessionId: row.cliSessionId,
+    nodeKey: row.nodeKey,
+    summary: row.summary,
+    error: row.error ?? null,
+    createdAt: row.createdAt.toISOString(),
+    startedAt: row.startedAt?.toISOString() ?? null,
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+  };
+}

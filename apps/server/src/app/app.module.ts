@@ -4,6 +4,7 @@ import { AiWorkerModule } from '../ai-worker/ai-worker.module.js';
 import { AlertsModule } from '../alerts/alerts.module.js';
 import { AuditModule } from '../audit/audit.service.js';
 import { AuthModule } from '../auth/auth.module.js';
+import { ChatModule } from '../chat/chat.module.js';
 import { ElsyncExceptionFilter } from '../common/exception.filter.js';
 import { DatabaseModule } from '../database/database.module.js';
 import { DevicesModule } from '../devices/devices.module.js';
@@ -19,6 +20,8 @@ import { SecretsModule } from '../secrets/secrets.module.js';
 import { SettingsModule } from '../settings/settings.module.js';
 import { DedupModule } from '../triggers/dedup.module.js';
 import { TriggersModule } from '../triggers/triggers.module.js';
+import { UsageModule } from '../usage/usage.module.js';
+import { WorktreesModule } from '../worktrees/worktrees.module.js';
 import { HealthModule } from './health.module.js';
 
 @Module({
@@ -35,13 +38,16 @@ import { HealthModule } from './health.module.js';
     HealthModule,
     RealtimeModule,
     SettingsModule,
+    UsageModule,
     ProvidersModule,
+    ChatModule,
     ElementsModule,
     RoutinesModule,
     EngineModule,
     AlertsModule,
     GoogleIntegrationModule,
     TriggersModule,
+    WorktreesModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ElsyncExceptionFilter }],
 })

@@ -234,3 +234,77 @@ export const ModelProfileSchema = z.strictObject({
   fallbacks: z.array(ModelRefSchema),
 });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
+
+export const PutModelProfileRequestSchema = z.strictObject({
+  primary: ModelRefSchema.nullable(),
+  fallbacks: z.array(ModelRefSchema).default([]),
+});
+export type PutModelProfileRequest = z.infer<typeof PutModelProfileRequestSchema>;
+
+export const ProviderModelInfoSchema = z.strictObject({
+  id: z.string().min(1).max(200),
+  displayName: z.string().min(1).max(200).optional(),
+});
+export type ProviderModelInfo = z.infer<typeof ProviderModelInfoSchema>;
+
+export const ProviderCheckResponseSchema = z.strictObject({
+  ok: z.boolean(),
+  checkedAt: IsoDateTimeSchema,
+  message: z.string().optional(),
+  provider: AiProviderSchema,
+});
+export type ProviderCheckResponse = z.infer<typeof ProviderCheckResponseSchema>;
+
+export const ModelPriceViewSchema = z.strictObject({
+  id: IdSchema,
+  provider: ProviderTypeSchema,
+  modelId: z.string().min(1).max(200),
+  inputPerMTok: z.number().nonnegative(),
+  outputPerMTok: z.number().nonnegative(),
+  cacheReadPerMTok: z.number().nonnegative().nullable(),
+  cacheWritePerMTok: z.number().nonnegative().nullable(),
+  validFrom: IsoDateTimeSchema,
+});
+export type ModelPriceView = z.infer<typeof ModelPriceViewSchema>;
+
+export const PutModelPriceRequestSchema = z.strictObject({
+  inputPerMTok: z.number().nonnegative(),
+  outputPerMTok: z.number().nonnegative(),
+  cacheReadPerMTok: z.number().nonnegative().nullable().optional(),
+  cacheWritePerMTok: z.number().nonnegative().nullable().optional(),
+});
+export type PutModelPriceRequest = z.infer<typeof PutModelPriceRequestSchema>;
+
+export const UsageGroupBySchema = z.enum(['provider', 'model', 'routine', 'day']);
+export type UsageGroupBy = z.infer<typeof UsageGroupBySchema>;
+
+export const UsageSummaryQuerySchema = z.strictObject({
+  from: IsoDateTimeSchema.optional(),
+  to: IsoDateTimeSchema.optional(),
+  groupBy: UsageGroupBySchema.default('provider'),
+});
+export type UsageSummaryQuery = z.infer<typeof UsageSummaryQuerySchema>;
+
+export const UsageBucketSchema = z.strictObject({
+  key: z.string(),
+  calls: z.int().nonnegative(),
+  inputTokens: z.int().nonnegative(),
+  outputTokens: z.int().nonnegative(),
+  cacheReadTokens: z.int().nonnegative(),
+  cacheWriteTokens: z.int().nonnegative(),
+  costUsd: z.number().nonnegative().nullable(),
+  unknownCostCalls: z.int().nonnegative(),
+});
+export type UsageBucket = z.infer<typeof UsageBucketSchema>;
+
+export const UsageSummaryResponseSchema = z.strictObject({
+  groupBy: UsageGroupBySchema,
+  totalInputTokens: z.int().nonnegative(),
+  totalOutputTokens: z.int().nonnegative(),
+  totalCacheReadTokens: z.int().nonnegative(),
+  totalCacheWriteTokens: z.int().nonnegative(),
+  totalCostUsd: z.number().nonnegative().nullable(),
+  unknownCostCalls: z.int().nonnegative(),
+  buckets: z.array(UsageBucketSchema),
+});
+export type UsageSummaryResponse = z.infer<typeof UsageSummaryResponseSchema>;
