@@ -51,24 +51,32 @@ export function createScopedLlmGateway(options: {
           { status: 503 },
         );
       }
-      const result = await options.delegate.complete(request);
-      await options.prisma.tokenUsage.create({
-        data: {
-          tenantId: options.tenantId,
-          provider: result.provider,
-          modelId: result.modelId,
-          source: 'api',
-          routineId: request.routineId ?? options.routineId ?? null,
-          runId: request.runId ?? options.runId,
-          nodeKey: request.nodeId ?? options.nodeKey,
-          inputTokens: result.usage.inputTokens,
-          outputTokens: result.usage.outputTokens,
-          cacheReadTokens: result.usage.cacheReadTokens,
-          cacheWriteTokens: result.usage.cacheWriteTokens,
-          costUsd: null,
-          costSource: 'unknown',
-        },
+      const result = await options.delegate.complete({
+        ...request,
+        tenantId: request.tenantId ?? options.tenantId,
+        routineId: request.routineId ?? options.routineId,
+        runId: request.runId ?? options.runId,
+        nodeId: request.nodeId ?? options.nodeKey,
       });
+      if (!result.tokenUsageId) {
+        await options.prisma.tokenUsage.create({
+          data: {
+            tenantId: options.tenantId,
+            provider: result.provider,
+            modelId: result.modelId,
+            source: 'api',
+            routineId: request.routineId ?? options.routineId ?? null,
+            runId: request.runId ?? options.runId,
+            nodeKey: request.nodeId ?? options.nodeKey,
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+            cacheReadTokens: result.usage.cacheReadTokens,
+            cacheWriteTokens: result.usage.cacheWriteTokens,
+            costUsd: result.costUsd ?? null,
+            costSource: result.costSource ?? 'unknown',
+          },
+        });
+      }
       return result;
     },
   };

@@ -311,7 +311,10 @@ describe('REST /me, /settings/*, /providers/* на реальной БД (T03)',
     ]) {
       expect(actions.has(action), action).toBe(true);
     }
-    expect(audit.every((entry) => entry.actorUserId !== null)).toBe(true);
+    // Актор обязателен: пользователь (REST) и/или агентская задача (worktree/MCP, T08a).
+    expect(
+      audit.every((entry) => entry.actorUserId !== null || entry.actorAgentJobId !== null),
+    ).toBe(true);
     expectNoSecrets(JSON.stringify(audit), 'audit_logs');
   });
 
