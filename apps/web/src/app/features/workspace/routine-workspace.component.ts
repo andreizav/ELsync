@@ -29,6 +29,7 @@ import { ShellStoreService } from '../../core/shell-store.service';
 import { NodeConfigFormComponent } from './node-config-form.component';
 import { RoutineCanvasComponent } from './routine-canvas.component';
 import { RoutineJobPanelComponent } from './routine-job-panel.component';
+import { RunStepLogComponent } from './run-step-log.component';
 import { apiErrorMessage } from '../../core/api-error';
 
 function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
@@ -65,6 +66,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
     NodeConfigFormComponent,
     RoutineCanvasComponent,
     RoutineJobPanelComponent,
+    RunStepLogComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -315,7 +317,23 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                 "
               ></progress>
             }
+            <button
+              type="button"
+              class="els-btn ml-auto"
+              data-testid="run-log-toggle"
+              [attr.aria-expanded]="showStepLog()"
+              (click)="showStepLog.update((v) => !v)"
+            >
+              {{ (showStepLog() ? 'RUN_LOG.HIDE' : 'RUN_LOG.SHOW') | translate }}
+            </button>
           </div>
+          @if (showStepLog()) {
+            <els-run-step-log
+              [runId]="progress.runId"
+              [graph]="activeGraph()"
+              [runStatus]="progress.status"
+            />
+          }
         }
       } @else {
         <div class="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
@@ -351,6 +369,8 @@ export class RoutineWorkspaceComponent {
   readonly confirmingStepId = signal<string | null>(null);
   /** Шаги текущего запуска, ждущие решения (§4.3 step_confirm). */
   readonly pendingConfirms = signal<PendingConfirm[]>([]);
+  /** Журнал шагов текущего запуска под строкой прогресса. */
+  readonly showStepLog = signal(false);
   readonly runActive = computed(() => {
     const status = this.runProgress()?.status;
     return status !== undefined && ACTIVE_RUN_STATUSES.has(status);

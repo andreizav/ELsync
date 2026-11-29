@@ -6,6 +6,7 @@ import {
   type CreateRunRequest,
   type ErrorBody,
   type OriginContext,
+  type PayloadSnapshotView,
   type RunStepView,
   type RunStepsQuery,
   type RunView,
@@ -18,6 +19,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_SERVER_DEVICE_ID } from '../database/seed-database.js';
 import { Prisma, type Run as RunRow } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { toPayloadSnapshotView } from './payload-snapshot-view.js';
 import { RunExecutorService } from './run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from './runs-queue.service.js';
 
@@ -231,6 +233,27 @@ export class RunsService {
       finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
       durationMs: row.durationMs,
     }));
+  }
+
+  /** Снапшот входа/выхода шага (журнал шагов); снапшот чужого запуска/tenant → 404. */
+  async getSnapshot(
+    tenantId: string,
+    runId: string,
+    snapshotId: string,
+  ): Promise<PayloadSnapshotView> {
+    const row = await this.prisma.payloadSnapshot.findFirst({
+      where: { id: snapshotId, runId, tenantId },
+      select: { id: true, runId: true, payload: true },
+    });
+    if (!row) {
+      throw new ElsyncError(
+        'RUN_SNAPSHOT_NOT_FOUND',
+        'Снапшот шага не найден',
+        { runId, snapshotId },
+        { status: 404 },
+      );
+    }
+    return toPayloadSnapshotView(row);
   }
 
   async cancel(tenantId: string, runId: string, actor: AuditActor): Promise<RunView> {

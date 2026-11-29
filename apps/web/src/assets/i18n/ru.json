@@ -447,5 +447,32 @@
     "STEP_FOLDER": "Папка",
     "STEP_PROMPT": "Описание",
     "TITLE": "+ Создать рутину"
+  },
+  "STEP_STATUS": {
+    "PENDING": "Ожидает",
+    "RUNNING": "Выполняется",
+    "AWAITING_CONFIRM": "Ждёт подтверждения",
+    "SUCCEEDED": "Успешно",
+    "SKIPPED": "Пропущен",
+    "FAILED": "Ошибка"
+  },
+  "RUN_LOG": {
+    "SHOW": "Журнал шагов",
+    "HIDE": "Скрыть журнал",
+    "TITLE": "Журнал шагов",
+    "COUNTS": "items: {{items}} · шагов: {{steps}}",
+    "ONLY_FAILED": "Только ошибки",
+    "REFRESH": "Обновить",
+    "LOAD_MORE": "Показать ещё",
+    "EMPTY": "Шагов пока нет",
+    "EMPTY_FAILED": "Упавших шагов нет",
+    "ATTEMPT": "попытка {{n}}",
+    "DURATION_MS": "{{ms}} мс",
+    "DURATION_S": "{{s}} с",
+    "INPUT": "Вход",
+    "OUTPUT": "Выход",
+    "KIND": "Вид: {{kind}}",
+    "TRUNCATED": "Показано начало данных, полный размер — {{size}}",
+    "NO_DATA": "Нет данных"
   }
 }

@@ -2,6 +2,12 @@ import { z } from 'zod';
 import { ErrorBodySchema } from './api.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema, TriggerTypeSchema } from './common.js';
 import { OriginContextSchema } from './origin.js';
+import {
+  FileRefSchema,
+  PayloadKindSchema,
+  PayloadMetaSchema,
+  ProducedBySchema,
+} from './payload.js';
 
 export const RunStatusSchema = z.enum([
   'QUEUED',
@@ -104,6 +110,30 @@ export const RunStepViewSchema = z.strictObject({
   durationMs: counterSchema.nullable(),
 });
 export type RunStepView = z.infer<typeof RunStepViewSchema>;
+
+/** Предел превью `data` снапшота в журнале шагов (сериализованно, UTF-8); больше — усекается. */
+export const SNAPSHOT_DATA_PREVIEW_BYTES = 16 * 1024;
+
+/**
+ * Снапшот входа/выхода шага для журнала (`GET /runs/:id/snapshots/:snapshotId`).
+ * Поля конверта `PipelineDataPayload`; `data` — превью: при `dataTruncated` это строка
+ * с началом сериализованного JSON, полный размер — `dataBytes`. Бинарь — только ссылками в `files`.
+ */
+export const PayloadSnapshotViewSchema = z.strictObject({
+  id: IdSchema,
+  runId: IdSchema,
+  kind: PayloadKindSchema,
+  itemKey: z.string().min(1),
+  producedBy: ProducedBySchema,
+  lineage: z.array(IdSchema),
+  meta: PayloadMetaSchema,
+  files: z.array(FileRefSchema),
+  data: z.unknown().optional(),
+  dataBytes: counterSchema,
+  dataTruncated: z.boolean(),
+  createdAt: IsoDateTimeSchema,
+});
+export type PayloadSnapshotView = z.infer<typeof PayloadSnapshotViewSchema>;
 
 export const ConfirmStepDecisionSchema = z.enum(['continue', 'skip', 'abort']);
 export type ConfirmStepDecision = z.infer<typeof ConfirmStepDecisionSchema>;

@@ -447,5 +447,32 @@
     "STEP_FOLDER": "Folder",
     "STEP_PROMPT": "Description",
     "TITLE": "+ Create routine"
+  },
+  "STEP_STATUS": {
+    "PENDING": "Pending",
+    "RUNNING": "Running",
+    "AWAITING_CONFIRM": "Awaiting confirmation",
+    "SUCCEEDED": "Succeeded",
+    "SKIPPED": "Skipped",
+    "FAILED": "Failed"
+  },
+  "RUN_LOG": {
+    "SHOW": "Step log",
+    "HIDE": "Hide log",
+    "TITLE": "Step log",
+    "COUNTS": "items: {{items}} · steps: {{steps}}",
+    "ONLY_FAILED": "Failures only",
+    "REFRESH": "Refresh",
+    "LOAD_MORE": "Show more",
+    "EMPTY": "No steps yet",
+    "EMPTY_FAILED": "No failed steps",
+    "ATTEMPT": "attempt {{n}}",
+    "DURATION_MS": "{{ms}} ms",
+    "DURATION_S": "{{s}} s",
+    "INPUT": "Input",
+    "OUTPUT": "Output",
+    "KIND": "Kind: {{kind}}",
+    "TRUNCATED": "Showing the beginning of the data, full size {{size}}",
+    "NO_DATA": "No data"
   }
 }

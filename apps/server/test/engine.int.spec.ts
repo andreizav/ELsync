@@ -9,7 +9,9 @@ import {
   RoutineDetailSchema,
   RoutineExportSchema,
   RoutineImportResponseSchema,
+  PayloadSnapshotViewSchema,
   RunProgressSchema,
+  RunStepViewSchema,
   RunViewSchema,
   type NodeInput,
   type PipelineDataPayload,
@@ -507,6 +509,48 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     expect(manipExecutions.slice(executionsBeforeRetry)).toEqual(['item-37']);
     const finalRun = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
     expect(finalRun.itemsDone).toBe(50);
+  });
+
+  it('журнал шагов: снапшоты входа/выхода шага через GET /runs/:id/snapshots/:snapshotId', async () => {
+    const { routineId, srcId, manipId } = await createThreeNodeRoutine({
+      name: 'Журнал шагов',
+      count: 2,
+    });
+    const run = RunViewSchema.parse((await api('POST', `/routines/${routineId}/runs`, {})).json);
+    await waitUntil(async () => {
+      return RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status === 'SUCCEEDED';
+    });
+
+    const steps = z
+      .array(RunStepViewSchema)
+      .parse((await api('GET', `/runs/${run.id}/steps`)).json);
+    const manipStep = steps.find((s) => s.nodeId === manipId && s.itemKey === 'item-1');
+    if (!manipStep?.inputSnapshotId || !manipStep.outputSnapshotId) {
+      throw new Error('У шага манипулятора нет снапшотов');
+    }
+
+    const input = PayloadSnapshotViewSchema.parse(
+      (await api('GET', `/runs/${run.id}/snapshots/${manipStep.inputSnapshotId}`)).json,
+    );
+    expect(input).toMatchObject({ itemKey: 'item-1', kind: 'text', dataTruncated: false });
+    expect(input.producedBy.nodeId).toBe(srcId);
+    expect(input).not.toHaveProperty('origin');
+
+    const output = PayloadSnapshotViewSchema.parse(
+      (await api('GET', `/runs/${run.id}/snapshots/${manipStep.outputSnapshotId}`)).json,
+    );
+    expect(output.producedBy.nodeId).toBe(manipId);
+    expect(output.lineage).toContain(input.id);
+
+    // Снапшот существует, но принадлежит другому запуску → 404, а не утечка
+    const other = RunViewSchema.parse((await api('POST', `/routines/${routineId}/runs`, {})).json);
+    const foreign = await api('GET', `/runs/${other.id}/snapshots/${manipStep.inputSnapshotId}`);
+    expect(foreign.status).toBe(404);
+    expect((foreign.json as { error: { code: string } }).error.code).toBe('RUN_SNAPSHOT_NOT_FOUND');
+    await waitUntil(async () => {
+      const status = RunViewSchema.parse((await api('GET', `/runs/${other.id}`)).json).status;
+      return status === 'SUCCEEDED';
+    });
   });
 
   it('skip_step → PARTIAL', async () => {
