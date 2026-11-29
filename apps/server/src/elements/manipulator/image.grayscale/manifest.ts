@@ -13,6 +13,7 @@ export const imageGrayscale = defineElement({
   },
   inputKinds: ['image'],
   outputKinds: ['image'],
+  exposure: { api: true, mcp: true },
   config: z.strictObject({
     provider: z
       .enum(['local', 'ai'])

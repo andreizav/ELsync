@@ -25,6 +25,10 @@ import type {
   ScopedLogger,
 } from './element-handler.js';
 import { ElementRegistry } from './element-registry.service.js';
+import {
+  PipelineManipulatorAdapter,
+  type UnifiedManipulatorHandler,
+} from './pipeline-manipulator.adapter.js';
 
 export const LLM_GATEWAY = Symbol('LLM_GATEWAY');
 
@@ -127,6 +131,21 @@ export class ElementInvoker {
         { key: manifest.key, kind: manifest.kind, exposure },
         { status: 403 },
       );
+    }
+
+    const callerScopes = (origin as { scopes?: string[] }).scopes;
+    if (exposure.scopes && exposure.scopes.length > 0 && callerScopes) {
+      const allowed = exposure.scopes.every(
+        (s) => callerScopes.includes(s) || callerScopes.includes('*'),
+      );
+      if (!allowed) {
+        throw new ElsyncError(
+          'ELEMENT_INVOKE_FORBIDDEN',
+          `Недостаточно прав (scopes) для вызова ${manifest.key}@${manifest.version}`,
+          { required: exposure.scopes, actual: callerScopes },
+          { status: 403 },
+        );
+      }
     }
 
     const handler = this.registry.getHandler(manifest.key, manifest.version) as
@@ -238,7 +257,8 @@ export class ElementInvoker {
       signal: ac.signal,
     };
 
-    const raw = await handler.process({ current: inputPayloadParsed.data }, ctx);
+    const adapter = PipelineManipulatorAdapter.wrap(manifest, handler as UnifiedManipulatorHandler);
+    const raw = await adapter.process({ current: inputPayloadParsed.data }, ctx);
     const list = Array.isArray(raw) ? raw : [raw];
     if (list.length === 0) {
       throw new ElsyncError(

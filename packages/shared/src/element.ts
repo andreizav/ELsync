@@ -21,19 +21,24 @@ export type ElementKind = z.infer<typeof ElementKindSchema>;
 export const LifecycleStatusSchema = z.enum(['DRAFT', 'DEMO', 'PUBLISHED', 'ARCHIVED']);
 export type LifecycleStatus = z.infer<typeof LifecycleStatusSchema>;
 
+export const ExecutionModelSchema = z.enum(['sync', 'async_job']);
+export type ExecutionModel = z.infer<typeof ExecutionModelSchema>;
+
 /**
- * Где доступен элемент вне графа (§3.2.1): `api` — `POST /elements/:key/invoke` (T04),
- * `mcp` — инструмент `element__<key>` общего шлюза и `elsync-mcp --element <key>` (T08b).
- * В Фазе 1 вне графа вызываются только MANIPULATOR (у них по умолчанию `{ api: true, mcp: true }`).
+ * Где доступен элемент вне графа (§3.2.1, §1.11): `api` — `POST /elements/:key/invoke`,
+ * `mcp` — инструмент `element__<key>` общего шлюза и `elsync-mcp --element <key>`.
+ * По V2 внешняя публикация строго opt-in (по умолчанию `{ api: false, mcp: false, scopes: [] }`).
  */
 export const ElementExposureSchema = z.strictObject({
   api: z.boolean(),
   mcp: z.boolean(),
+  mcpToolName: z.string().optional(),
+  scopes: z.array(z.string()).default([]),
 });
 export type ElementExposure = z.infer<typeof ElementExposureSchema>;
 
-const EXPOSURE_OFF: ElementExposure = { api: false, mcp: false };
-const MANIPULATOR_EXPOSURE_DEFAULT: ElementExposure = { api: true, mcp: true };
+const EXPOSURE_OFF: ElementExposure = { api: false, mcp: false, scopes: [] };
+const MANIPULATOR_EXPOSURE_DEFAULT: ElementExposure = { api: false, mcp: false, scopes: [] };
 
 /**
  * Манифест элемента каталога (§3.2). Рантайм-интерфейсы обработчиков (`ElementContext`,
@@ -66,7 +71,11 @@ export const ElementManifestSchema = z
     inputSchema: JsonSchemaSchema.optional(),
     /** Только MANIPULATOR: JSON Schema `data` результата; не задана — `PipelineDataPayload`. */
     outputSchema: JsonSchemaSchema.optional(),
-    /** Не задано — значение по умолчанию для вида (`elementExposure`). */
+    /** Декларативное описание виджета Уровня 1: форма, превью, стриминг-блок. */
+    uiSchema: JsonSchemaSchema.optional(),
+    /** Модель исполнения: sync (по умолчанию) или async_job. */
+    executionModel: ExecutionModelSchema.default('sync'),
+    /** Не задано — значение по умолчанию для вида (`elementExposure`, по V2 строго opt-in false). */
     exposure: ElementExposureSchema.optional(),
   })
   .superRefine((manifest, ctx) => {
@@ -99,26 +108,38 @@ export const ElementManifestSchema = z
         if (manifest[field] !== undefined) issue(`${field} допустим только у MANIPULATOR`, [field]);
       }
       if (manifest.exposure?.api === true || manifest.exposure?.mcp === true) {
-        issue('вне графа (api/mcp) в Фазе 1 вызываются только MANIPULATOR', ['exposure']);
+        issue('вне графа (api/mcp) вызываются только MANIPULATOR', ['exposure']);
       }
     }
   });
 export type ElementManifest = z.infer<typeof ElementManifestSchema>;
+export type ElementManifestInput = z.input<typeof ElementManifestSchema>;
 
 /** Фактическая доступность элемента вне графа с учётом значения по умолчанию для вида. */
 export function elementExposure(
   manifest: Pick<ElementManifest, 'kind' | 'exposure'>,
 ): ElementExposure {
   if (manifest.kind !== 'MANIPULATOR') return { ...EXPOSURE_OFF };
-  return { ...(manifest.exposure ?? MANIPULATOR_EXPOSURE_DEFAULT) };
+  if (!manifest.exposure) return { ...MANIPULATOR_EXPOSURE_DEFAULT };
+  return {
+    api: manifest.exposure.api,
+    mcp: manifest.exposure.mcp,
+    ...(manifest.exposure.mcpToolName !== undefined && {
+      mcpToolName: manifest.exposure.mcpToolName,
+    }),
+    scopes: manifest.exposure.scopes ?? [],
+  };
 }
 
 /**
  * Имя MCP-инструмента элемента в общем шлюзе (§10.3): `image.grayscale` → `element__image_grayscale`.
  * В именах MCP-инструментов точка недопустима; `_` в ключах элементов не встречается, поэтому
- * замена `.` → `_` однозначна.
+ * замена `.` → `_` однозначна. При указании `customName` возвращается оно.
  */
-export function elementMcpToolName(key: string): string {
+export function elementMcpToolName(key: string, customName?: string): string {
+  if (customName && customName.trim().length > 0) {
+    return customName.trim();
+  }
   return `element__${ElementKeySchema.parse(key).replaceAll('.', '_')}`;
 }
 
@@ -156,6 +177,22 @@ export const ElementInvokeResponseSchema = z.strictObject({
   durationMs: z.int().nonnegative(),
 });
 export type ElementInvokeResponse = z.infer<typeof ElementInvokeResponseSchema>;
+
+/** Ответ `POST /api/v1/artifacts/upload` для безопасной загрузки артефактов вне графа (§1.11). */
+export const ArtifactUploadResponseSchema = z.strictObject({
+  artifactId: IdSchema,
+  sizeBytes: z.number().int().nonnegative(),
+  mimeType: z.string(),
+});
+export type ArtifactUploadResponse = z.infer<typeof ArtifactUploadResponseSchema>;
+
+/** Статус асинхронной задачи вызова манипулятора (`executionModel: 'async_job'`). */
+export const ManipulatorJobStatusSchema = z.strictObject({
+  jobId: IdSchema,
+  status: z.enum(['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED']),
+  error: z.unknown().optional(),
+});
+export type ManipulatorJobStatus = z.infer<typeof ManipulatorJobStatusSchema>;
 
 export const ElementCatalogOriginSchema = z.enum(['BUILTIN', 'GENERATED']);
 export type ElementCatalogOrigin = z.infer<typeof ElementCatalogOriginSchema>;

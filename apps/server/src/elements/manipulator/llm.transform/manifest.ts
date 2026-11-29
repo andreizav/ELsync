@@ -13,6 +13,7 @@ export const llmTransform = defineElement({
   },
   inputKinds: ['text', 'json'],
   outputKinds: ['text', 'json'],
+  exposure: { api: true, mcp: true },
   config: z.strictObject({
     instructions: z.string().min(1).max(20_000).describe('Что сделать с входными данными'),
     outputSchema: JsonSchemaSchema.optional().describe('JSON Schema ответа; без неё — текст'),

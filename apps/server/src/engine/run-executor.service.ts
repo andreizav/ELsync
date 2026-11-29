@@ -7,6 +7,7 @@ import {
   type ErrorBody,
   type NodeInput,
   type OriginContext,
+  type PayloadKind,
   type PipelineDataPayload,
   type RunProgress,
   type RunStatus,
@@ -18,7 +19,6 @@ import { ArtifactsService } from '../elements/artifacts.service.js';
 import type {
   ElementContext,
   LlmGateway,
-  ManipulatorHandler,
   ReceiverHandler,
   SourceHandler,
 } from '../elements/element-handler.js';
@@ -27,6 +27,10 @@ import {
   createScopedLlmGateway,
   createScopedLogger,
 } from '../elements/element-invoker.service.js';
+import {
+  PipelineManipulatorAdapter,
+  type UnifiedManipulatorHandler,
+} from '../elements/pipeline-manipulator.adapter.js';
 import { ElementRegistry } from '../elements/element-registry.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
@@ -747,7 +751,15 @@ export class RunExecutorService {
         let outputSnapshotId: string | null = null;
 
         if (node.elementDefinition.kind === 'MANIPULATOR') {
-          const raw = await (handler as ManipulatorHandler).process(nodeInput, ctx);
+          const adapter = PipelineManipulatorAdapter.wrap(
+            {
+              key: node.elementDefinition.key,
+              version: node.elementDefinition.version,
+              outputKinds: node.elementDefinition.outputKinds as PayloadKind[],
+            },
+            handler as UnifiedManipulatorHandler,
+          );
+          const raw = await adapter.process(nodeInput, ctx);
           const list = Array.isArray(raw) ? raw : [raw];
           const [candidate] = list;
           if (candidate === undefined) {

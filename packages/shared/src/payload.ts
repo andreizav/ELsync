@@ -66,6 +66,7 @@ export const PayloadMetaSchema = z.record(
   z.string(),
   z.union([z.string(), z.number(), z.boolean()]),
 );
+export type PayloadMeta = z.infer<typeof PayloadMetaSchema>;
 
 export const ProducedBySchema = z.strictObject({
   /** `nodeKey` узла (≡ `GraphNode.id`). */

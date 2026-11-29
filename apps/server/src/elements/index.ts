@@ -20,3 +20,5 @@ export const BUILTIN_ELEMENTS: readonly DefinedElement[] = [
   gdriveFolderReceiver,
   uiNotifyReceiver,
 ];
+
+export * from './pipeline-manipulator.adapter.js';

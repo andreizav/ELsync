@@ -52,10 +52,14 @@ describe('BUILTIN_ELEMENTS', () => {
     });
   });
 
-  it('манипуляторы по умолчанию доступны через API и MCP, источники и приёмники — нет', () => {
+  it('встроенные манипуляторы имеют явный exposure для API и MCP, источники и приёмники — нет', () => {
     for (const { manifest } of BUILTIN_ELEMENTS) {
       const exposed = manifest.kind === 'MANIPULATOR';
-      expect(elementExposure(manifest), manifest.key).toEqual({ api: exposed, mcp: exposed });
+      expect(elementExposure(manifest), manifest.key).toEqual({
+        api: exposed,
+        mcp: exposed,
+        scopes: [],
+      });
     }
   });
 
@@ -78,6 +82,6 @@ describe('BUILTIN_ELEMENTS', () => {
       properties: { kind: { const: 'text' }, data: { type: 'string' } },
     });
     expect(element.manifest.outputSchema).toMatchObject({ type: 'string' });
-    expect(elementExposure(element.manifest)).toEqual({ api: true, mcp: false });
+    expect(elementExposure(element.manifest)).toEqual({ api: true, mcp: false, scopes: [] });
   });
 });

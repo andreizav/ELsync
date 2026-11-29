@@ -47,7 +47,7 @@
 
 > Правило миграции: каждый тикет выполняется в ветке `feat/u<NN>-<slug>` от актуального `main`. Все текущие 429 юнит-тестов, 72 интеграционных теста и E2E должны оставаться зелёными после каждого тикета.
 
-- [ ] **U01 — Schema-First контракт манипуляторов (`uiSchema`, `executionModel`, opt-in `exposure`) и `PipelineManipulatorAdapter`** (`feat/u01-manipulator-contract-v2`)
+- [x] **U01 — Schema-First контракт манипуляторов (`uiSchema`, `executionModel`, opt-in `exposure`) и `PipelineManipulatorAdapter`** (`feat/u01-manipulator-contract-v2`)
   - `packages/shared/src/element.ts`: добавить опциональные (с безопасными дефолтами) поля `uiSchema`, `executionModel` (`'sync' | 'async_job'`), расширить `exposure` (`mcpToolName?`, `scopes?`, политика opt-in для новых `GENERATED`-элементов, без поломки встроенного `image.grayscale`), добавить схемы `ArtifactUploadResponseSchema` и `ManipulatorJobStatusSchema`.
   - `apps/server/src/elements/`: выделить `PipelineManipulatorAdapter`, гарантирующий работу одного `execute`/`process` в режимах `graph` (с `PipelineDataPayload` + BullMQ) и `api`/`mcp`.
   - **Приёмка:** существующие юнит/интеграционные тесты `@elsync/shared` и `elements` зелёные; новые тесты валидируют `uiSchema`, `executionModel` и отказ opt-out манипулятору при попытке `api`/`mcp` вызова.

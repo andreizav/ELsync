@@ -6,8 +6,11 @@ import {
   CHAT_FILE_WRITE_PATH_ALLOWLIST,
 } from './agent.js';
 import {
+  ArtifactUploadResponseSchema,
   ElementInvokeRequestSchema,
   ElementManifestSchema,
+  ExecutionModelSchema,
+  ManipulatorJobStatusSchema,
   elementExposure,
   elementMcpToolName,
   type ElementManifest,
@@ -24,6 +27,7 @@ const grayscale: ElementManifest = {
   inputKinds: ['image'],
   outputKinds: ['image'],
   configSchema: { type: 'object', properties: {} },
+  executionModel: 'sync',
 };
 
 describe('ElementManifestSchema', () => {
@@ -78,18 +82,80 @@ describe('ElementManifestSchema', () => {
   });
 });
 
-describe('Манипулятор как MCP/API-модуль (§3.2.1)', () => {
-  it('манипулятор по умолчанию доступен и через API, и через MCP; источник/приёмник — нет', () => {
-    expect(elementExposure(grayscale)).toEqual({ api: true, mcp: true });
-    expect(elementExposure({ kind: 'MANIPULATOR', exposure: { api: true, mcp: false } })).toEqual({
+describe('Манипулятор как MCP/API-модуль (§3.2.1, §1.11)', () => {
+  it('внешняя публикация по V2 строго opt-in false по умолчанию; с явным exposure активируется', () => {
+    // По умолчанию манипулятор НЕ опубликован (opt-in)
+    expect(elementExposure(grayscale)).toEqual({ api: false, mcp: false, scopes: [] });
+    // При явном включении
+    expect(
+      elementExposure({ kind: 'MANIPULATOR', exposure: { api: true, mcp: true, scopes: [] } }),
+    ).toEqual({
+      api: true,
+      mcp: true,
+      scopes: [],
+    });
+    expect(
+      elementExposure({
+        kind: 'MANIPULATOR',
+        exposure: { api: true, mcp: false, scopes: ['image:read'] },
+      }),
+    ).toEqual({
       api: true,
       mcp: false,
+      scopes: ['image:read'],
     });
-    expect(elementExposure({ kind: 'SOURCE' })).toEqual({ api: false, mcp: false });
-    expect(elementExposure({ kind: 'RECEIVER', exposure: { api: false, mcp: false } })).toEqual({
+    // Источник и приёмник всегда закрыты вне графа
+    expect(elementExposure({ kind: 'SOURCE' })).toEqual({ api: false, mcp: false, scopes: [] });
+    expect(
+      elementExposure({ kind: 'RECEIVER', exposure: { api: false, mcp: false, scopes: [] } }),
+    ).toEqual({
       api: false,
       mcp: false,
+      scopes: [],
     });
+  });
+
+  it('ElementManifestSchema поддерживает uiSchema, executionModel (sync/async_job) и exposure со scopes', () => {
+    const parsed = ElementManifestSchema.parse({
+      ...grayscale,
+      uiSchema: { type: 'object', properties: { previewUrl: { type: 'string' } } },
+      executionModel: 'async_job',
+      exposure: {
+        api: true,
+        mcp: true,
+        mcpToolName: 'custom_grayscale_tool',
+        scopes: ['media:edit'],
+      },
+    });
+
+    expect(parsed.uiSchema).toBeDefined();
+    expect(parsed.executionModel).toBe('async_job');
+    expect(parsed.exposure).toEqual({
+      api: true,
+      mcp: true,
+      mcpToolName: 'custom_grayscale_tool',
+      scopes: ['media:edit'],
+    });
+
+    // executionModel по умолчанию = 'sync'
+    const defaultModel = ElementManifestSchema.parse(grayscale);
+    expect(defaultModel.executionModel).toBe('sync');
+    expect(ExecutionModelSchema.parse('sync')).toBe('sync');
+  });
+
+  it('ArtifactUploadResponseSchema и ManipulatorJobStatusSchema валидируют схемы V2', () => {
+    const upload = ArtifactUploadResponseSchema.parse({
+      artifactId: '11111111-1111-4111-8111-111111111111',
+      sizeBytes: 1024,
+      mimeType: 'image/png',
+    });
+    expect(upload.artifactId).toBe('11111111-1111-4111-8111-111111111111');
+
+    const job = ManipulatorJobStatusSchema.parse({
+      jobId: '22222222-2222-4222-8222-222222222222',
+      status: 'RUNNING',
+    });
+    expect(job.status).toBe('RUNNING');
   });
 
   it('принимает манипулятор с inputSchema/outputSchema и явным exposure', () => {
@@ -97,13 +163,18 @@ describe('Манипулятор как MCP/API-модуль (§3.2.1)', () => {
       ...grayscale,
       inputSchema: { type: 'object', properties: { kind: { const: 'image' } } },
       outputSchema: { type: 'object' },
-      exposure: { api: true, mcp: false },
+      exposure: { api: true, mcp: false, scopes: [] },
     };
-    expect(ElementManifestSchema.parse(manifest).exposure).toEqual({ api: true, mcp: false });
+    expect(ElementManifestSchema.parse(manifest).exposure).toEqual({
+      api: true,
+      mcp: false,
+      scopes: [],
+    });
   });
 
-  it('имя MCP-инструмента однозначно и без точек', () => {
+  it('имя MCP-инструмента однозначно и без точек, поддерживает кастомное mcpToolName', () => {
     expect(elementMcpToolName('image.grayscale')).toBe('element__image_grayscale');
+    expect(elementMcpToolName('image.grayscale', 'custom_tool')).toBe('custom_tool');
     expect(elementMcpToolName('gdrive.folder-copy.receiver')).toBe(
       'element__gdrive_folder-copy_receiver',
     );

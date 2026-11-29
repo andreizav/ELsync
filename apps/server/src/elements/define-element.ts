@@ -1,4 +1,11 @@
-import { ElementManifestSchema, type ElementKind, type ElementManifest } from '@elsync/shared';
+import {
+  ElementManifestSchema,
+  type ElementExposureSchema,
+  type ElementKind,
+  type ElementManifest,
+  type ExecutionModel,
+  type JsonSchema,
+} from '@elsync/shared';
 import { z } from 'zod';
 
 /** Элемент каталога: манифест + Zod-схема настроек узла + путь к реализации в репозитории. */
@@ -15,11 +22,14 @@ export interface DefinedElement<C extends z.ZodType = z.ZodType> {
  */
 export type ElementSpec<C extends z.ZodType> = Omit<
   ElementManifest,
-  'configSchema' | 'inputSchema' | 'outputSchema'
+  'configSchema' | 'inputSchema' | 'outputSchema' | 'executionModel' | 'exposure'
 > & {
   config: C;
   input?: z.ZodType;
   output?: z.ZodType;
+  executionModel?: ExecutionModel;
+  exposure?: z.input<typeof ElementExposureSchema>;
+  uiSchema?: JsonSchema;
 };
 
 const KIND_DIR: Record<ElementKind, string> = {

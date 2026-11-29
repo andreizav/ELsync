@@ -191,7 +191,12 @@ export class ElementRegistry {
 
   toCatalogItem(row: ElementDefinition): ElementCatalogItem {
     const reg = this.getRegisteredDefinition(row.key, row.version)?.manifest;
-    const exposure = ElementExposureSchema.parse({ api: row.exposeApi, mcp: row.exposeMcp });
+    const exposure = ElementExposureSchema.parse({
+      api: row.exposeApi,
+      mcp: row.exposeMcp,
+      ...(reg?.exposure?.mcpToolName !== undefined && { mcpToolName: reg.exposure.mcpToolName }),
+      ...(reg?.exposure?.scopes !== undefined && { scopes: reg.exposure.scopes }),
+    });
     const manifest = ElementManifestSchema.parse({
       key: row.key,
       version: row.version,
@@ -208,6 +213,8 @@ export class ElementRegistry {
       }),
       ...(row.inputSchema !== null && { inputSchema: row.inputSchema }),
       ...(row.outputSchema !== null && { outputSchema: row.outputSchema }),
+      ...(reg?.uiSchema !== undefined && { uiSchema: reg.uiSchema }),
+      executionModel: reg?.executionModel ?? 'sync',
       exposure,
     });
     return ElementCatalogItemSchema.parse({
