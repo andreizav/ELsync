@@ -1,0 +1,12 @@
+{
+  "name": "ai-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Python 3.12 FastAPI; pnpm-скрипты — обёртки над uv",
+  "scripts": {
+    "dev": "uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload",
+    "typecheck": "uv run --frozen mypy",
+    "test": "uv run --frozen pytest",
+    "lint": "uv run --frozen ruff check . && uv run --frozen ruff format --check ."
+  }
+}

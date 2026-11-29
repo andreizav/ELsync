@@ -1,0 +1,21 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Единые версии инструментов для всех пакетов (`"typescript": "catalog:"`).
+# TypeScript закреплён на 6.0.x: Angular 22 и typescript-eslint не поддерживают TS 7.
+catalog:
+  '@types/node': ^24.19.4
+  typescript: 6.0.3
+  vitest: ^5.1.2
+  zod: ^4.6.7
+
+# Скрипты установки зависимостей по умолчанию запрещены; нативные бинарники
+# (esbuild, @swc/core, lmdb …) приходят через optionalDependencies.
+allowBuilds:
+  '@nestjs/core': false
+  '@parcel/watcher': false
+  '@swc/core': false
+  esbuild: false
+  lmdb: false
+  msgpackr-extract: false

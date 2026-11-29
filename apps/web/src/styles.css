@@ -1,0 +1,17 @@
+/* Глобальные стили. Дизайн-токены, Tailwind и Material MDC подключаются в T09 (§14.1). */
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: #0f1115;
+  color: #e6e8ee;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}

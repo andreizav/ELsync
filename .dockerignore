@@ -1,0 +1,22 @@
+# Контекст сборки — корень репозитория. Образам нужны только Dockerfile'ы,
+# entrypoint, nginx.conf и исходники ai-worker; всё остальное исключено.
+**/node_modules
+**/dist
+**/.angular
+**/coverage
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+.git
+.env*
+!.env.example
+**/*.pem
+**/*.key
+secrets
+data
+artifacts
+backups
+.elsync
+.deploy-staging

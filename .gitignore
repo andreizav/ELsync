@@ -1,0 +1,36 @@
+# Зависимости и сборки
+node_modules/
+dist/
+.angular/
+coverage/
+*.tsbuildinfo
+
+# Python (ai-worker)
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Секреты — коммит секрета = инцидент
+.env*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Данные, артефакты, бэкапы, служебное состояние
+data/
+artifacts/
+backups/
+.elsync/
+.deploy-staging/
+
+# Локальное окружение
+.DS_Store
+*.log
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.claude/settings.local.json

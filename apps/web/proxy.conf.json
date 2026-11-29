@@ -1,0 +1,16 @@
+{
+  "/api": {
+    "target": "http://127.0.0.1:3000",
+    "secure": false
+  },
+  "/socket.io": {
+    "target": "http://127.0.0.1:3000",
+    "secure": false,
+    "ws": true
+  },
+  "/preview": {
+    "target": "http://127.0.0.1:3000",
+    "secure": false,
+    "ws": true
+  }
+}

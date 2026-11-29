@@ -1,0 +1,14 @@
+dist/
+coverage/
+.angular/
+node_modules/
+pnpm-lock.yaml
+apps/ai-worker/
+.deploy-staging/
+backups/
+data/
+# Документы и правила пишутся вручную — не переформатировать.
+docs/
+.agents/
+.claude/
+CLAUDE.md
