@@ -8,6 +8,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { ShellStoreService } from '../core/shell-store.service';
 import { VoiceButtonComponent } from '../shared/voice-button/voice-button.component';
+import { apiErrorMessage } from '../core/api-error';
 
 export interface CreateRoutineDialogData {
   folderId?: string;
@@ -20,12 +21,6 @@ type CliAgentKind = 'claude_cli' | 'gemini_cli';
 
 function cliKind(agent: CliAgentView): CliAgentKind {
   return agent.type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli';
-}
-
-function errorMessage(error: unknown): string {
-  const body = (error as { error?: { error?: { message?: unknown } } } | null)?.error?.error;
-  if (typeof body?.message === 'string') return body.message;
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -250,7 +245,7 @@ export class CreateRoutineDialogComponent {
       this.folderId = folder.id;
       this.newFolderName = '';
     } catch (error) {
-      this.errorText.set(errorMessage(error));
+      this.errorText.set(apiErrorMessage(error));
     }
   }
 
@@ -264,7 +259,7 @@ export class CreateRoutineDialogComponent {
       this.dialogRef.close(routineId);
       await this.router.navigate(['/routines', routineId]);
     } catch (error) {
-      this.errorText.set(errorMessage(error));
+      this.errorText.set(apiErrorMessage(error));
     } finally {
       this.submitting.set(false);
     }

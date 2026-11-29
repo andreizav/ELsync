@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
 import { VoiceButtonComponent } from '../../shared/voice-button/voice-button.component';
-import { apiErrorMessage } from './settings-errors';
+import { apiErrorMessage } from '../../core/api-error';
 
 /** «Добавить настройку» (§14.5): текст/🎙 → задача `ADD_SETTING` (INSTRUCTIONS → SECRET → публикация). */
 @Component({

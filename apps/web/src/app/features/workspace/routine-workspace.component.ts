@@ -12,19 +12,24 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import type {
+  ConfirmStepDecision,
   FolderTreeNode,
   GraphNode,
+  JsonSchema,
   RealtimeRoom,
   RoutineGraph,
   RunProgress,
+  RunStatus,
 } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { map } from 'rxjs';
 import { ApiService } from '../../core/api.service';
 import { RealtimeService } from '../../core/realtime.service';
 import { ShellStoreService } from '../../core/shell-store.service';
+import { NodeConfigFormComponent } from './node-config-form.component';
 import { RoutineCanvasComponent } from './routine-canvas.component';
 import { RoutineJobPanelComponent } from './routine-job-panel.component';
+import { apiErrorMessage } from '../../core/api-error';
 
 function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
   for (const folder of nodes) {
@@ -36,10 +41,31 @@ function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
   return null;
 }
 
+interface PendingConfirm {
+  stepId: string;
+  nodeId: string;
+  itemLabel: string;
+  inputPreview: unknown;
+}
+
+const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
+  'QUEUED',
+  'RUNNING',
+  'AWAITING_CONFIRM',
+  'PAUSED_ALERT',
+]);
+
 /** Экран рабочей области рутины: заголовок, запуск, холст графа и инспектор узла (§14.2). */
 @Component({
   selector: 'els-routine-workspace',
-  imports: [JsonPipe, FormsModule, TranslatePipe, RoutineCanvasComponent, RoutineJobPanelComponent],
+  imports: [
+    JsonPipe,
+    FormsModule,
+    TranslatePipe,
+    NodeConfigFormComponent,
+    RoutineCanvasComponent,
+    RoutineJobPanelComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="flex h-full flex-col bg-[var(--el-bg-canvas)] text-[var(--el-text)]">
@@ -71,6 +97,17 @@ function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
           </div>
 
           <div class="flex items-center gap-2">
+            @if (runActive()) {
+              <button
+                type="button"
+                class="els-btn"
+                data-testid="run-cancel"
+                [disabled]="cancellingRun()"
+                (click)="cancelRun()"
+              >
+                ■ {{ 'CANVAS.RUN_CANCEL' | translate }}
+              </button>
+            }
             @if (current.routine.status === 'PUBLISHED' && !current.routine.worktreeJobId) {
               @if (editing()) {
                 <form class="flex items-center gap-1" (ngSubmit)="startEdit()">
@@ -174,12 +211,12 @@ function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
                     {{ 'CANVAS.INSPECTOR_CONFIG' | translate }}
                   </dt>
                   <dd class="mt-1">
-                    <pre
-                      role="region"
-                      [attr.aria-label]="'CANVAS.INSPECTOR_CONFIG' | translate"
-                      tabindex="0"
-                      class="max-h-48 overflow-auto rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] p-2 font-mono text-[11px] text-[var(--el-text)]"
-                    ><code>{{ node.config | json }}</code></pre>
+                    <els-node-config-form
+                      [schema]="selectedNodeSchema()"
+                      [config]="node.config"
+                      [editable]="current.routine.status === 'DRAFT'"
+                      (save)="saveNodeConfig(node.id, $event)"
+                    />
                   </dd>
                 </div>
               </dl>
@@ -196,6 +233,58 @@ function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
             />
           }
         </div>
+
+        @for (confirm of pendingConfirms(); track confirm.stepId) {
+          <div
+            class="flex flex-wrap items-center gap-3 border-t border-[var(--el-demo)] bg-[var(--el-bg-surface)] px-4 py-2 text-xs"
+            role="alert"
+            data-testid="step-confirm-card"
+          >
+            <span class="font-semibold text-[var(--el-demo)]">
+              {{ 'CANVAS.CONFIRM_TITLE' | translate }}
+            </span>
+            <span class="text-[var(--el-text)]">
+              {{
+                'CANVAS.CONFIRM_STEP'
+                  | translate: { node: nodeLabel(confirm.nodeId), item: confirm.itemLabel }
+              }}
+            </span>
+            @if (confirm.inputPreview !== null && confirm.inputPreview !== undefined) {
+              <code
+                class="max-w-md truncate font-mono text-[11px] text-[var(--el-text-muted)]"
+                [title]="confirm.inputPreview | json"
+                >{{ confirm.inputPreview | json }}</code
+              >
+            }
+            <span class="ml-auto flex gap-2">
+              <button
+                type="button"
+                class="els-btn-primary"
+                data-testid="step-confirm-continue"
+                [disabled]="confirmingStepId() === confirm.stepId"
+                (click)="confirmStep(confirm.stepId, 'continue')"
+              >
+                {{ 'CANVAS.CONFIRM_CONTINUE' | translate }}
+              </button>
+              <button
+                type="button"
+                class="els-btn"
+                [disabled]="confirmingStepId() === confirm.stepId"
+                (click)="confirmStep(confirm.stepId, 'skip')"
+              >
+                {{ 'CANVAS.CONFIRM_SKIP' | translate }}
+              </button>
+              <button
+                type="button"
+                class="els-btn"
+                [disabled]="confirmingStepId() === confirm.stepId"
+                (click)="confirmStep(confirm.stepId, 'abort')"
+              >
+                {{ 'CANVAS.CONFIRM_ABORT' | translate }}
+              </button>
+            </span>
+          </div>
+        }
 
         @if (runProgress(); as progress) {
           <div
@@ -258,6 +347,14 @@ export class RoutineWorkspaceComponent {
   readonly selectedNodeId = signal<string | null>(null);
   readonly runProgress = signal<RunProgress | null>(null);
   readonly startingRun = signal(false);
+  readonly cancellingRun = signal(false);
+  readonly confirmingStepId = signal<string | null>(null);
+  /** Шаги текущего запуска, ждущие решения (§4.3 step_confirm). */
+  readonly pendingConfirms = signal<PendingConfirm[]>([]);
+  readonly runActive = computed(() => {
+    const status = this.runProgress()?.status;
+    return status !== undefined && ACTIVE_RUN_STATUSES.has(status);
+  });
 
   readonly detail = this.store.activeRoutineDetail;
   readonly activeVersion = computed(() => {
@@ -285,6 +382,17 @@ export class RoutineWorkspaceComponent {
     return this.activeGraph().nodes.find((n) => n.id === id) ?? null;
   });
 
+  readonly selectedNodeSchema = computed<JsonSchema | null>(() => {
+    const node = this.selectedNode();
+    if (!node) return null;
+    const element = this.store
+      .elements()
+      .find(
+        (e) => e.manifest.key === node.elementKey && e.manifest.version === node.elementVersion,
+      );
+    return element?.manifest.configSchema ?? null;
+  });
+
   private activeRunId: string | null = null;
   private releaseRunRoom: (() => void) | null = null;
 
@@ -305,6 +413,7 @@ export class RoutineWorkspaceComponent {
       const id = this.routeRoutineId();
       this.selectedNodeId.set(null);
       this.runProgress.set(null);
+      this.pendingConfirms.set([]);
       this.releaseRunRoom?.();
       this.releaseRunRoom = null;
       this.activeRunId = null;
@@ -341,6 +450,41 @@ export class RoutineWorkspaceComponent {
       });
 
     this.realtime
+      .on('run.finished')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((ev) => {
+        if (ev.runId !== this.activeRunId) return;
+        this.runProgress.update((p) =>
+          p && p.runId === ev.runId ? { ...p, status: ev.status } : p,
+        );
+        this.pendingConfirms.set([]);
+      });
+
+    this.realtime
+      .on('run.step.awaiting_confirm')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((ev) => {
+        if (ev.runId !== this.activeRunId) return;
+        this.pendingConfirms.update((list) => [
+          ...list.filter((c) => c.stepId !== ev.stepId),
+          {
+            stepId: ev.stepId,
+            nodeId: ev.nodeId,
+            itemLabel: ev.itemLabel,
+            inputPreview: ev.inputPreview ?? null,
+          },
+        ]);
+      });
+
+    this.realtime
+      .on('run.step.updated')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((ev) => {
+        if (ev.runId !== this.activeRunId || ev.status === 'AWAITING_CONFIRM') return;
+        this.pendingConfirms.update((list) => list.filter((c) => c.stepId !== ev.stepId));
+      });
+
+    this.realtime
       .on('routine.graph.updated')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
@@ -370,10 +514,7 @@ export class RoutineWorkspaceComponent {
       this.editPrompt = '';
       await this.store.loadRoutine(current.routine.id);
     } catch (error) {
-      this.store.notify(
-        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
-        'error',
-      );
+      this.notifyError(error);
     }
   }
 
@@ -393,13 +534,61 @@ export class RoutineWorkspaceComponent {
         perNode: {},
       });
     } catch (error) {
-      this.store.notify(
-        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
-        'error',
-      );
+      this.notifyError(error);
     } finally {
       this.startingRun.set(false);
     }
+  }
+
+  async cancelRun(): Promise<void> {
+    const runId = this.activeRunId;
+    if (!runId || this.cancellingRun()) return;
+    this.cancellingRun.set(true);
+    try {
+      const run = await this.api.cancelRun(runId);
+      this.runProgress.update((p) => (p && p.runId === run.id ? { ...p, status: run.status } : p));
+      this.pendingConfirms.set([]);
+    } catch (error) {
+      this.notifyError(error);
+    } finally {
+      this.cancellingRun.set(false);
+    }
+  }
+
+  async confirmStep(stepId: string, decision: ConfirmStepDecision): Promise<void> {
+    const runId = this.activeRunId;
+    if (!runId || this.confirmingStepId()) return;
+    this.confirmingStepId.set(stepId);
+    try {
+      const run = await this.api.confirmRunStep(runId, stepId, decision);
+      this.pendingConfirms.update((list) => list.filter((c) => c.stepId !== stepId));
+      this.runProgress.update((p) => (p && p.runId === run.id ? { ...p, status: run.status } : p));
+    } catch (error) {
+      this.notifyError(error);
+    } finally {
+      this.confirmingStepId.set(null);
+    }
+  }
+
+  async saveNodeConfig(nodeId: string, config: Record<string, unknown>): Promise<void> {
+    const current = this.detail();
+    if (!current || current.routine.status !== 'DRAFT') return;
+    const graph = this.activeGraph();
+    const updatedGraph: RoutineGraph = {
+      ...graph,
+      nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, config } : node)),
+    };
+    try {
+      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
+      await this.store.loadRoutine(current.routine.id);
+      this.store.notify(this.translate.instant('CANVAS.CONFIG_SAVED'));
+    } catch (error) {
+      this.notifyError(error);
+    }
+  }
+
+  nodeLabel(nodeId: string): string {
+    return this.activeGraph().nodes.find((n) => n.id === nodeId)?.label ?? nodeId;
   }
 
   async onNodesMoved(
@@ -421,8 +610,10 @@ export class RoutineWorkspaceComponent {
     try {
       await this.api.saveDraftGraph(current.routine.id, updatedGraph);
       await this.store.loadRoutine(current.routine.id);
-    } catch {
-      // Игнорируем отказ при неполном config в черновике до T10
+    } catch (error) {
+      // Позиции не сохранились (например, черновик не проходит валидацию) — холст вернётся к сохранённому
+      this.notifyError(error);
+      await this.store.loadRoutine(current.routine.id).catch(() => null);
     }
   }
 
@@ -452,16 +643,37 @@ export class RoutineWorkspaceComponent {
           itemsFailed: latest.itemsFailed,
           perNode: {},
         });
+        if (latest.status === 'AWAITING_CONFIRM') {
+          const steps = await this.api.listRunSteps(latest.id, { status: 'AWAITING_CONFIRM' });
+          if (this.activeRunId === latest.id) {
+            this.pendingConfirms.set(
+              steps.map((step) => ({
+                stepId: step.id,
+                nodeId: step.nodeId,
+                itemLabel: step.itemLabel,
+                inputPreview: null,
+              })),
+            );
+          }
+        }
       }
-    } catch {
-      // ошибки отображения рутины перехватываются состоянием
+    } catch (error) {
+      this.notifyError(error);
     }
+  }
+
+  private notifyError(error: unknown): void {
+    this.store.notify(
+      apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
+      'error',
+    );
   }
 
   private subscribeRunRoom(runId: string): void {
     if (this.activeRunId === runId) return;
     this.releaseRunRoom?.();
     this.activeRunId = runId;
+    this.pendingConfirms.set([]);
     this.releaseRunRoom = this.realtime.joinRoom(`run:${runId}` as RealtimeRoom);
   }
 }

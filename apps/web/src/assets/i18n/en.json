@@ -94,8 +94,17 @@
     "INSPECTOR_STATUS": "Status",
     "INSPECTOR_CONTEXT_MODE": "Context mode",
     "INSPECTOR_CONFIG": "Configuration",
-    "INSPECTOR_T10_HINT": "configSchema form editing, node chat, and the Done button will be added in T10.",
-    "READONLY_NOTICE": "Published routine is open in read-only mode."
+    "READONLY_NOTICE": "Published routine is open in read-only mode.",
+    "RUN_CANCEL": "Stop",
+    "CONFIRM_TITLE": "Confirm step",
+    "CONFIRM_STEP": "“{{node}}” for “{{item}}”",
+    "CONFIRM_CONTINUE": "Continue",
+    "CONFIRM_SKIP": "Skip",
+    "CONFIRM_ABORT": "Abort run",
+    "CONFIG_SAVE": "Save settings",
+    "CONFIG_SAVED": "Node settings saved",
+    "CONFIG_INVALID": "Invalid value",
+    "CONFIG_READONLY_HINT": "Settings are edited in a draft; for a DEMO routine use the node chat."
   },
   "DIALOGS": {
     "CANCEL": "Cancel",

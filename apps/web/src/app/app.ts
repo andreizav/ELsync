@@ -17,6 +17,7 @@ import { DialogsService } from './dialogs/dialogs.service';
 import { ChatPanelComponent } from './features/chat/chat-panel.component';
 import { RoutineTreeComponent } from './layout/routine-tree/routine-tree.component';
 import { TopBarComponent } from './layout/top-bar/top-bar.component';
+import { apiErrorMessage } from './core/api-error';
 
 /** Корневая оболочка elsync: верхняя панель, дерево рутин, рабочая область и выдвижной Чат проекта (§14.2). */
 @Component({
@@ -179,7 +180,7 @@ export class App {
       this.store.notify(this.translate.instant('COMMON.EXPORT_SUCCESS'));
     } catch (error) {
       this.store.notify(
-        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
         'error',
       );
     }
@@ -194,7 +195,7 @@ export class App {
       }
     } catch (error) {
       this.store.notify(
-        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
         'error',
       );
     }

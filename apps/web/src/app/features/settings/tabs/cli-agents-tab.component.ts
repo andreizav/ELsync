@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import type { CliAgentView } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
-import { apiErrorMessage } from '../settings-errors';
+import { apiErrorMessage } from '../../../core/api-error';
 
 /** CLI-агенты (§10.2): обнаруженные бинарии, версия, проверка тестовым запросом, выбор по умолчанию. */
 @Component({

@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, output, signal } from '@ang
 import type { FsBrowseResponse } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
+import { apiErrorMessage } from '../../core/api-error';
 
 /** Папки сервера в пределах `ELSYNC_FS_ROOTS` (`GET /fs/browse`, §8.2) — выбор источника/приёмника. */
 @Component({
@@ -72,7 +73,7 @@ export class FolderBrowserComponent {
       this.error.set(null);
       this.listing.set(await this.api.browseFs(path, this.listing()?.deviceId));
     } catch (error) {
-      this.error.set(error instanceof Error ? error.message : String(error));
+      this.error.set(apiErrorMessage(error));
     }
   }
 

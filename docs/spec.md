@@ -347,7 +347,7 @@ QUEUED → RUNNING → (AWAITING_CONFIRM ⇄ RUNNING)* → SUCCEEDED | PARTIAL |
 8. Итог: все items успешны → `SUCCEEDED`; часть упала и пропущена (`skip_step`) → `PARTIAL`; неустранимая ошибка конфигурации → `FAILED`.
 
 ### 4.3 step_confirm
-Перед каждым шагом (для первого item — каждого узла; далее — по настройке `confirmScope: 'first_item' | 'every_item'`, default `first_item`) шаг переходит в `AWAITING_CONFIRM`, публикуется `run.step.awaiting_confirm`; продолжение — `POST /runs/:id/steps/:stepId/confirm {decision: 'continue'|'skip'|'abort'}`.
+Перед каждым шагом (для первого item — каждого узла; далее — по настройке `confirmScope: 'first_item' | 'every_item'`, default `first_item`) шаг переходит в `AWAITING_CONFIRM`, публикуется `run.step.awaiting_confirm`; продолжение — `POST /runs/:id/steps/:stepId/confirm {decision: 'continue'|'skip'|'abort'}`. В `first_item` узел подтверждается один раз за запуск (`continue` по любому его шагу открывает узел для остальных items); пока подтверждения узла ждёт один item, остальные items ждут на этом узле без собственной карточки. UI: карточка подтверждения в рабочей области рутины.
 
 ### 4.4 Alert & Resume
 - Исключение в шаге после `maxAttempts` (default 3, экспоненциальный backoff 2/8/30 с) → `RunStep.FAILED`, `Run.PAUSED_ALERT`, создаётся `Alert` со ссылкой на снапшот входа. Остальные items, не зависящие от упавшего шага, продолжают обрабатываться; запуск остаётся в `PAUSED_ALERT`, пока есть открытые алерты.
@@ -508,6 +508,7 @@ model Run {
   origin Json                               // OriginContext без runId-рекурсии
   itemsTotal Int? ; itemsDone Int @default(0) ; itemsFailed Int @default(0) ; itemsSkipped Int @default(0)
   reprocess Boolean @default(false)
+  enumeratedAt DateTime?                 // источники перечислены полностью; null → при восстановлении перечисление идемпотентно досоздаёт items
   queuedAt DateTime @default(now()) ; startedAt DateTime? ; finishedAt DateTime? ; error Json?
   @@index([routineId, queuedAt])
 }

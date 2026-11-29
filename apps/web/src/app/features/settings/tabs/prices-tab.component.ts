@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import type { ModelPriceView } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
-import { apiErrorMessage } from '../settings-errors';
+import { apiErrorMessage } from '../../../core/api-error';
 import { loadModelOptions, type ModelOption } from './provider-models';
 
 /** Цены моделей (§11.3): вводятся вручную за 1M токенов; без цены costUsd = null. */

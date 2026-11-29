@@ -14,6 +14,7 @@ import type {
   ChatThread,
   CliAgentCheckResult,
   CliAgentView,
+  ConfirmStepDecision,
   CreateAiProviderRequest,
   CreateChatThreadRequest,
   CreateFolderRequest,
@@ -50,6 +51,8 @@ import type {
   RoutineImportRequest,
   RoutineImportResponse,
   RoutineVersionView,
+  RunStepView,
+  RunStepsQuery,
   RunView,
   RunsQuery,
   SettingDefinition,
@@ -127,6 +130,24 @@ export class ApiService {
     if (query.status) params = params.set('status', query.status);
     if (query.limit !== undefined) params = params.set('limit', String(query.limit));
     return firstValueFrom(this.http.get<RunView[]>(`${BASE}/runs`, { params }));
+  }
+
+  listRunSteps(runId: string, query: Partial<RunStepsQuery> = {}): Promise<RunStepView[]> {
+    let params = new HttpParams();
+    if (query.status) params = params.set('status', query.status);
+    if (query.limit !== undefined) params = params.set('limit', String(query.limit));
+    if (query.offset !== undefined) params = params.set('offset', String(query.offset));
+    return firstValueFrom(this.http.get<RunStepView[]>(`${BASE}/runs/${runId}/steps`, { params }));
+  }
+
+  cancelRun(runId: string): Promise<RunView> {
+    return firstValueFrom(this.http.post<RunView>(`${BASE}/runs/${runId}/cancel`, {}));
+  }
+
+  confirmRunStep(runId: string, stepId: string, decision: ConfirmStepDecision): Promise<RunView> {
+    return firstValueFrom(
+      this.http.post<RunView>(`${BASE}/runs/${runId}/steps/${stepId}/confirm`, { decision }),
+    );
   }
 
   listElements(query: Partial<ElementsQuery> = {}): Promise<ElementCatalogItem[]> {

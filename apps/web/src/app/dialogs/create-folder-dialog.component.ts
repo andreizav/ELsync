@@ -3,9 +3,10 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import type { FolderTreeNode } from '@elsync/shared';
-import { TranslatePipe } from '@ngx-translate/core';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { ShellStoreService } from '../core/shell-store.service';
+import { apiErrorMessage } from '../core/api-error';
 
 @Component({
   selector: 'els-create-folder-dialog',
@@ -73,6 +74,7 @@ export class CreateFolderDialogComponent {
   readonly dialogRef = inject(MatDialogRef<CreateFolderDialogComponent>);
   private readonly api = inject(ApiService);
   private readonly store = inject(ShellStoreService);
+  private readonly translate = inject(TranslateService);
 
   name = '';
   parentId = '';
@@ -104,7 +106,7 @@ export class CreateFolderDialogComponent {
       await this.store.refreshTree();
       this.dialogRef.close(true);
     } catch (error) {
-      this.errorText.set(error instanceof Error ? error.message : 'Error');
+      this.errorText.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
     } finally {
       this.submitting.set(false);
     }

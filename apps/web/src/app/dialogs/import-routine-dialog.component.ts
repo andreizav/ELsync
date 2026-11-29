@@ -6,6 +6,7 @@ import { Router } from '@angular/router';
 import { type FolderTreeNode, type RoutineExport, RoutineExportSchema } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ShellStoreService } from '../core/shell-store.service';
+import { apiErrorMessage } from '../core/api-error';
 
 @Component({
   selector: 'els-import-routine-dialog',
@@ -153,7 +154,7 @@ export class ImportRoutineDialogComponent {
       this.dialogRef.close(res.routine.id);
       await this.router.navigate(['/routines', res.routine.id]);
     } catch (error) {
-      this.errorText.set(error instanceof Error ? error.message : 'Error');
+      this.errorText.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
     } finally {
       this.submitting.set(false);
     }

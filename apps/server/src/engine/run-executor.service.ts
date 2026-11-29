@@ -12,6 +12,7 @@ import {
   type RunStatus,
 } from '@elsync/shared';
 import { ElsyncError } from '../common/elsync-error.js';
+import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { ArtifactsService } from '../elements/artifacts.service.js';
 import type {
@@ -34,6 +35,8 @@ import { DedupService, sha256Hex } from '../triggers/dedup.service.js';
 import { WriteLedgerService } from '../triggers/write-ledger.service.js';
 
 const PROGRESS_THROTTLE_MS = 250;
+/** Период проверки отмены запуска в БД (отмена из другого процесса). */
+const ABORT_POLL_MS = 1_000;
 
 function parseRetryDelaysMs(): number[] {
   const raw = process.env['ENGINE_RETRY_DELAYS_MS']?.trim();
@@ -128,6 +131,18 @@ export class RunExecutorService {
 
     const ac = new AbortController();
     this.activeAbortControllers.set(runId, ac);
+    // Отмена из другого процесса (основной сервер ↔ превью-инстанс): следим за статусом в БД
+    const abortWatch = setInterval(() => {
+      void this.prisma.run
+        .findFirst({ where: { id: runId, tenantId: run.tenantId }, select: { status: true } })
+        .then((row) => {
+          if (row?.status === 'ABORTED') ac.abort();
+        })
+        .catch((error: unknown) => {
+          this.logger.warn(`Проверка отмены запуска ${runId}: ${describeError(error)}`);
+        });
+    }, ABORT_POLL_MS);
+    abortWatch.unref();
 
     try {
       if (run.status === 'QUEUED') {
@@ -160,11 +175,9 @@ export class RunExecutorService {
         outgoingByKey,
       );
 
-      const existingItemsCount = await this.prisma.runItem.count({
-        where: { runId, tenantId: run.tenantId },
-      });
-
-      if (existingItemsCount === 0) {
+      // Перечисление идемпотентно: при рестарте посреди enumerate уже созданные items пропускаются,
+      // недостающие досоздаются; после полного прохода ставится `enumeratedAt`.
+      if (run.enumeratedAt === null) {
         await this.enumerateSources(
           runId,
           run.tenantId,
@@ -239,6 +252,7 @@ export class RunExecutorService {
         { routineId: run.routineId, runId },
       );
     } finally {
+      clearInterval(abortWatch);
       this.activeAbortControllers.delete(runId);
     }
   }
@@ -264,6 +278,15 @@ export class RunExecutorService {
   ): Promise<void> {
     const sourceNodes = nodeInstances.filter((n) => n.elementDefinition.kind === 'SOURCE');
     const nodeByKey = new Map(nodeInstances.map((n) => [n.nodeKey, n]));
+    // Items, созданные до обрыва перечисления (рестарт процесса), — не дублируем
+    const existingItems = new Map(
+      (
+        await this.prisma.runItem.findMany({
+          where: { runId, tenantId },
+          select: { itemKey: true, status: true },
+        })
+      ).map((i) => [i.itemKey, i.status]),
+    );
 
     // countHint для «0 / 100» до старта
     let totalHint: number | null = null;
@@ -285,13 +308,12 @@ export class RunExecutorService {
       }
     }
 
-    if (totalHint !== null) {
+    if (totalHint !== null && existingItems.size === 0) {
       await this.prisma.run.update({ where: { id: runId }, data: { itemsTotal: totalHint } });
       const initialProgress = await this.computeAndSyncProgress(tenantId, runId);
       this.realtime.publish(tenantId, 'run.progress', initialProgress, { routineId, runId });
     }
 
-    let enumerated = 0;
     for (const src of sourceNodes) {
       if (signal.aborted) break;
       const handler = this.registry.getHandler(
@@ -327,11 +349,19 @@ export class RunExecutorService {
         const acquired = await this.dedup.tryAcquire(tenantId, origin.namespace, dedupKey, runId);
         if (!acquired) continue;
 
+        const existingStatus = existingItems.get(parsedPayload.itemKey);
+        if (existingStatus !== undefined) {
+          if (existingStatus === 'SUCCEEDED') {
+            await this.dedup.markDone(tenantId, origin.namespace, dedupKey);
+          }
+          continue;
+        }
+
         const payload: PipelineDataPayload = {
           ...parsedPayload,
           meta: { ...parsedPayload.meta, dedupKey },
         };
-        enumerated++;
+        existingItems.set(payload.itemKey, reachable.length === 0 ? 'SUCCEEDED' : 'PENDING');
 
         await this.prisma.$transaction(async (tx) => {
           const item = await tx.runItem.create({
@@ -393,7 +423,11 @@ export class RunExecutorService {
       }
     }
 
-    await this.prisma.run.update({ where: { id: runId }, data: { itemsTotal: enumerated } });
+    if (signal.aborted) return;
+    await this.prisma.run.update({
+      where: { id: runId },
+      data: { itemsTotal: existingItems.size, enumeratedAt: new Date() },
+    });
     const progress = await this.computeAndSyncProgress(tenantId, runId);
     this.realtime.publish(tenantId, 'run.progress', progress, { routineId, runId });
   }
@@ -526,20 +560,26 @@ export class RunExecutorService {
 
       // step_confirm (§4.3)
       if (executionMode === 'step_confirm') {
-        const needsConfirm = await this.shouldPauseForConfirm(
+        const decision = await this.shouldPauseForConfirm(
           tenantId,
           runId,
           step.id,
           nodeKey,
           confirmScope,
         );
-        if (needsConfirm) {
+        if (decision === 'defer') {
+          // Подтверждение этого узла уже ждёт другой item — этот item ждёт решения (шаг остаётся PENDING)
+          await this.prisma.runItem.update({ where: { id: item.id }, data: { status: 'PENDING' } });
+          return;
+        }
+        if (decision === 'pause') {
           await this.prisma.runStep.update({
             where: { id: step.id },
             data: { status: 'AWAITING_CONFIRM', inputSnapshotId: inputPayload.payloadId },
           });
-          await this.prisma.run.update({
-            where: { id: runId },
+          // Не перетираем QUEUED, выставленный параллельным подтверждением/retry
+          await this.prisma.run.updateMany({
+            where: { id: runId, status: 'RUNNING' },
             data: { status: 'AWAITING_CONFIRM' },
           });
           await this.prisma.runItem.update({
@@ -709,37 +749,37 @@ export class RunExecutorService {
         if (node.elementDefinition.kind === 'MANIPULATOR') {
           const raw = await (handler as ManipulatorHandler).process(nodeInput, ctx);
           const list = Array.isArray(raw) ? raw : [raw];
-          if (list.length === 0) {
+          const [candidate] = list;
+          if (candidate === undefined) {
             throw new ElsyncError('ELEMENT_OUTPUT_INVALID', 'Манипулятор не вернул payload');
           }
-          const normalizedOutputs: PipelineDataPayload[] = [];
-          for (const candidate of list) {
-            const parsed = PipelineDataPayloadSchema.parse(candidate);
-            const expectedLineage = nodeInput.current.lineage.includes(nodeInput.current.payloadId)
+          if (list.length > 1) {
+            // Фаза 1: узел графа — один выход на item (fan-out — рёбрами); массив допустим только в invoke
+            throw new ElsyncError(
+              'ELEMENT_OUTPUT_INVALID',
+              `Манипулятор ${node.elementDefinition.key} вернул ${list.length} payload; в графе ожидается один`,
+              { outputs: list.length },
+            );
+          }
+          const parsed = PipelineDataPayloadSchema.parse(candidate);
+          const current = nodeInput.current;
+          // lineage выхода обязан включать вход; если манипулятор его не дописал — дописываем сами
+          const lineage =
+            current.lineage.includes(current.payloadId) ||
+            parsed.lineage.includes(current.payloadId)
               ? parsed.lineage
-              : parsed.lineage.includes(nodeInput.current.payloadId)
-                ? parsed.lineage
-                : [...nodeInput.current.lineage, nodeInput.current.payloadId];
-            const enriched: PipelineDataPayload = {
-              ...parsed,
-              lineage: expectedLineage,
-            };
-            await this.prisma.payloadSnapshot.upsert({
-              where: { id: enriched.payloadId },
-              create: {
-                id: enriched.payloadId,
-                tenantId,
-                runId,
-                payload: enriched as unknown as Prisma.InputJsonValue,
-              },
-              update: {},
-            });
-            normalizedOutputs.push(enriched);
-          }
-          outputPayload = normalizedOutputs[0];
-          if (!outputPayload) {
-            throw new ElsyncError('ELEMENT_OUTPUT_INVALID', 'Манипулятор не вернул payload');
-          }
+              : [...current.lineage, current.payloadId];
+          outputPayload = { ...parsed, lineage };
+          await this.prisma.payloadSnapshot.upsert({
+            where: { id: outputPayload.payloadId },
+            create: {
+              id: outputPayload.payloadId,
+              tenantId,
+              runId,
+              payload: outputPayload as unknown as Prisma.InputJsonValue,
+            },
+            update: {},
+          });
           outputSnapshotId = outputPayload.payloadId;
         } else if (node.elementDefinition.kind === 'RECEIVER') {
           if (
@@ -811,8 +851,8 @@ export class RunExecutorService {
         where: { id: item.id },
         data: { status: 'FAILED' },
       });
-      await tx.run.update({
-        where: { id: runId },
+      await tx.run.updateMany({
+        where: { id: runId, status: { in: ['RUNNING', 'AWAITING_CONFIRM'] } },
         data: { status: 'PAUSED_ALERT' },
       });
       return tx.alert.create({
@@ -887,6 +927,11 @@ export class RunExecutorService {
       this.prisma.run.findUnique({ where: { id: runId }, select: { status: true } }),
     ]);
 
+    if (runRow?.status === 'QUEUED' && !aborted) {
+      // Во время прохода пришло подтверждение шага / retry алерта — запуск уже ждёт следующего прохода
+      return;
+    }
+
     if (runRow?.status === 'ABORTED' || aborted) {
       await this.prisma.run.update({
         where: { id: runId },
@@ -901,23 +946,30 @@ export class RunExecutorService {
       return;
     }
 
+    // Условные записи: QUEUED, выставленный параллельным подтверждением/retry, не перетирается
+    const notRequeued = { id: runId, status: { not: 'QUEUED' as const } };
+
     if (openAlerts > 0) {
-      await this.prisma.run.update({ where: { id: runId }, data: { status: 'PAUSED_ALERT' } });
+      await this.prisma.run.updateMany({ where: notRequeued, data: { status: 'PAUSED_ALERT' } });
       return;
     }
 
     if (awaitingSteps > 0) {
-      await this.prisma.run.update({ where: { id: runId }, data: { status: 'AWAITING_CONFIRM' } });
+      await this.prisma.run.updateMany({
+        where: notRequeued,
+        data: { status: 'AWAITING_CONFIRM' },
+      });
       return;
     }
 
     const finalStatus: RunStatus =
       skippedCount > 0 ? 'PARTIAL' : progress.itemsFailed > 0 ? 'FAILED' : 'SUCCEEDED';
 
-    await this.prisma.run.update({
-      where: { id: runId },
+    const { count: finalized } = await this.prisma.run.updateMany({
+      where: notRequeued,
       data: { status: finalStatus, finishedAt: new Date() },
     });
+    if (finalized === 0) return;
     const finalProgress = await this.computeAndSyncProgress(tenantId, runId);
     this.realtime.publish(tenantId, 'run.progress', finalProgress, { routineId, runId });
     this.realtime.publish(
@@ -995,24 +1047,46 @@ export class RunExecutorService {
     );
   }
 
+  /**
+   * step_confirm (§4.3): `run` — шаг подтверждён, выполняем; `pause` — ставим на подтверждение;
+   * `defer` — подтверждения этого узла уже ждёт другой item, этот ждёт решения (одна карточка на узел).
+   * `first_item`: узел подтверждается один раз за запуск — решением `continue` по любому его шагу
+   * (или уже успешным шагом); остальные items проходят узел без остановки.
+   */
   private async shouldPauseForConfirm(
     tenantId: string,
     runId: string,
     stepId: string,
     nodeKey: string,
     confirmScope: 'first_item' | 'every_item',
-  ): Promise<boolean> {
+  ): Promise<'run' | 'pause' | 'defer'> {
     const confirmedThisStep = await this.prisma.auditLog.findFirst({
       where: { tenantId, action: 'run.step.confirm', target: `step:${stepId}` },
       select: { id: true },
     });
-    if (confirmedThisStep) return false;
-    if (confirmScope === 'every_item') return true;
+    if (confirmedThisStep) return 'run';
 
-    const alreadySucceeded = await this.prisma.runStep.count({
-      where: { tenantId, runId, nodeKey, status: 'SUCCEEDED' },
+    const nodeSteps = await this.prisma.runStep.findMany({
+      where: { tenantId, runId, nodeKey },
+      select: { id: true, status: true },
     });
-    return alreadySucceeded === 0;
+
+    if (confirmScope === 'first_item') {
+      if (nodeSteps.some((s) => s.status === 'SUCCEEDED')) return 'run';
+      const nodeApproved = await this.prisma.auditLog.findFirst({
+        where: {
+          tenantId,
+          action: 'run.step.confirm',
+          target: { in: nodeSteps.map((s) => `step:${s.id}`) },
+          details: { path: ['decision'], equals: 'continue' },
+        },
+        select: { id: true },
+      });
+      if (nodeApproved) return 'run';
+    }
+
+    const otherAwaiting = nodeSteps.some((s) => s.id !== stepId && s.status === 'AWAITING_CONFIRM');
+    return otherAwaiting ? 'defer' : 'pause';
   }
 
   private async loadConfirmScope(tenantId: string): Promise<'first_item' | 'every_item'> {

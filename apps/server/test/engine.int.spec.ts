@@ -765,6 +765,8 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
         priority: 1,
         origin,
         itemsTotal: 10,
+        // Обрыв после завершённого перечисления источника
+        enumeratedAt: new Date(),
       },
     });
 
@@ -854,6 +856,168 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       'item-8',
       'item-9',
     ]);
+  });
+
+  it('рестарт посреди перечисления источника → недостающие items досоздаются без дублей', async () => {
+    const { routineId, versionId, srcId, manipId, dstId } = await createThreeNodeRoutine({
+      name: 'Обрыв перечисления',
+      count: 10,
+    });
+    const version = await prisma.routineVersion.findUniqueOrThrow({
+      where: { id: versionId },
+      include: { nodeInstances: true },
+    });
+    const nodeIdByKey = new Map(version.nodeInstances.map((n) => [n.nodeKey, n.id]));
+    const crashedRunId = randomUUID();
+    const origin = {
+      tenantId: LOCAL_TENANT_ID,
+      namespace: `routine:${routineId}`,
+      runId: crashedRunId,
+      sourceType: 'manual' as const,
+      triggeredAt: new Date().toISOString(),
+    };
+    // RUNNING-запуск, оборванный после 3 из 10 items источника (enumeratedAt = null)
+    await prisma.run.create({
+      data: {
+        id: crashedRunId,
+        tenantId: LOCAL_TENANT_ID,
+        routineId,
+        routineVersionId: versionId,
+        status: 'RUNNING',
+        target: 'MAIN',
+        triggerType: 'MANUAL',
+        priority: 1,
+        origin,
+        itemsTotal: 10,
+      },
+    });
+    for (let i = 1; i <= 3; i++) {
+      const item = await prisma.runItem.create({
+        data: {
+          tenantId: LOCAL_TENANT_ID,
+          runId: crashedRunId,
+          itemKey: `item-${i}`,
+          label: `item-${i}`,
+          status: 'PENDING',
+        },
+      });
+      const srcSnapId = randomUUID();
+      await prisma.payloadSnapshot.create({
+        data: {
+          id: srcSnapId,
+          tenantId: LOCAL_TENANT_ID,
+          runId: crashedRunId,
+          payload: {
+            payloadId: srcSnapId,
+            origin,
+            kind: 'text',
+            itemKey: `item-${i}`,
+            data: `raw-${i}`,
+            meta: {},
+            lineage: [],
+            producedBy: { nodeId: srcId, elementKey: 'test.items.source', elementVersion: '1.0.0' },
+            createdAt: new Date().toISOString(),
+          },
+        },
+      });
+      for (const [nodeKey, done] of [
+        [srcId, true],
+        [manipId, false],
+        [dstId, false],
+      ] as const) {
+        await prisma.runStep.create({
+          data: {
+            tenantId: LOCAL_TENANT_ID,
+            runId: crashedRunId,
+            runItemId: item.id,
+            nodeInstanceId: nodeIdByKey.get(nodeKey) ?? '',
+            nodeKey,
+            status: done ? 'SUCCEEDED' : 'PENDING',
+            attempt: done ? 1 : 0,
+            ...(done ? { outputSnapshotId: srcSnapId } : {}),
+            ...(nodeKey === manipId ? { inputSnapshotId: srcSnapId } : {}),
+          },
+        });
+      }
+    }
+
+    expect(await recovery.recoverOrphanedRuns()).toBeGreaterThanOrEqual(1);
+    await waitUntil(async () => {
+      return (
+        RunViewSchema.parse((await api('GET', `/runs/${crashedRunId}`)).json).status === 'SUCCEEDED'
+      );
+    });
+
+    const finished = RunViewSchema.parse((await api('GET', `/runs/${crashedRunId}`)).json);
+    expect(sourceEnumerateCalls).toBe(1);
+    expect(finished.itemsTotal).toBe(10);
+    expect(finished.itemsDone).toBe(10);
+    expect(await prisma.runItem.count({ where: { runId: crashedRunId } })).toBe(10);
+    expect([...deliveredItems].sort()).toEqual(
+      Array.from({ length: 10 }, (_, i) => `item-${i + 1}`).sort(),
+    );
+  });
+
+  it('step_confirm first_item: одно подтверждение на узел для всех items', async () => {
+    const { routineId } = await createThreeNodeRoutine({
+      name: 'Пошаговый режим, 5 items',
+      count: 5,
+      executionMode: 'step_confirm',
+    });
+    const run = RunViewSchema.parse((await api('POST', `/routines/${routineId}/runs`, {})).json);
+    const awaiting = async () =>
+      (await api('GET', `/runs/${run.id}/steps?status=AWAITING_CONFIRM`)).json as Array<{
+        id: string;
+        nodeId: string;
+      }>;
+
+    let confirmations = 0;
+    const seenNodes = new Set<string>();
+    await waitUntil(async () => {
+      const current = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+      if (current.status === 'SUCCEEDED') return true;
+      if (current.status !== 'AWAITING_CONFIRM') return false;
+      // Подтверждаем каждый узел ровно один раз: если гейт узла не открылся для остальных items,
+      // запуск зависнет в AWAITING_CONFIRM и тест упадёт по таймауту
+      const step = (await awaiting()).find((s) => !seenNodes.has(s.nodeId));
+      if (!step) return false;
+      seenNodes.add(step.nodeId);
+      confirmations++;
+      await api('POST', `/runs/${run.id}/steps/${step.id}/confirm`, { decision: 'continue' });
+      return false;
+    }, 30_000);
+
+    expect(seenNodes.size).toBe(2);
+    expect(confirmations).toBe(2);
+    expect([...deliveredItems].sort()).toEqual(['item-1', 'item-2', 'item-3', 'item-4', 'item-5']);
+  });
+
+  it('отмена из другого процесса (ABORTED в БД) останавливает исполнение', async () => {
+    const { routineId } = await createThreeNodeRoutine({
+      name: 'Межпроцессная отмена',
+      count: 20,
+      manipConfig: { suffix: '-bw', holdGate: true },
+    });
+    let entered = false;
+    gateForRun = { resolve: () => {} };
+    gateEntered = () => {
+      entered = true;
+    };
+    const run = RunViewSchema.parse((await api('POST', `/routines/${routineId}/runs`, {})).json);
+    await waitUntil(() => Promise.resolve(entered));
+
+    // Как превью-инстанс видит отмену из основного сервера: только статус в БД, без abortActiveRun
+    await prisma.run.update({ where: { id: run.id }, data: { status: 'ABORTED' } });
+    await new Promise((r) => setTimeout(r, 1_500));
+    gateForRun = null;
+
+    await waitUntil(async () => {
+      const current = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+      return current.status === 'ABORTED' && current.finishedAt !== null;
+    });
+    // В работе было не больше ITEM_CONCURRENCY items; остальные не начинались
+    expect(manipExecutions.length).toBeLessThanOrEqual(4);
+    expect(deliveredItems.length).toBeLessThan(20);
   });
 
   it('экспорт → импорт даёт эквивалентный граф без секретов', async () => {
