@@ -29,6 +29,7 @@
     "@socket.io/redis-adapter": "^8.3.0",
     "ajv": "^8.20.0",
     "bullmq": "^6.7.10",
+    "chokidar": "^6.0.0",
     "ioredis": "^6.1.0",
     "pino": "^10.4.0",
     "prisma": "^7.10.1",

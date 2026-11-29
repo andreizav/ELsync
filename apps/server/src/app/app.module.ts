@@ -5,6 +5,7 @@ import { AuditModule } from '../audit/audit.service.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { ElsyncExceptionFilter } from '../common/exception.filter.js';
 import { DatabaseModule } from '../database/database.module.js';
+import { DevicesModule } from '../devices/devices.module.js';
 import { ElementsModule } from '../elements/elements.module.js';
 import { EngineModule } from '../engine/engine.module.js';
 import { MemoryModule } from '../memory/memory.module.js';
@@ -14,12 +15,16 @@ import { RedisModule } from '../redis/redis.module.js';
 import { RoutinesModule } from '../routines/routines.module.js';
 import { SecretsModule } from '../secrets/secrets.module.js';
 import { SettingsModule } from '../settings/settings.module.js';
+import { DedupModule } from '../triggers/dedup.module.js';
+import { TriggersModule } from '../triggers/triggers.module.js';
 import { HealthModule } from './health.module.js';
 
 @Module({
   imports: [
     DatabaseModule,
     RedisModule,
+    DedupModule,
+    DevicesModule,
     AuditModule,
     SecretsModule,
     MemoryModule,
@@ -32,6 +37,7 @@ import { HealthModule } from './health.module.js';
     RoutinesModule,
     EngineModule,
     AlertsModule,
+    TriggersModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ElsyncExceptionFilter }],
 })

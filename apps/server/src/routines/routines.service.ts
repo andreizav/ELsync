@@ -74,6 +74,10 @@ export function slugifyRoutineName(name: string): string {
 
 @Injectable()
 export class RoutinesService {
+  private readonly lifecycleListeners = new Set<
+    (tenantId: string, routineId: string) => Promise<void>
+  >();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly validator: GraphValidatorService,
@@ -81,6 +85,18 @@ export class RoutinesService {
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
   ) {}
+
+  onRoutineLifecycleChanged(
+    listener: (tenantId: string, routineId: string) => Promise<void>,
+  ): void {
+    this.lifecycleListeners.add(listener);
+  }
+
+  private async notifyLifecycleChanged(tenantId: string, routineId: string): Promise<void> {
+    for (const listener of this.lifecycleListeners) {
+      await listener(tenantId, routineId);
+    }
+  }
 
   async getDetail(tenantId: string, id: string): Promise<RoutineDetail> {
     const routine = await this.prisma.routine.findFirst({ where: { id, tenantId } });
@@ -236,6 +252,7 @@ export class RoutinesService {
       folderId: updated.folderId,
       routineId: updated.id,
     });
+    await this.notifyLifecycleChanged(tenantId, updated.id);
     return toRoutineDto(updated);
   }
 
@@ -512,6 +529,7 @@ export class RoutinesService {
       folderId: routineRow.folderId,
       routineId,
     });
+    await this.notifyLifecycleChanged(tenantId, routineId);
     return toVersionDto(publishedVersion);
   }
 
@@ -748,6 +766,7 @@ export class RoutinesService {
       folderId: updated.folderId,
       routineId: updated.id,
     });
+    await this.notifyLifecycleChanged(tenantId, updated.id);
     return toRoutineDto(updated);
   }
 
