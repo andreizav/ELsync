@@ -30,6 +30,8 @@ import { ElementRegistry } from '../elements/element-registry.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { SecretsService } from '../secrets/secrets.service.js';
+import { DedupService, sha256Hex } from '../triggers/dedup.service.js';
+import { WriteLedgerService } from '../triggers/write-ledger.service.js';
 
 const PROGRESS_THROTTLE_MS = 250;
 
@@ -82,6 +84,8 @@ export class RunExecutorService {
     private readonly secrets: SecretsService,
     private readonly artifacts: ArtifactsService,
     private readonly realtime: RealtimeService,
+    private readonly writeLedger: WriteLedgerService,
+    private readonly dedup: DedupService,
     @Optional() @Inject(LLM_GATEWAY) private readonly llmDelegate?: LlmGateway,
   ) {}
 
@@ -165,6 +169,7 @@ export class RunExecutorService {
           runId,
           run.tenantId,
           routine.id,
+          run.reprocess,
           origin,
           version.nodeInstances,
           topoKeys,
@@ -226,6 +231,7 @@ export class RunExecutorService {
     runId: string,
     tenantId: string,
     routineId: string,
+    reprocess: boolean,
     origin: OriginContext,
     nodeInstances: Array<{
       id: string;
@@ -281,7 +287,34 @@ export class RunExecutorService {
 
       for await (const rawPayload of handler.enumerate(ctx)) {
         if (signal.aborted) break;
-        const payload = PipelineDataPayloadSchema.parse(rawPayload);
+        const parsedPayload = PipelineDataPayloadSchema.parse(rawPayload);
+        const normalizedPathOrId = String(
+          parsedPayload.meta['normalizedPathOrId'] ?? parsedPayload.itemKey,
+        );
+        const contentSha256 = String(
+          parsedPayload.meta['contentSha256'] ??
+            parsedPayload.files?.[0]?.sha256 ??
+            sha256Hex(JSON.stringify(parsedPayload.data ?? parsedPayload.itemKey)),
+        );
+        const dedupKey =
+          typeof parsedPayload.meta['dedupKey'] === 'string'
+            ? parsedPayload.meta['dedupKey']
+            : this.dedup.computeDedupKey({
+                normalizedPathOrId,
+                contentSha256,
+                routineId,
+                nodeKey: src.nodeKey,
+                runId,
+                reprocess,
+              });
+
+        const acquired = await this.dedup.tryAcquire(tenantId, origin.namespace, dedupKey, runId);
+        if (!acquired) continue;
+
+        const payload: PipelineDataPayload = {
+          ...parsedPayload,
+          meta: { ...parsedPayload.meta, dedupKey },
+        };
         enumerated++;
 
         await this.prisma.$transaction(async (tx) => {
@@ -338,6 +371,9 @@ export class RunExecutorService {
             });
           }
         });
+        if (reachable.length === 0) {
+          await this.dedup.markDone(tenantId, origin.namespace, dedupKey);
+        }
       }
     }
 
@@ -576,10 +612,22 @@ export class RunExecutorService {
     const anySkipped = refreshedSteps.some((s) => s.status === 'SKIPPED');
 
     if (!anyFailed && !anyWaiting && !anyPending) {
+      const nextStatus = anySkipped ? 'SKIPPED' : 'SUCCEEDED';
       await this.prisma.runItem.update({
         where: { id: item.id },
-        data: { status: anySkipped ? 'SKIPPED' : 'SUCCEEDED' },
+        data: { status: nextStatus },
       });
+      const sourceSnap = [...outputsByNodeKey.values()].find(
+        (p) => typeof p.meta['dedupKey'] === 'string',
+      );
+      const dedupKey = sourceSnap?.meta['dedupKey'];
+      if (typeof dedupKey === 'string') {
+        if (nextStatus === 'SUCCEEDED') {
+          await this.dedup.markDone(tenantId, origin.namespace, dedupKey);
+        } else {
+          await this.dedup.markFailed(tenantId, origin.namespace, dedupKey);
+        }
+      }
     }
   }
 
@@ -770,6 +818,10 @@ export class RunExecutorService {
       });
     });
 
+    const dedupKey = nodeInput.current.meta['dedupKey'];
+    if (typeof dedupKey === 'string') {
+      await this.dedup.markFailed(tenantId, origin.namespace, dedupKey);
+    }
     await this.computeAndSyncProgress(tenantId, runId);
     this.realtime.publish(
       tenantId,
@@ -990,8 +1042,8 @@ export class RunExecutorService {
         read: (ref) => this.artifacts.read(ref),
       },
       ledger: {
-        // Реализация write-ledger (Redis) — T05; сейчас интерфейс no-op.
-        expectWrite: async () => {},
+        expectWrite: (absPathOrRemoteId, sha256) =>
+          this.writeLedger.expectWrite(tenantId, absPathOrRemoteId, sha256),
       },
       llm: createScopedLlmGateway({
         prisma: this.prisma,

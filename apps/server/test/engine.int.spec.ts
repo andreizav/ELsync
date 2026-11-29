@@ -563,6 +563,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
         status: 'QUEUED',
         target: 'MAIN',
         triggerType: 'CRON',
+        reprocess: true,
         priority: computeRunPriority('CRON', 0),
         origin: {
           tenantId: LOCAL_TENANT_ID,
@@ -576,7 +577,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     await queue.dispatchRoutine(LOCAL_TENANT_ID, routineId);
 
     const runManual = RunViewSchema.parse(
-      (await api('POST', `/routines/${routineId}/runs`, {})).json,
+      (await api('POST', `/routines/${routineId}/runs`, { reprocess: true })).json,
     );
 
     // Снимаем паузу с run1 (и отключаем gate для следующих)
