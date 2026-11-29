@@ -9,8 +9,40 @@ export const AgentJobKindSchema = z.enum([
   'EDIT_NODE',
   'CREATE_ELEMENT',
   'ADD_SETTING',
+  /** Режим «Создание файлов» Чата проекта (§3.7): скиллы, README, docs, отчёты — через worktree. */
+  'CHAT_FILE_WRITE',
 ]);
 export type AgentJobKind = z.infer<typeof AgentJobKindSchema>;
+
+/** Вид worktree (≡ Prisma `WorktreeKind`); ветка `feat/<kind>-<slug>`. */
+export const WorktreeKindSchema = z.enum(['ROUTINE', 'ELEMENT', 'SETTING', 'CHAT']);
+export type WorktreeKind = z.infer<typeof WorktreeKindSchema>;
+
+/**
+ * Path-allowlist гейта (§10.6, elsync-core §6): что задача может менять без отдельного CONFIRM.
+ * Glob относительно корня репозитория; запреты гейта (миграции, `.env*`, `docker/**`, `scripts/**`)
+ * действуют поверх списка.
+ */
+export const AGENT_BASE_PATH_ALLOWLIST = [
+  'apps/server/src/elements/**',
+  'apps/web/src/app/elements/**',
+  'packages/shared/src/elements/**',
+  'config/settings/definitions/**',
+  'apps/web/src/assets/i18n/**',
+  '.claude/skills/routines/**',
+] as const;
+
+/** CHAT_FILE_WRITE пишет только документацию и скиллы, код — никогда. */
+export const CHAT_FILE_WRITE_PATH_ALLOWLIST = [
+  '.claude/skills/**',
+  'docs/**',
+  'README.md',
+  'reports/**',
+] as const;
+
+export function agentPathAllowlist(kind: AgentJobKind): readonly string[] {
+  return kind === 'CHAT_FILE_WRITE' ? CHAT_FILE_WRITE_PATH_ALLOWLIST : AGENT_BASE_PATH_ALLOWLIST;
+}
 
 export const AgentJobStatusSchema = z.enum([
   'QUEUED',
@@ -42,9 +74,13 @@ export const AgentPromptSchema = z
     /** `modelId` не задан — модель CLI по умолчанию, `--model` не передаётся (§11.2). */
     model: z.strictObject({ agent: CliAgentKindSchema, modelId: z.string().min(1).optional() }),
     toggles: z.record(z.string(), z.boolean()).optional(),
+    /** Только CHAT_FILE_WRITE: тред Чата проекта, из которого создана задача. */
+    chatThreadId: IdSchema.optional(),
   })
   .superRefine((prompt, ctx) => {
-    const require = (field: 'folderId' | 'routineId' | 'nodeId' | 'elementKind'): void => {
+    const require = (
+      field: 'folderId' | 'routineId' | 'nodeId' | 'elementKind' | 'chatThreadId',
+    ): void => {
       if (prompt[field] === undefined) {
         ctx.addIssue({ code: 'custom', message: `${prompt.kind} требует ${field}`, path: [field] });
       }
@@ -65,6 +101,16 @@ export const AgentPromptSchema = z
         break;
       case 'ADD_SETTING':
         break;
+      case 'CHAT_FILE_WRITE':
+        require('chatThreadId');
+        break;
+    }
+    if (prompt.kind !== 'CHAT_FILE_WRITE' && prompt.chatThreadId !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'chatThreadId допустим только у CHAT_FILE_WRITE',
+        path: ['chatThreadId'],
+      });
     }
   });
 export type AgentPrompt = z.infer<typeof AgentPromptSchema>;
@@ -143,6 +189,34 @@ export const AgentMessageSchema = z.strictObject({
 export type AgentMessage = z.infer<typeof AgentMessageSchema>;
 
 // ── Гейты и публикация (§10.6) ──────────────────────────────────────
+
+/** Изменённый файл ветки worktree относительно `main`. */
+export const DiffFileSchema = z.strictObject({
+  path: z.string().min(1),
+  status: z.enum(['added', 'modified', 'deleted', 'renamed']),
+  /** Для renamed. */
+  oldPath: z.string().min(1).optional(),
+  additions: z.int().nonnegative(),
+  deletions: z.int().nonnegative(),
+  /** Вне path-allowlist задачи — публикация только после CONFIRM. */
+  outsideAllowlist: z.boolean(),
+});
+export type DiffFile = z.infer<typeof DiffFileSchema>;
+
+/**
+ * Сводка изменений ветки (`GET /agent-jobs/:id/diff`, T08a) и `ChatMessage.fileDiff` (§3.7).
+ * `patch` — unified diff, обрезанный до лимита (`truncated = true`), без файлов-секретов.
+ */
+export const WorktreeDiffSchema = z.strictObject({
+  jobId: IdSchema,
+  branch: z.string().min(1),
+  baseCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
+  headCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
+  files: z.array(DiffFileSchema),
+  patch: z.string().optional(),
+  truncated: z.boolean(),
+});
+export type WorktreeDiff = z.infer<typeof WorktreeDiffSchema>;
 
 export const GateCheckResultSchema = z.strictObject({
   ok: z.boolean(),

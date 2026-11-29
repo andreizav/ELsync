@@ -33,6 +33,7 @@ describe('RealtimeEvents', () => {
         'agent.input_request',
         'agent.gates.result',
         'agent.publish.progress',
+        'chat.message',
         'usage.updated',
         'server.restarting',
       ].sort(),
@@ -97,9 +98,10 @@ describe('RealtimeEvents', () => {
     expect(RealtimeEventSchemas['usage.updated'].safeParse(data).success).toBe(true);
   });
 
-  it('подписка только на комнаты routine/run/job с UUID', () => {
+  it('подписка только на комнаты routine/run/job/chat с UUID', () => {
     const { subscribe } = RealtimeClientEventSchemas;
     expect(subscribe.safeParse({ room: `run:${RUN_ID}` }).success).toBe(true);
+    expect(subscribe.safeParse({ room: `chat:${RUN_ID}` }).success).toBe(true);
     expect(subscribe.safeParse({ room: 'tenant:local' }).success).toBe(false);
     expect(subscribe.safeParse({ room: 'run:*' }).success).toBe(false);
   });

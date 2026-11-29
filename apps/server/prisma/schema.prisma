@@ -146,6 +146,8 @@ enum WorktreeKind {
   ROUTINE
   ELEMENT
   SETTING
+  /// Режим FILE_WRITE Чата проекта (AgentJob CHAT_FILE_WRITE, §3.7).
+  CHAT
 
   @@map("worktree_kind")
 }
@@ -200,6 +202,22 @@ enum InputStatus {
   @@map("input_status")
 }
 
+/// Режим Чата проекта (§3.7): CHAT_ONLY — read-only, FILE_WRITE — файлы через worktree.
+enum ChatMode {
+  CHAT_ONLY
+  FILE_WRITE
+
+  @@map("chat_mode")
+}
+
+enum ChatRole {
+  user
+  assistant
+  system
+
+  @@map("chat_role")
+}
+
 enum DedupStatus {
   IN_PROGRESS
   DONE
@@ -247,6 +265,8 @@ model Tenant {
   userInputRequests  UserInputRequest[]
   devices            Device[]
   auditLogs          AuditLog[]
+  chatThreads        ChatThread[]
+  chatMessages       ChatMessage[]
 
   @@map("tenants")
 }
@@ -321,11 +341,12 @@ model Folder {
   name      String
   sortOrder Int     @default(0) @map("sort_order")
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  tenant      Tenant       @relation(fields: [tenantId], references: [id])
   /// Удаление только пустой папки (§8.2) — поэтому Restrict.
-  parent   Folder?   @relation("FolderTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children Folder[]  @relation("FolderTree")
-  routines Routine[]
+  parent      Folder?      @relation("FolderTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children    Folder[]     @relation("FolderTree")
+  routines    Routine[]
+  chatThreads ChatThread[]
 
   /// NULL в parent_id не участвует в уникальности (PostgreSQL): уникальность имён корневых
   /// папок проверяет сервис (T04).
@@ -352,11 +373,11 @@ model Routine {
   createdAt          DateTime      @default(now()) @map("created_at")
   updatedAt          DateTime      @updatedAt @map("updated_at")
 
-  tenant           Tenant          @relation(fields: [tenantId], references: [id])
-  folder           Folder          @relation(fields: [folderId], references: [id], onDelete: Restrict)
-  draftVersion     RoutineVersion? @relation("RoutineDraftVersion", fields: [draftVersionId], references: [id], onDelete: SetNull)
-  publishedVersion RoutineVersion? @relation("RoutinePublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
-  worktreeJob      AgentJob?       @relation(fields: [worktreeJobId], references: [id], onDelete: SetNull)
+  tenant           Tenant           @relation(fields: [tenantId], references: [id])
+  folder           Folder           @relation(fields: [folderId], references: [id], onDelete: Restrict)
+  draftVersion     RoutineVersion?  @relation("RoutineDraftVersion", fields: [draftVersionId], references: [id], onDelete: SetNull)
+  publishedVersion RoutineVersion?  @relation("RoutinePublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+  worktreeJob      AgentJob?        @relation(fields: [worktreeJobId], references: [id], onDelete: SetNull)
   versions         RoutineVersion[] @relation("RoutineVersions")
   nodeInstances    NodeInstance[]
   triggers         Trigger[]
@@ -364,6 +385,7 @@ model Routine {
   runs             Run[]
   alerts           Alert[]
   worktrees        Worktree[]
+  chatThreads      ChatThread[]
 
   @@unique([tenantId, slug])
   @@index([folderId])
@@ -386,14 +408,14 @@ model RoutineVersion {
   createdBy String    @map("created_by")
   createdAt DateTime  @default(now()) @map("created_at")
 
-  tenant           Tenant         @relation(fields: [tenantId], references: [id])
-  routine          Routine        @relation("RoutineVersions", fields: [routineId], references: [id], onDelete: Cascade)
-  draftOf          Routine?       @relation("RoutineDraftVersion")
-  publishedOf      Routine?       @relation("RoutinePublishedVersion")
-  nodeInstances    NodeInstance[]
-  edges            Edge[]
-  triggers         Trigger[]
-  runs             Run[]
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  routine       Routine        @relation("RoutineVersions", fields: [routineId], references: [id], onDelete: Cascade)
+  draftOf       Routine?       @relation("RoutineDraftVersion")
+  publishedOf   Routine?       @relation("RoutinePublishedVersion")
+  nodeInstances NodeInstance[]
+  edges         Edge[]
+  triggers      Trigger[]
+  runs          Run[]
 
   @@unique([routineId, version])
   @@index([tenantId])
@@ -489,6 +511,12 @@ model ElementDefinition {
   inputKinds         String[]      @map("input_kinds")
   outputKinds        String[]      @map("output_kinds")
   requiredSecrets    String[]      @map("required_secrets")
+  /// Только MANIPULATOR: JSON Schema `input`/`data` результата для вызова через API/MCP (§3.2.1).
+  inputSchema        Json?         @map("input_schema")
+  outputSchema       Json?         @map("output_schema")
+  /// ElementManifest.exposure: `POST /elements/:key/invoke` и MCP `element__<key>` (§3.2.1).
+  exposeApi          Boolean       @default(false) @map("expose_api")
+  exposeMcp          Boolean       @default(false) @map("expose_mcp")
   /// apps/server/src/elements/<kind>/<key>/
   implementationPath String        @map("implementation_path")
   gitBranch          String?       @map("git_branch")
@@ -813,7 +841,8 @@ model TokenUsage {
   costSource       String       @map("cost_source")
   at               DateTime     @default(now())
 
-  tenant Tenant @relation(fields: [tenantId], references: [id])
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  chatMessages ChatMessage[]
 
   @@index([tenantId, at])
   @@index([routineId, at])
@@ -923,6 +952,7 @@ model AgentJob {
   messages          AgentMessage[]
   userInputRequests UserInputRequest[]
   routines          Routine[]
+  chatThreads       ChatThread[]
 
   @@index([tenantId])
   @@index([worktreeId])
@@ -972,6 +1002,60 @@ model UserInputRequest {
   @@index([tenantId, status])
   @@index([jobId, status])
   @@map("user_input_requests")
+}
+
+// ── Чат проекта (§3.7) ──────────────────────────────────────────────
+
+model ChatThread {
+  id            String   @id @default(uuid())
+  tenantId      String   @map("tenant_id")
+  title         String
+  mode          ChatMode @default(CHAT_ONLY)
+  /// ChatTarget: { type: 'provider', providerId, modelId } | { type: 'cli', agent, modelId? }
+  target        Json
+  /// Фокус контекста.
+  routineId     String?  @map("routine_id")
+  folderId      String?  @map("folder_id")
+  /// FILE_WRITE: задача CHAT_FILE_WRITE (worktree, дифф, публикация).
+  worktreeJobId String?  @map("worktree_job_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id])
+  routine     Routine?      @relation(fields: [routineId], references: [id], onDelete: SetNull)
+  folder      Folder?       @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  worktreeJob AgentJob?     @relation(fields: [worktreeJobId], references: [id], onDelete: SetNull)
+  messages    ChatMessage[]
+
+  @@index([tenantId, updatedAt])
+  @@index([routineId])
+  @@index([folderId])
+  @@index([worktreeJobId])
+  @@map("chat_threads")
+}
+
+model ChatMessage {
+  id           String   @id @default(uuid())
+  tenantId     String   @map("tenant_id")
+  threadId     String   @map("thread_id")
+  role         ChatRole
+  /// markdown
+  content      String
+  /// DraftPrompt { goal: ROUTINE | ELEMENT, title, text, … } — передача в мастер в 1 клик.
+  draftPrompt  Json?    @map("draft_prompt")
+  /// WorktreeDiff — изменения FILE_WRITE для подтверждения публикации.
+  fileDiff     Json?    @map("file_diff")
+  tokenUsageId String?  @map("token_usage_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id])
+  thread     ChatThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  tokenUsage TokenUsage? @relation(fields: [tokenUsageId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([threadId, createdAt])
+  @@index([tokenUsageId])
+  @@map("chat_messages")
 }
 
 // ── Устройства и аудит ──────────────────────────────────────────────

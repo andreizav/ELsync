@@ -1,7 +1,9 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ElementManifestSchema } from '@elsync/shared';
+import { ElementManifestSchema, elementExposure } from '@elsync/shared';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { defineElement } from './define-element.js';
 import { BUILTIN_ELEMENTS } from './index.js';
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -48,5 +50,34 @@ describe('BUILTIN_ELEMENTS', () => {
       provider: 'local',
       nameTemplate: '{name}_bw{ext}',
     });
+  });
+
+  it('манипуляторы по умолчанию доступны через API и MCP, источники и приёмники — нет', () => {
+    for (const { manifest } of BUILTIN_ELEMENTS) {
+      const exposed = manifest.kind === 'MANIPULATOR';
+      expect(elementExposure(manifest), manifest.key).toEqual({ api: exposed, mcp: exposed });
+    }
+  });
+
+  it('defineElement генерирует inputSchema/outputSchema из Zod', () => {
+    const element = defineElement({
+      key: 'text.upper',
+      version: '1.0.0',
+      kind: 'MANIPULATOR',
+      name: { ru: 'Верхний регистр', en: 'Upper case' },
+      description: { ru: 'Тест', en: 'Test' },
+      inputKinds: ['text'],
+      outputKinds: ['text'],
+      config: z.strictObject({}),
+      input: z.strictObject({ kind: z.literal('text'), data: z.string() }),
+      output: z.string(),
+      exposure: { api: true, mcp: false },
+    });
+    expect(element.manifest.inputSchema).toMatchObject({
+      type: 'object',
+      properties: { kind: { const: 'text' }, data: { type: 'string' } },
+    });
+    expect(element.manifest.outputSchema).toMatchObject({ type: 'string' });
+    expect(elementExposure(element.manifest)).toEqual({ api: true, mcp: false });
   });
 });

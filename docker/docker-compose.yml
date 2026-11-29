@@ -132,6 +132,9 @@ services:
       ELSYNC_BIND_HOST: ${ELSYNC_BIND_HOST:-127.0.0.1}
       ELSYNC_MASTER_KEY: ${ELSYNC_MASTER_KEY:?ELSYNC_MASTER_KEY is not set - run scripts/bootstrap.sh}
       ELSYNC_MASTER_KEY_PREVIOUS: ${ELSYNC_MASTER_KEY_PREVIOUS:-}
+      # Версия текущего ключа (AAD секретов); при ротации +1, у PREVIOUS — на 1 меньше (§13.2).
+      ELSYNC_MASTER_KEY_VERSION: ${ELSYNC_MASTER_KEY_VERSION:-1}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgresql://elsync:${POSTGRES_PASSWORD}@postgres:5432/elsync
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       QDRANT_URL: http://qdrant:6333

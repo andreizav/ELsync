@@ -82,15 +82,17 @@ elsync/
 ### 2.2 Модули сервера (NestJS)
 | Модуль | Ответственность |
 |---|---|
-| `auth` | `AuthGuard` (режимы `LOCAL_OWNER` / `GOOGLE_OAUTH`), `UserRoleGuard`, `@Roles()`, `OriginContextInterceptor` |
+| `auth` | `AuthGuard` (режимы `LOCAL_OWNER` / `GOOGLE_OAUTH`), `UserRoleGuard`, `@RequireAction()` / `@RequireOwner()` / `@Authenticated()` / `@Public()`, `OriginContextInterceptor`, `GET /me` |
 | `routines` | Папки, рутины, версии графа, валидация DAG, экспорт/импорт |
-| `elements` | Реестр реализаций (`ElementRegistry`), каталог `ElementDefinition`, встроенные элементы |
+| `elements` | Реестр реализаций (`ElementRegistry`), каталог `ElementDefinition`, встроенные элементы, `ElementInvoker` — вызов манипулятора вне графа (REST `invoke`, MCP, §3.2.1) |
 | `engine` | BullMQ-очередь `runs`, `RunExecutor`, step_confirm, Alert & Resume, прогресс |
 | `triggers` | manual, cron, file-watch (Chokidar), drive-changes (polling), write-ledger, дедуп |
-| `secrets` | `CryptoService` (AES-256-GCM), `SecretsService` |
+| `secrets` | `CryptoService` (AES-256-GCM, ротация ключей), `SecretsService`, `SecretValue`, CLI `secrets:rotate` |
+| `audit` | `AuditService` — запись `AuditLog` (без значений секретов) в транзакции изменения |
 | `settings` | Определения и значения настроек (в т.ч. динамические), провайдеры ИИ, профили моделей |
 | `usage` | Учёт токенов и стоимости, агрегаты |
-| `agents` | `CliAgentRunner` (Claude/Gemini CLI), MCP-шлюз, `UserInputRequest`, сессии, чат элемента |
+| `agents` | `CliAgentRunner` (Claude/Gemini CLI), MCP-шлюз (общий и `--element <key>`), `UserInputRequest`, сессии, чат элемента |
+| `chat` | Чат проекта (§3.7): треды и сообщения, режимы `CHAT_ONLY` (через `LlmGateway`/CLI, read-only контекст) и `FILE_WRITE` (задача `CHAT_FILE_WRITE` в worktree) |
 | `worktrees` | `WorktreeService`, `PreviewInstanceManager`, гейты, publish/merge, генерация SKILL.md |
 | `memory` | Qdrant-клиент, эмбеддинги через ai-worker, поиск опыта |
 | `realtime` | Socket.IO-gateway, мост Redis pub/sub → клиенты |
@@ -165,12 +167,17 @@ export interface ElementManifest {
   requiredSecrets?: string[];   // ключи SettingDefinition с secret=true
   supportsWatch?: boolean;      // SOURCE умеет реактивный триггер
   preserveIncomingKindDefault?: boolean; // RECEIVER
+  inputSchema?: JsonSchema;     // только MANIPULATOR: JSON Schema аргумента `input` вызова через API/MCP (§3.2.1)
+  outputSchema?: JsonSchema;    // только MANIPULATOR: JSON Schema `data` результата
+  exposure?: { api: boolean; mcp: boolean }; // вызов вне графа; для MANIPULATOR по умолчанию { api: true, mcp: true }, у остальных — false
 }
 
+export type ElementInvocation = 'graph' | 'api' | 'mcp';
 export interface ElementContext {
   origin: OriginContext;
-  node: { id: string /* nodeKey */; routineId: string; config: unknown; contextMode: ContextMode; preserveIncomingKind: boolean };
-  secrets: { get(ref: string): Promise<string> };      // только серверная сторона, значение не логируется
+  invocation: ElementInvocation; // узел рутины / REST invoke / MCP-инструмент
+  node: { id: string /* nodeKey; вне графа — invocationId */; routineId?: string /* только graph */; config: unknown; contextMode: ContextMode; preserveIncomingKind: boolean };
+  secrets: { get(ref: string): Promise<SecretValue> }; // только серверная сторона; SecretValue не сериализуется (§13.2)
   artifacts: { write(name: string, data: Buffer | NodeJS.ReadableStream, mime: string): Promise<FileRef>; read(ref: FileRef): NodeJS.ReadableStream };
   ledger: { expectWrite(absPathOrRemoteId: string, sha256: string): Promise<void> }; // анти-петля
   llm: LlmGateway;              // единая точка вызова моделей с учётом токенов
@@ -191,6 +198,28 @@ export interface ReceiverHandler {
   deliver(input: NodeInput, ctx: ElementContext): Promise<{ deliveredRef?: string; meta?: Record<string, string> }>;
 }
 ```
+`ElementContext` и интерфейсы обработчиков используют Node-типы (Buffer, потоки), поэтому живут в `apps/server/src/elements/element-handler.ts`, а не в `@elsync/shared` (пакет общий с браузером).
+
+### 3.2.1 Манипулятор как MCP-ready модуль (REST API и MCP)
+Каждый `MANIPULATOR` проектируется самодостаточным: один и тот же `handler.ts` без переписывания работает в трёх режимах.
+
+| Режим | Точка входа | `ctx.invocation` | Тикет |
+|---|---|---|---|
+| Узел графа | `RunExecutor` (очередь `runs`) | `graph` | T04 |
+| REST API | `POST /api/v1/elements/:key/invoke` — `{ version?, config, input }` → `{ invocationId, element, outputs: PipelineDataPayload[], durationMs }` | `api` | T04 |
+| MCP | инструмент `element__<key>` общего шлюза `elsync-mcp` (точки → `_`: `element__image_grayscale`) и отдельный stdio-сервер одного манипулятора `elsync-mcp --element <key>` | `mcp` | T08b |
+
+```ts
+export interface ElementInvokeInput { kind: PayloadKind; data?: unknown; files?: FileRef[]; meta?: PayloadMeta } // без служебных полей конверта
+export interface ElementInvokeRequest { version?: string /* по умолчанию последняя PUBLISHED */; config: unknown; input: ElementInvokeInput }
+export interface ElementInvokeResponse { invocationId: string; element: { key: string; version: string }; outputs: PipelineDataPayload[]; durationMs: number }
+```
+- Вызов вне графа выполняется **внутри сервера** (`ElementInvoker`): `config` проверяется `configSchema`, `input` — `inputSchema` (если задана) и затем как `PipelineDataPayload`, результат — `outputSchema`. Секреты, `LlmGateway`, артефакты и учёт `TokenUsage` — те же, что у узла.
+- Сервер сам собирает конверт: `payloadId`, `itemKey`, `lineage: []`, `producedBy` и `OriginContext { tenantId, namespace: 'element:<key>', runId: invocationId, sourceType: 'api' | 'mcp', userId }`. `invocationId` пишется в `TokenUsage` и `AuditLog`.
+- Вне графа нет рутины и состояния узла: манипулятор не опирается на `ctx.node.routineId` и `ElementState`, `ctx.ledger` — no-op. Манипулятору, которому это нужно, автор ставит `exposure: { api: false, mcp: false }`.
+- Бинарные входы — только `files` со ссылками `file://` внутри `ELSYNC_ARTIFACTS_DIR` (загрузка артефакта через API решается в T04).
+- В Фазе 1 вне графа вызываются только `MANIPULATOR`; у SOURCE/RECEIVER `exposure` = `false`, `inputSchema`/`outputSchema` запрещены (побочные эффекты и watch-режим).
+- `elsync-mcp --element <key>` — тонкий stdio-клиент: публикует один инструмент `element__<key>` (схема аргументов = `{ config: configSchema, input: inputSchema }`) и вызывает `invoke` локального сервера по токену доступа; сам ничего не исполняет и секретов не видит. В список попадают только `PUBLISHED` элементы с `exposure.mcp = true`.
 
 ### 3.3 Рутина, граф, запуск
 ```ts
@@ -257,9 +286,9 @@ export interface AlertResolution {                    // свободный от
 export type DeviceCategory = 'SERVER' | 'CONTROL_CONSOLE' | 'EXTERNAL_HDD' | 'MOBILE_PHONE' | 'LAN_ONLY' | 'SPECIALIZED';
 export interface Device { id: string; tenantId: string; name: string; category: DeviceCategory; subtype?: string; status: 'ONLINE'|'OFFLINE'|'UNKNOWN'; capabilities: string[]; networkPolicy: 'LOCAL'|'LAN_ONLY'|'TAILSCALE'; lastSeenAt?: string; meta: Record<string, unknown> }
 
-export type AgentJobKind = 'CREATE_ROUTINE' | 'EDIT_ROUTINE' | 'EDIT_NODE' | 'CREATE_ELEMENT' | 'ADD_SETTING';
+export type AgentJobKind = 'CREATE_ROUTINE' | 'EDIT_ROUTINE' | 'EDIT_NODE' | 'CREATE_ELEMENT' | 'ADD_SETTING' | 'CHAT_FILE_WRITE';
 export type AgentJobStatus = 'QUEUED' | 'PREPARING' | 'RUNNING' | 'WAITING_USER' | 'TESTING' | 'READY_FOR_REVIEW' | 'PUBLISHING' | 'PUBLISHED' | 'FAILED' | 'DISCARDED';
-export interface AgentPrompt { kind: AgentJobKind; text: string; inputMode: 'text' | 'voice'; folderId?: string; routineId?: string; nodeId?: string; elementKind?: ElementKind; model: { agent: 'claude_cli' | 'gemini_cli'; modelId?: string }; toggles?: Record<string, boolean> }
+export interface AgentPrompt { kind: AgentJobKind; text: string; inputMode: 'text' | 'voice'; folderId?: string; routineId?: string; nodeId?: string; elementKind?: ElementKind; model: { agent: 'claude_cli' | 'gemini_cli'; modelId?: string }; toggles?: Record<string, boolean>; chatThreadId?: string /* только CHAT_FILE_WRITE (обязательно) */ }
 
 export type UserInputKind = 'TEXT' | 'SECRET' | 'QR' | 'CONFIRM' | 'CHOICE' | 'FOLDER_PICK' | 'OAUTH_CONNECT' | 'INSTRUCTIONS';
 export interface UserInputRequest { id: string; jobId: string; kind: UserInputKind; title: string; body: string /* markdown */; options?: Array<{ id: string; label: string }>; settingKey?: string; qrPayload?: string; status: 'PENDING'|'ANSWERED'|'CANCELLED'|'EXPIRED'; expiresAt?: string }
@@ -269,6 +298,28 @@ export interface SettingDefinition { key: string; group: string; label: { ru: st
 ```
 
 ### 3.6 Realtime — см. §9 (`RealtimeEvents` — типизированная карта событий в `packages/shared/src/realtime.ts`).
+
+### 3.7 Чат проекта (`packages/shared/src/chat.ts`)
+Сквозной чат для обсуждения архитектуры, помощи с промптами и создания скиллов/документов. Модель переключается прямо в чате, голосовой ввод — 🎙 через `POST /stt`, каждый вызов модели учитывается в `TokenUsage`.
+```ts
+export type ChatMode = 'CHAT_ONLY' | 'FILE_WRITE';   // по умолчанию CHAT_ONLY
+export type ChatRole = 'user' | 'assistant' | 'system';
+export type ChatTarget =
+  | { type: 'provider'; providerId: string; modelId: string }              // ИИ-провайдер через LlmGateway (Claude API, Gemini Interactions, Ollama, …); modelId — из списка провайдера
+  | { type: 'cli'; agent: 'claude_cli' | 'gemini_cli'; modelId?: string }; // CLI-агент; без modelId — модель CLI по умолчанию
+export interface DraftPrompt {                       // структурированный черновик готового промпта
+  goal: 'ROUTINE' | 'ELEMENT'; title: string; text: string /* ≤ 20 000, как AgentPrompt.text */;
+  elementKind?: ElementKind;                         // ELEMENT — обязательно
+  folderId?: string; executionMode?: ExecutionMode;  // только ROUTINE
+  toggles?: Record<string, boolean>;                 // только ELEMENT
+}
+export interface ChatThread { id: string; tenantId: string; title: string; mode: ChatMode; target: ChatTarget; routineId?: string; folderId?: string; worktreeJobId?: string; createdAt: string; updatedAt: string }
+export interface ChatMessage { id: string; tenantId: string; threadId: string; role: ChatRole; content: string /* markdown */; draftPrompt?: DraftPrompt; fileDiff?: WorktreeDiff; tokenUsageId?: string; createdAt: string } // draftPrompt/fileDiff/tokenUsageId — только у assistant
+```
+Режимы:
+- **`CHAT_ONLY`** (по умолчанию, строго read-only): ответы на вопросы о проекте с доступом к контексту — дерево папок и рутин, графы, каталог элементов, определения настроек (без значений секретов), поиск опыта в Qdrant (tenant-фильтр принудительно). Ничего не пишет ни в БД (кроме сообщений и `TokenUsage`), ни в репозиторий. Генерирует выверенные промпты: `draftPrompt` в UI даёт две кнопки в 1 клик — «Протестировать в создании рутины» (мастер «+ Создать рутину», `CREATE_ROUTINE`, поля переносятся в `AgentPrompt`) и «Создать элемент по промпту» («+ Добавить элемент», `CREATE_ELEMENT`).
+- **`FILE_WRITE`** (создание файлов): скиллы `.claude/skills/**`, `README.md`, документация `docs/**`, отчёты `reports/**`. Только через CLI-агента (`target.type = 'cli'`) в worktree: сообщение ставит или продолжает (`--resume`) задачу `AgentJob { kind: 'CHAT_FILE_WRITE' }` (`Worktree.kind = CHAT`, ветка `feat/chat-<slug>`). Path-allowlist задачи — ровно эти четыре пути (`CHAT_FILE_WRITE_PATH_ALLOWLIST`), код не меняется никогда; `.claude/skills/routines/**` сервер перегенерирует при публикации рутины, поэтому правки там недолговечны. Изменения приходят в чат сообщением с `fileDiff`; публикация в `main` — кнопкой в чате через `POST /agent-jobs/:id/publish` (гейты §10.6, подтверждение OWNER).
+- Внешний текст (содержимое файлов, сообщений) попадает в промпт только через `wrapExternalData()` (§13.4).
 
 ---
 
@@ -359,12 +410,14 @@ enum AlertStatus     { OPEN RESOLVING RESOLVED }
 enum DeviceCategory  { SERVER CONTROL_CONSOLE EXTERNAL_HDD MOBILE_PHONE LAN_ONLY SPECIALIZED }
 enum ProviderType    { ANTHROPIC GEMINI OLLAMA OPENAI_COMPAT }
 enum CliAgentType    { CLAUDE_CLI GEMINI_CLI }
-enum WorktreeKind    { ROUTINE ELEMENT SETTING }
+enum WorktreeKind    { ROUTINE ELEMENT SETTING CHAT }   // CHAT — FILE_WRITE Чата проекта (T03)
 enum WorktreeStatus  { CREATING ACTIVE TESTING READY MERGING MERGED DISCARDED FAILED }
 enum AgentJobStatus  { QUEUED PREPARING RUNNING WAITING_USER TESTING READY_FOR_REVIEW PUBLISHING PUBLISHED FAILED DISCARDED }
 enum InputKind       { TEXT SECRET QR CONFIRM CHOICE FOLDER_PICK OAUTH_CONNECT INSTRUCTIONS }
 enum InputStatus     { PENDING ANSWERED CANCELLED EXPIRED }
 enum DedupStatus     { IN_PROGRESS DONE FAILED }
+enum ChatMode        { CHAT_ONLY FILE_WRITE }            // T03, §3.7
+enum ChatRole        { user assistant system }
 
 model Tenant { id String @id; name String; createdAt DateTime @default(now()) }   // seed: id = 'local'
 
@@ -432,6 +485,8 @@ model ElementDefinition {
   key String ; version String ; kind ElementKind ; origin ElementOrigin
   status Lifecycle ; name Json ; description Json
   configSchema Json ; inputKinds String[] ; outputKinds String[] ; requiredSecrets String[]
+  inputSchema Json? ; outputSchema Json?    // только MANIPULATOR: схемы вызова через API/MCP (§3.2.1, T03)
+  exposeApi Boolean @default(false) ; exposeMcp Boolean @default(false) // ElementManifest.exposure; seed: манипуляторы — true
   implementationPath String                 // apps/server/src/elements/<kind>/<key>/
   gitBranch String? ; gitCommit String?
   createdAt DateTime @default(now())
@@ -538,6 +593,26 @@ model AgentJob {
 model AgentMessage { id String @id @default(uuid()) ; tenantId String ; jobId String ; nodeKey String? ; role String /* user|agent|system|tool */ ; kind String /* text|progress|diff|gate_result */ ; content Json ; createdAt DateTime @default(now()) }
 model UserInputRequest { id String @id @default(uuid()) ; tenantId String ; jobId String ; kind InputKind ; title String ; body String ; options Json? ; settingKey String? ; qrPayload String? ; status InputStatus @default(PENDING) ; answer Json? ; expiresAt DateTime? ; createdAt DateTime @default(now()) ; answeredAt DateTime? }
 
+// ── Чат проекта (§3.7, аддитивная миграция T03) ───────────────────────
+model ChatThread {
+  id String @id @default(uuid()) ; tenantId String ; title String
+  mode ChatMode @default(CHAT_ONLY)
+  target Json                               // ChatTarget: { type: 'provider', providerId, modelId } | { type: 'cli', agent, modelId? }
+  routineId String? ; folderId String?      // фокус контекста (FK, SetNull)
+  worktreeJobId String?                     // FILE_WRITE: AgentJob CHAT_FILE_WRITE (FK, SetNull)
+  createdAt DateTime @default(now()) ; updatedAt DateTime @updatedAt
+  @@index([tenantId, updatedAt])
+}
+model ChatMessage {
+  id String @id @default(uuid()) ; tenantId String ; threadId String   // FK Cascade
+  role ChatRole ; content String            // markdown
+  draftPrompt Json?                         // DraftPrompt { goal: ROUTINE|ELEMENT, … }
+  fileDiff Json?                            // WorktreeDiff (FILE_WRITE)
+  tokenUsageId String?                      // FK → TokenUsage, SetNull
+  createdAt DateTime @default(now())
+  @@index([threadId, createdAt])
+}
+
 // ── Устройства и аудит ──────────────────────────────────────────────
 model Device { id String @id @default(uuid()) ; tenantId String ; name String ; category DeviceCategory ; subtype String? ; status String @default("UNKNOWN") ; capabilities String[] ; networkPolicy String @default("LOCAL") ; meta Json ; lastSeenAt DateTime? ; createdAt DateTime @default(now()) }
 model AuditLog { id String @id @default(uuid()) ; tenantId String ; actorUserId String? ; actorAgentJobId String? ; action String ; target String ; details Json ; at DateTime @default(now()) }
@@ -627,6 +702,12 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 
 Без guard работает только `GET /health`. Остальные эндпоинты требуют аутентификации; «аутент.» в таблице означает «любой аутентифицированный пользователь без проверки действия».
 
+Реализация (T03):
+- Эндпоинт обязан объявить политику — `@Public()`, `@Authenticated()` или `@RequireAction()` (+ `@RequireOwner()` для `admin*`); без неё guard отвечает 403 `ACCESS_POLICY_MISSING` (deny by default).
+- Объект запроса задаёт `@RequireAction(action, { scopes })`, например `scopeFromParam('routine')` → `routine:<:id>`; без `scopes` учитываются только действия над `*`.
+- Потолок роли: grant не выдаёт больше, чем допускает роль. `ADMIN` — без `publish`; `CONSOLE_RESTRICTED` — без `publish`/`admin`; `CHILD_SOURCE_ONLY` — только `source_only`.
+- `OriginContextInterceptor` ставит `x-request-id`, отклоняет чужой `tenantId` в параметрах/query/теле (403 `TENANT_MISMATCH`) и даёт сервисам заготовку `OriginContext` запроса.
+
 ### 8.2 Эндпоинты
 Колонка «Тикет» фиксирует, в каком тикете §16 реализуется эндпоинт.
 
@@ -657,7 +738,8 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 | `POST /alerts/:id/reply` | run | T04 | `{ text }` — Фаза 1: сохраняется; Фаза 2: ИИ-резолвер |
 | **Элементы** | | | |
 | `GET /elements?kind=&status=` | view | T04 | Каталог (`ElementManifest` + статус) |
-| `GET /elements/:key/versions/:version` | view | T04 | Детали + configSchema |
+| `GET /elements/:key/versions/:version` | view | T04 | Детали + configSchema, inputSchema/outputSchema, exposure |
+| `POST /elements/:key/invoke` | run | T04 | `ElementInvokeRequest { version?, config, input }` → `ElementInvokeResponse` (только MANIPULATOR с `exposure.api`, §3.2.1) |
 | **Агентские задачи** | | | |
 | `POST /agent-jobs` | edit | T08b | `AgentPrompt` → `AgentJob` (создаёт worktree; для CREATE_ROUTINE — ещё и DRAFT-рутину) |
 | `GET /agent-jobs/:id` · `GET /agent-jobs/:id/messages` | view | T08b | Статус, лента сообщений |
@@ -670,6 +752,11 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 | `GET /user-input-requests?status=PENDING` | view | T08b | Открытые карточки запросов |
 | `POST /user-input-requests/:id/answer` | edit | T08b | `UserInputAnswer` |
 | `POST /user-input-requests/:id/secret` | admin | T08b | `{ value }` → шифруется (`SecretsService` из T03), возвращает `{ secretId, last4 }`; агент видит только `secret://<id>` |
+| **Чат проекта (§3.7)** | | | |
+| `GET /chat/threads` · `GET /chat/threads/:id` | view | T08a | Треды (свои для tenant), режим и модель |
+| `POST /chat/threads` · `PATCH /chat/threads/:id` · `DELETE /chat/threads/:id` | edit | T08a | `CreateChatThreadRequest` / `UpdateChatThreadRequest`: переключение модели (`target`) и режима; `FILE_WRITE` — только с CLI-целью |
+| `GET /chat/threads/:id/messages` | view | T08a | Лента сообщений (`ChatMessage`, пагинация) |
+| `POST /chat/threads/:id/messages` | edit | T08a / T08b | `PostChatMessageRequest { text, inputMode }` → `PostChatMessageResponse`. `CHAT_ONLY` (T08a): синхронный ответ через `LlmGateway` (CLI-цель — T08b) с read-only контекстом. `FILE_WRITE` (T08b): задача `CHAT_FILE_WRITE`, ответ и `fileDiff` — событием `chat.message`; публикация — `POST /agent-jobs/:id/publish` |
 | **Настройки, провайдеры, модели, учёт** | | | |
 | `GET /settings/definitions` · `GET /settings/values` | view | T03 | Значения секретов маскируются (`••••last4`) |
 | `PUT /settings/values/:key` | admin | T03 | Значение (секрет — шифруется) |
@@ -695,7 +782,7 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 
 ## 9. WebSocket-события (Socket.IO)
 
-Namespace `/realtime`, путь `/socket.io`. Клиент после подключения подписывается на комнаты: `tenant:<id>` (автоматически), `routine:<id>`, `run:<id>`, `job:<id>`. Сервер ↔ превью-инстансы и воркеры общаются через Redis pub/sub (`@socket.io/redis-adapter`), поэтому события из превью доходят до основного UI.
+Namespace `/realtime`, путь `/socket.io`. Клиент после подключения подписывается на комнаты: `tenant:<id>` (автоматически), `routine:<id>`, `run:<id>`, `job:<id>`, `chat:<threadId>`. Сервер ↔ превью-инстансы и воркеры общаются через Redis pub/sub (`@socket.io/redis-adapter`), поэтому события из превью доходят до основного UI.
 
 Конверт каждого события: `{ type, ts, tenantId, data }`. Типизированная карта — `RealtimeEvents` в `@elsync/shared`.
 
@@ -715,12 +802,13 @@ Namespace `/realtime`, путь `/socket.io`. Клиент после подкл
 | `agent.input_request` | job, tenant | `UserInputRequest` |
 | `agent.gates.result` | job | `{ jobId, build, typecheck, test, allowlist: { ok, violations[] }, durationMs }` |
 | `agent.publish.progress` | job, tenant | `{ jobId, stage: 'gates'|'merge'|'skill'|'index'|'restart'|'cleanup'|'done', ok, message? }` |
+| `chat.message` | chat | `ChatMessage` — новое сообщение Чата проекта (в т.ч. асинхронный ответ `FILE_WRITE` с `fileDiff`) |
 | `usage.updated` | tenant | `{ provider, modelId, inputTokens, outputTokens, costUsd }` |
 | `server.restarting` | tenant | `{ reason: 'publish'|'deploy', etaSec }` — UI показывает баннер и переподключается |
 
 | Событие (client → server) | `data` |
 |---|---|
-| `subscribe` / `unsubscribe` | `{ room: 'routine:<id>' | 'run:<id>' | 'job:<id>' }` |
+| `subscribe` / `unsubscribe` | `{ room: 'routine:<id>' | 'run:<id>' | 'job:<id>' | 'chat:<id>' }` |
 
 Команды (запуск, ответы, чат) — только через REST (идемпотентность, аудит). WS — только доставка событий.
 
@@ -775,6 +863,9 @@ claude -p "<prompt>"
 | `run_preview` | `{ reprocess? }` | Запуск DEMO-прогона в превью, возвращает итог прогресса и ошибки |
 | `report_progress` | `{ stage, message }` | Лента UI |
 | `delegate` | `{ agent: 'gemini_cli'|'ollama', task, files? }` | Вызов субагента (read-only), учёт токенов |
+| `element__<key>` | `{ config, input }` (схема из `configSchema` + `inputSchema`) | Вызов опубликованного манипулятора с `exposure.mcp = true` через `ElementInvoker` (§3.2.1); результат — `ElementInvokeResponse` |
+
+Режим одного элемента: `elsync-mcp --element <key>` — отдельный изолированный stdio-сервер с единственным инструментом `element__<key>`, чтобы любой опубликованный манипулятор можно было подключить к внешним агентам (Claude Desktop/Code, Gemini CLI и др.). Аутентификация — токен доступа MCP, выпускаемый в Настройках (хранится хэшем, привязан к tenant и списку элементов; детали — T08b); вызов идёт в `POST /elements/:key/invoke` локального сервера, процесс MCP секретов и `ELSYNC_MASTER_KEY` не получает.
 
 ### 10.4 WorktreeService
 - Пути: репозиторий — `ELSYNC_REPO_DIR` (рабочая копия `main`, из которой работает сервер); worktree — `ELSYNC_WORKTREES_DIR/<kind>-<slug>`.
@@ -802,9 +893,9 @@ claude -p "<prompt>"
 ### 10.6 Гейты, публикация, мёрж
 Гейты (в worktree, последовательно, лог в ленту):
 1. `pnpm build`, `pnpm typecheck`, `pnpm test`. На стадии TESTING — с фильтром `--filter "...[<baseCommit>]"`; перед публикацией — полный прогон по всему монорепо.
-2. Path-allowlist по `git diff --name-only main...HEAD` (см. `elsync-core.md` §6). Нарушения → карточка `CONFIRM` с диффом этих файлов; без подтверждения публикация заблокирована.
+2. Path-allowlist по `git diff --name-only main...HEAD` (см. `elsync-core.md` §6; списки — `agentPathAllowlist(kind)` в `@elsync/shared`). Для `CHAT_FILE_WRITE` — только `.claude/skills/**`, `docs/**`, `README.md`, `reports/**`. Нарушения → карточка `CONFIRM` с диффом этих файлов; без подтверждения публикация заблокирована.
 3. Запреты: изменения `apps/server/prisma/migrations/**`, `.env*`, `docker/**`, `scripts/**` → блок; сканер секретов по диффу (паттерны ключей `sk-ant-`, `AIza`, `ya29.`, приватные ключи) → блок.
-4. Все узлы DEMO рутины `approved = true` (для CREATE_ROUTINE/EDIT_*).
+4. Все узлы DEMO рутины `approved = true` (для CREATE_ROUTINE/EDIT_*; у `CHAT_FILE_WRITE` узлов нет — вместо Done подтверждение диффа в чате).
 
 Публикация (`POST /agent-jobs/:id/publish`, под `lock:git`):
 1. Гейты заново на актуальном HEAD.
@@ -856,7 +947,7 @@ description: <одна строка: что делает рутина и ког�
 ```
 
 ### 10.9 Скиллы core (создаются в T08b)
-`.claude/skills/core/routine-builder/SKILL.md` (как собирать граф и элементы, allowlist, тесты), `element-author/SKILL.md` (интерфейсы handler, манифест, моки ctx), `settings-extender/SKILL.md` (инструкция пользователю + `define_setting` + `ask_user SECRET`), `delegation/SKILL.md` (когда звать Gemini/Ollama через `delegate`).
+`.claude/skills/core/routine-builder/SKILL.md` (как собирать граф и элементы, allowlist, тесты), `element-author/SKILL.md` (интерфейсы handler, манифест, моки ctx; **обязательно**: манипулятор пишется как MCP-ready модуль §3.2.1 — работает в режимах `graph`/`api`/`mcp` без изменения кода, не зависит от `ctx.node.routineId`/`ElementState`, объявляет `inputSchema`/`outputSchema`, если вход/выход уже общего конверта, и `exposure`; тесты handler прогоняются во всех трёх режимах `ctx.invocation`), `settings-extender/SKILL.md` (инструкция пользователю + `define_setting` + `ask_user SECRET`), `delegation/SKILL.md` (когда звать Gemini/Ollama через `delegate`).
 
 ---
 
@@ -917,13 +1008,14 @@ Seed создаёт профили `routine_build`, `element_runtime`, `alert_re
 
 ### 13.2 Криптография
 - `CryptoService`: AES-256-GCM (`node:crypto`), ключ 32 байта из `ELSYNC_MASTER_KEY` (base64), IV 12 байт `randomBytes`, tag 16 байт, AAD `tenantId:secretId:keyVersion`.
-- Ротация: `ELSYNC_MASTER_KEY_PREVIOUS` + `keyVersion`; команда `pnpm --filter server secrets:rotate` перешифровывает все записи.
+- Ротация: новый ключ — в `ELSYNC_MASTER_KEY` с `ELSYNC_MASTER_KEY_VERSION = N+1` (по умолчанию 1), старый — в `ELSYNC_MASTER_KEY_PREVIOUS` (версия N); команда `pnpm --filter server secrets:rotate [--tenant <id>]` перешифровывает все записи старой версии (новый IV, AAD с новой версией), печатает только счётчики и пишет `secrets.rotate` в `AuditLog`. После успеха `PREVIOUS` убирается. Сервер во время ротации читает обе версии.
+- Наружу (API, аудит) — только `SecretMeta { secretId, label, last4, masked: '••••last4', updatedAt }`; `last4` — только у секретов от 12 символов, иначе `null` и маска `••••`.
 - Расшифровка — только в момент использования, значение не кэшируется дольше запроса/шага; объекты со значением не сериализуются (класс `SecretValue` с `toJSON()` → `"[REDACTED]"`, `inspect` → `"[REDACTED]"`).
 - Потеря мастер-ключа = потеря секретов (документировано в bootstrap: «сохраните ключ в менеджер паролей»).
 
 ### 13.3 Логи и аудит
 - pino: `redact` по путям + `SecretScrubber` (известные префиксы ключей, JWT, `Bearer …`). Тест: прогнать флоу сохранения секрета и вызова провайдера, затем проверить, что ни одной строки с исходным значением в логах нет.
-- `AuditLog`: изменения секретов (без значений), публикации, merge, ответы на `CONFIRM`, вызовы MCP-инструментов.
+- `AuditLog`: изменения секретов (без значений), публикации, merge, ответы на `CONFIRM`, вызовы MCP-инструментов. С T03 пишутся `secret.put`/`secret.delete`/`secrets.rotate`, `setting.update`/`setting.clear`, `provider.create`/`provider.update`/`provider.delete` — в одной транзакции с изменением; `details` дополнительно проходят `SecretScrubber`.
 
 ### 13.4 Prompt-инъекции
 - `wrapExternalData({ source, id, content })` → `<external_data source="gdrive" id="…">…</external_data>`; внутри экранируются `</external_data` и управляющие последовательности; длинный контент обрезается с маркером (не тихо).
@@ -981,7 +1073,7 @@ Seed создаёт профили `routine_build`, `element_runtime`, `alert_re
 └───────────────┴──────────────────────────────────────────────────────────────────────────────┘
 ```
 - **Левая панель:** только дерево папок и рутин (иконка статуса и бейдж), контекстное меню (переименовать, переместить, архив), «+ Папка» (диалог с именем), «Каталог» (модалка всех элементов), закреплённая снизу кнопка «+ Создать рутину».
-- **Верхняя панель:** статус ядра (из `core.status`), Экспорт/Импорт текущей рутины (JSON), три компактных выпадающих списка элементов (поиск, бейдж статуса; выбор → добавить узел на холст черновика или открыть карточку элемента), навигация, справа «+ Добавить элемент».
+- **Верхняя панель:** статус ядра (из `core.status`), Экспорт/Импорт текущей рутины (JSON), три компактных выпадающих списка элементов (поиск, бейдж статуса; выбор → добавить узел на холст черновика или открыть карточку элемента), навигация (в т.ч. «Чат», §14.8), справа «+ Добавить элемент».
 - **Холст (@foblex/flow):** узлы-карточки (иконка типа, имя, бейдж статуса, счётчик `done/total`, индикатор ошибки), рёбра со стрелками, мини-карта, zoom. Клик по узлу → правая выдвижная панель: настройки (форма из `configSchema`), чат элемента, кнопка Done. Холст показывает только граф текущей рутины.
 
 ### 14.3 Мастер «+ Создать рутину» (двухэтапный)
@@ -1002,6 +1094,13 @@ Seed создаёт профили `routine_build`, `element_runtime`, `alert_re
 
 ### 14.7 i18n
 `@ngx-translate/core` + http-loader; `ru.json` — язык по умолчанию, `en.json`; переключатель в Настройках и в меню пользователя; тест паритета ключей; названия элементов берутся из `manifest.name[lang]`.
+
+### 14.8 Чат проекта
+Выдвижная панель справа (поверх холста) и отдельный экран «Чат» со списком тредов.
+- Шапка треда: выбор модели/агента (подключённые провайдеры с моделями из их списков и CLI-агенты), переключатель **«Общение / Создание файлов»** (`CHAT_ONLY` / `FILE_WRITE`; второй доступен только с CLI-агентом), привязка к текущей рутине/папке.
+- Поле ввода с 🎙 (MediaRecorder → `/api/v1/stt` → текст в поле), markdown-ответы, стоимость вызова из `TokenUsage`.
+- Ответ с `draftPrompt` — карточка промпта с кнопками **«Протестировать в создании рутины»** (открывает мастер §14.3 на Этапе 1 с этим промптом и папкой) и **«Создать элемент по промпту»** (диалог §14.4 с промптом и видом элемента).
+- `FILE_WRITE`: лента задачи (`agent.message`), сообщение с `fileDiff` (файлы, +/−, раскрываемый патч, нарушения allowlist) и кнопки «Опубликовать в main» / «Отменить» (через `agent-jobs`).
 
 ---
 
@@ -1052,14 +1151,15 @@ Push локальных публикаций в GitHub — не выполняе
   `@elsync/shared`: все типы §3 + Zod; Prisma-схема §6 (включая `nodeKey`, `triggerKey`, `ElementState(routineId, nodeKey, scope)`), первая миграция, seed; `MemoryService` (Qdrant): идемпотентное создание `elsync_experience_v1` с payload-индексами, upsert/search с принудительным `tenant_id`.
   *Приёмка:* юнит-тесты Zod (валидные/невалидные payload, kinds, contextMode); `prisma migrate deploy` на чистой БД + seed (OWNER, tenant, SERVER device, папка, пустые профили моделей, ни одной `ModelPrice`); интеграционный тест: две версии рутины с одинаковыми `nodeKey` сохраняются без конфликта уникальности; точки двух tenant не видны друг другу; поиск без tenant — ошибка типа и рантайма.
 
-- [ ] **T03 — Безопасность ядра + REST настроек и провайдеров** (`feat/t03-security-core`)
+- [x] **T03 — Безопасность ядра + REST настроек и провайдеров** (`feat/t03-security-core`)
+  Сначала — два архитектурных расширения (контракты, аддитивная миграция, спека): манипулятор как MCP-ready модуль (`ElementManifest.inputSchema`/`outputSchema`/`exposure`, §3.2.1) и Чат проекта (`ChatThread`/`ChatMessage`, `CHAT_FILE_WRITE`, §3.7).
   `CryptoService` (AES-256-GCM, AAD, ротация), `SecretsService`, `SecretValue`, pino-redact + `SecretScrubber`, `AuthGuard (LOCAL_OWNER)`, `UserRoleGuard` + `@RequireAction` + `@RequireOwner` с маппингом §8.1, `OriginContextInterceptor`, `wrapExternalData`, `AuditLog`.
   REST-модули: `GET /me`; `settings` (`/settings/definitions`, `/settings/values`); `providers` — CRUD без `check`/`models` (они в T08a).
   *Приёмка:* roundtrip шифрования; подмена ciphertext/tag/AAD → ошибка; ротация перешифровывает; e2e по `/settings/*` и `/providers/*`: значение секрета никогда не возвращается, только `last4`; тест логов: значение секрета не встречается в выводе pino; матрица guard: `CONSOLE_RESTRICTED` без grant → 403 на `view`, с grant `view` на `routine:<id>` → 200 только для этой рутины, `ADMIN` → 403 на `publish` и `admin*`; `wrapExternalData` экранирует попытку закрыть тег.
 
 - [ ] **T04 — Движок выполнения и API рутин** (`feat/t04-engine`)
-  REST-модули: `folders`, `routines` (версии, draft-graph, экспорт/импорт, архив), `runs`, `alerts`, `elements`. Валидатор графа (DAG, без join, kinds, configSchema); сохранение версий по §6.1; `ElementRegistry`; BullMQ `runs` с приоритетами и concurrency; `RunExecutor` (items, steps, снапшоты, contextMode, preserveIncomingKind, step_confirm); Alert & Resume (retry/skip/abort, без ИИ); `RunRecoveryService`; Socket.IO gateway + Redis adapter, события §9.
-  *Приёмка (интеграционные, реальные pg/redis, фейковые элементы):* 100 items → события прогресса до `100/100`, итог SUCCEEDED; падение на item 37 → PAUSED_ALERT со снапшотом, `retry` продолжает с упавшего шага (предыдущие шаги не повторяются); `skip_step` → PARTIAL; два запуска одной рутины при concurrency=1 исполняются последовательно, manual обгоняет cron в очереди; `full_history` отдаёт цепочку предков; рестарт процесса посреди запуска → продолжение; экспорт→импорт даёт эквивалентный граф без секретов; публикация v2 с тем же `nodeKey` сохраняет `ElementState` узла.
+  REST-модули: `folders`, `routines` (версии, draft-graph, экспорт/импорт, архив), `runs`, `alerts`, `elements` (включая `POST /elements/:key/invoke` и `ElementInvoker`, §3.2.1). Валидатор графа (DAG, без join, kinds, configSchema); сохранение версий по §6.1; `ElementRegistry`; BullMQ `runs` с приоритетами и concurrency; `RunExecutor` (items, steps, снапшоты, contextMode, preserveIncomingKind, step_confirm); Alert & Resume (retry/skip/abort, без ИИ); `RunRecoveryService`; Socket.IO gateway + Redis adapter, события §9.
+  *Приёмка (интеграционные, реальные pg/redis, фейковые элементы):* 100 items → события прогресса до `100/100`, итог SUCCEEDED; падение на item 37 → PAUSED_ALERT со снапшотом, `retry` продолжает с упавшего шага (предыдущие шаги не повторяются); `skip_step` → PARTIAL; два запуска одной рутины при concurrency=1 исполняются последовательно, manual обгоняет cron в очереди; `full_history` отдаёт цепочку предков; рестарт процесса посреди запуска → продолжение; экспорт→импорт даёт эквивалентный граф без секретов; публикация v2 с тем же `nodeKey` сохраняет `ElementState` узла; один и тот же фейковый манипулятор отрабатывает узлом графа и через `invoke` (`config` по `configSchema`, `origin.sourceType = 'api'`, `TokenUsage` с `invocationId`), `invoke` источника/приёмника и элемента с `exposure.api = false` → 403/404.
 
 - [ ] **T05 — Триггеры, анти-петля, дедуп, устройства** (`feat/t05-triggers`)
   MANUAL, CRON, FILE_WATCH (Chokidar + awaitWriteFinish + debounce-батч), DRIVE_CHANGES (polling-каркас с мок-клиентом), write-ledger, `DedupService` (маркер `routineId:nodeKey`), перенос `Trigger.cursor` при публикации (§6.1), элементы `local.folder.source` / `local.folder.receiver`.
@@ -1077,21 +1177,22 @@ Push локальных публикаций в GitHub — не выполняе
 
 - [ ] **T08a — Worktree, гейты, публикация, LlmGateway, REST моделей и учёта** (`feat/t08a-worktree-publish`)
   `WorktreeService` (ветки, пути вне репо, лимит, `lock:git`), модель `AgentJob` (без CLI), гейты (фильтрованные на TESTING, полные перед publish; path-allowlist, запреты, сканер секретов), publish (merge, SKILL.md, перенос состояния и курсоров по §6.1, Qdrant, restart, cleanup, auto-revert), `LlmGateway` (Anthropic SDK + Ollama, fallback, учёт `TokenUsage`).
-  REST-модули: `agent-jobs` — `diff`, `gates`, `publish`, `discard`, `nodes/:nodeId/approve`; `providers/:id/check`, `providers/:id/models`; `model-profiles`; `model-prices`; `usage/summary`.
-  *Приёмка (временный git-репозиторий, job-фикстура со скриптовыми изменениями, без CLI):* worktree создаётся вне репо; изменение файла вне allowlist блокирует publish до CONFIRM; дифф с `sk-ant-…` блокирует publish; publish → merge-коммит в main, `SKILL.md` по шаблону, точки в Qdrant, worktree и ветка удалены; сломанная сборка после merge → revert-коммит + алерт; `LlmGateway` на моках HTTP: fallback при 429/5xx/refusal, usage записан, без цены `costUsd = null` и `costSource = 'unknown'`, с ценой — `computed`; `PUT /model-profiles` отклоняет modelId, которого нет в списке провайдера; `usage/summary` корректно группирует.
+  REST-модули: `agent-jobs` — `diff`, `gates`, `publish`, `discard`, `nodes/:nodeId/approve`; `providers/:id/check`, `providers/:id/models`; `model-profiles`; `model-prices`; `usage/summary`; `chat` — треды и сообщения в режиме `CHAT_ONLY` через `LlmGateway` (§3.7).
+  *Приёмка (временный git-репозиторий, job-фикстура со скриптовыми изменениями, без CLI):* worktree создаётся вне репо; изменение файла вне allowlist блокирует publish до CONFIRM; дифф с `sk-ant-…` блокирует publish; publish → merge-коммит в main, `SKILL.md` по шаблону, точки в Qdrant, worktree и ветка удалены; сломанная сборка после merge → revert-коммит + алерт; `LlmGateway` на моках HTTP: fallback при 429/5xx/refusal, usage записан, без цены `costUsd = null` и `costSource = 'unknown'`, с ценой — `computed`; `PUT /model-profiles` отклоняет modelId, которого нет в списке провайдера; `usage/summary` корректно группирует; чат `CHAT_ONLY` на моке провайдера: ответ сохранён с `tokenUsageId`, `draftPrompt` проходит `DraftPromptSchema`, внешние данные контекста обёрнуты `wrapExternalData`, в БД и репозитории ничего не меняется, кроме сообщений и `TokenUsage`; переключение `target` между провайдерами работает, `FILE_WRITE` с провайдером → 400; гейт allowlist для `CHAT_FILE_WRITE` пропускает `docs/**` и блокирует `apps/**`.
 
 - [ ] **T08b — Claude CLI, MCP-шлюз, карточки запросов, превью** (`feat/t08b-cli-mcp-preview`)
   `CliAgentRunner` (stream-json, сессии `--resume`, таймауты, env-allowlist, `--model` только при явном выборе), MCP-шлюз (§10.3), поток `UserInputRequest`, `PreviewInstanceManager` (порт-пул, headless-режим без пересборки web, прокси `server:3000/preview/:jobId` → `127.0.0.1:<port>` с WebSocket, health), core-скиллы `.claude/skills/core/*`.
-  REST-модули: `agent-jobs` — создание, статус, сообщения; `user-input-requests`; `cli-agents`.
-  *Приёмка (фейковый `claude`-бинарь, эмитящий stream-json и вызывающий MCP):* `cliSessionId` сохраняется, чат узла идёт через `--resume`; при пустом профиле `--model` в аргументах нет, при выбранной модели — есть; `ask_user SECRET` → job WAITING_USER → ответ через API → агент получает только `secret://id`; usage из `result` записан с `costSource = 'reported'`; env дочернего процесса не содержит `ELSYNC_MASTER_KEY` и `DATABASE_URL`; таймаут убивает процесс; превью стартует на порту из пула, прокси через `/preview/:jobId/` работает для HTTP и WebSocket, без cookie → 403; дифф без `apps/web/**` и `packages/shared/**` не пересобирает web; DEMO-прогон исполняется очередью превью; реальный `claude --version` проверяется в `/cli-agents/:id/check` (тест пропускается с явным сообщением, если бинаря нет).
+  Чат `FILE_WRITE`: задача `CHAT_FILE_WRITE` (worktree `CHAT`, allowlist §3.7, `fileDiff` в чат, публикация через `agent-jobs`), `CHAT_ONLY` с CLI-целью (read-only); `elsync-mcp --element <key>` (stdio, токен доступа, вызов `invoke`) и инструменты `element__<key>` общего шлюза; требование MCP-ready в `element-author/SKILL.md` (§10.9).
+  REST-модули: `agent-jobs` — создание, статус, сообщения; `user-input-requests`; `cli-agents`; `chat/threads/:id/messages` в режиме `FILE_WRITE`.
+  *Приёмка (фейковый `claude`-бинарь, эмитящий stream-json и вызывающий MCP):* `cliSessionId` сохраняется, чат узла идёт через `--resume`; при пустом профиле `--model` в аргументах нет, при выбранной модели — есть; `ask_user SECRET` → job WAITING_USER → ответ через API → агент получает только `secret://id`; usage из `result` записан с `costSource = 'reported'`; env дочернего процесса не содержит `ELSYNC_MASTER_KEY` и `DATABASE_URL`; таймаут убивает процесс; превью стартует на порту из пула, прокси через `/preview/:jobId/` работает для HTTP и WebSocket, без cookie → 403; дифф без `apps/web/**` и `packages/shared/**` не пересобирает web; DEMO-прогон исполняется очередью превью; реальный `claude --version` проверяется в `/cli-agents/:id/check` (тест пропускается с явным сообщением, если бинаря нет); `FILE_WRITE` на фейковом CLI: создание `docs/x.md` → сообщение с `fileDiff` → publish → файл в `main`, правка `apps/**` блокируется гейтом; `elsync-mcp --element image.grayscale` отдаёт ровно один инструмент `element__image_grayscale`, вызов возвращает `ElementInvokeResponse`, без токена — отказ.
 
 - [ ] **T09 — Angular: оболочка, холст, i18n** (`feat/t09-web-shell`)
-  Tailwind + Material MDC (тёмная тема, токены §14.1, непрозрачные оверлеи), `@ngx-translate` RU/EN, layout (левая панель-дерево + «+ Создать рутину», верхняя панель со статусом ядра, Экспорт/Импорт, выпадающие списки элементов, навигация, «+ Добавить элемент»), холст `@foblex/flow` (`ng add @foblex/flow`) с узлами, бейджами DEMO/PUBLISHED и счётчиками, realtime-сервис (Socket.IO), страница Алертов, заглушка Устройств, кнопка микрофона (MediaRecorder → `/api/v1/stt`).
-  *Приёмка:* компонентные тесты: дерево рендерит папки/рутины и статусы, узел DEMO имеет класс/бейдж DEMO, счётчик обновляется из события `run.progress`; тест паритета ключей `ru.json`/`en.json`; тест стилей: у `cdk-overlay-pane` непрозрачный фон; `pnpm --filter web build` без предупреждений бюджета сверх лимита; в выводе сборки нет диагностик `FFxxxx` от `@foblex/flow`; Playwright-смоук открывает холст с графом из 3 узлов и падает, если в консоли браузера есть сообщения по шаблону `/FF\d{4}/` или любые `console.error`; ручная проверка: переключение RU/EN, экспорт/импорт JSON.
+  Tailwind + Material MDC (тёмная тема, токены §14.1, непрозрачные оверлеи), `@ngx-translate` RU/EN, layout (левая панель-дерево + «+ Создать рутину», верхняя панель со статусом ядра, Экспорт/Импорт, выпадающие списки элементов, навигация, «+ Добавить элемент»), холст `@foblex/flow` (`ng add @foblex/flow`) с узлами, бейджами DEMO/PUBLISHED и счётчиками, realtime-сервис (Socket.IO), страница Алертов, заглушка Устройств, кнопка микрофона (MediaRecorder → `/api/v1/stt`), каркас панели/экрана «Чат» (§14.8): выбор модели, переключатель «Общение / Создание файлов», лента сообщений.
+  *Приёмка:* компонентные тесты: дерево рендерит папки/рутины и статусы, узел DEMO имеет класс/бейдж DEMO, счётчик обновляется из события `run.progress`; тест паритета ключей `ru.json`/`en.json`; тест стилей: у `cdk-overlay-pane` непрозрачный фон; `pnpm --filter web build` без предупреждений бюджета сверх лимита; в выводе сборки нет диагностик `FFxxxx` от `@foblex/flow`; Playwright-смоук открывает холст с графом из 3 узлов и падает, если в консоли браузера есть сообщения по шаблону `/FF\d{4}/` или любые `console.error`; компонентный тест чата: переключатель «Создание файлов» недоступен для провайдера-API, карточка `draftPrompt` показывает обе кнопки; ручная проверка: переключение RU/EN, экспорт/импорт JSON.
 
 - [ ] **T10 — Мастер рутины, элементы, Настройки, Сценарий 1 e2e** (`feat/t10-wizard-settings`)
-  Мастер (Этап 1: папка → промпт/голос → лента агента + интерактивные карточки; Этап 2: DEMO, пробный прогон, чат узла, Done, публикация с прогрессом стадий), диалог «+ Добавить элемент» (папка/агент), каталог-модалка, Настройки (провайдеры и проверка ключей, профили моделей с выбором из списка провайдера, цены моделей, статистика токенов, CLI-агенты, интеграции Google с дозапросом скоупа, динамические настройки, промпт «Добавить настройку»). Бэкенд для всех экранов уже есть в T03–T08b; новых REST-модулей в T10 нет.
-  *Приёмка:* Playwright e2e на фейковом CLI и моке Drive: Сценарий 1 целиком — промпт → граф `gdrive.folder.source → image.grayscale → gdrive.folder.receiver` в DEMO → пробный прогон `100 / 100` → чат манипулятора «запускай при добавлении нового фото» → появился DRIVE_CHANGES-триггер → Done по всем узлам → публикация → статус PUBLISHED, ветка и worktree удалены, `SKILL.md` есть; Сценарий 4 на фейковом CLI: «Добавь поля для ключей Telegram-бота» → карточка INSTRUCTIONS → SECRET → поле в «Дополнительных», значение маскировано. Ручной прогон Сценария 1 на реальном Claude CLI и Google Drive — чек-лист в PR.
+  Мастер (Этап 1: папка → промпт/голос → лента агента + интерактивные карточки; Этап 2: DEMO, пробный прогон, чат узла, Done, публикация с прогрессом стадий), диалог «+ Добавить элемент» (папка/агент), каталог-модалка, Настройки (провайдеры и проверка ключей, профили моделей с выбором из списка провайдера, цены моделей, статистика токенов, CLI-агенты, интеграции Google с дозапросом скоупа, динамические настройки, промпт «Добавить настройку»), Чат проекта целиком (голос, `draftPrompt` → мастер рутины / «+ Добавить элемент» в 1 клик, `FILE_WRITE` с диффом и публикацией). Бэкенд для всех экранов уже есть в T03–T08b; новых REST-модулей в T10 нет.
+  *Приёмка:* Playwright e2e на фейковом CLI и моке Drive: Сценарий 1 целиком — промпт → граф `gdrive.folder.source → image.grayscale → gdrive.folder.receiver` в DEMO → пробный прогон `100 / 100` → чат манипулятора «запускай при добавлении нового фото» → появился DRIVE_CHANGES-триггер → Done по всем узлам → публикация → статус PUBLISHED, ветка и worktree удалены, `SKILL.md` есть; Сценарий 4 на фейковом CLI: «Добавь поля для ключей Telegram-бота» → карточка INSTRUCTIONS → SECRET → поле в «Дополнительных», значение маскировано; Чат: ответ с `draftPrompt` → «Протестировать в создании рутины» открывает мастер с тем же текстом и папкой, «Создать элемент по промпту» — диалог элемента с видом из черновика. Ручной прогон Сценария 1 на реальном Claude CLI и Google Drive — чек-лист в PR.
 
 ---
 

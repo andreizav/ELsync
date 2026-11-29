@@ -10,6 +10,10 @@ export const SourceTypeSchema = z.enum([
   'event',
   'messenger',
   'device',
+  /** Прямой вызов элемента: `POST /elements/:key/invoke` (§3.2.1). */
+  'api',
+  /** Вызов элемента как MCP-инструмента (§3.2.1, §10.3). */
+  'mcp',
 ]);
 export type SourceType = z.infer<typeof SourceTypeSchema>;
 

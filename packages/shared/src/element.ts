@@ -1,6 +1,18 @@
 import { z } from 'zod';
-import { ElementKeySchema, JsonSchemaSchema, LocalizedTextSchema, SemverSchema } from './common.js';
-import { PayloadKindSchema, type PayloadKind } from './payload.js';
+import {
+  ElementKeySchema,
+  IdSchema,
+  JsonSchemaSchema,
+  LocalizedTextSchema,
+  SemverSchema,
+} from './common.js';
+import {
+  FileRefSchema,
+  PayloadKindSchema,
+  PayloadMetaSchema,
+  PipelineDataPayloadSchema,
+  type PayloadKind,
+} from './payload.js';
 import { SettingKeySchema } from './settings.js';
 
 export const ElementKindSchema = z.enum(['SOURCE', 'MANIPULATOR', 'RECEIVER']);
@@ -8,6 +20,20 @@ export type ElementKind = z.infer<typeof ElementKindSchema>;
 
 export const LifecycleStatusSchema = z.enum(['DRAFT', 'DEMO', 'PUBLISHED', 'ARCHIVED']);
 export type LifecycleStatus = z.infer<typeof LifecycleStatusSchema>;
+
+/**
+ * Где доступен элемент вне графа (§3.2.1): `api` — `POST /elements/:key/invoke` (T04),
+ * `mcp` — инструмент `element__<key>` общего шлюза и `elsync-mcp --element <key>` (T08b).
+ * В Фазе 1 вне графа вызываются только MANIPULATOR (у них по умолчанию `{ api: true, mcp: true }`).
+ */
+export const ElementExposureSchema = z.strictObject({
+  api: z.boolean(),
+  mcp: z.boolean(),
+});
+export type ElementExposure = z.infer<typeof ElementExposureSchema>;
+
+const EXPOSURE_OFF: ElementExposure = { api: false, mcp: false };
+const MANIPULATOR_EXPOSURE_DEFAULT: ElementExposure = { api: true, mcp: true };
 
 /**
  * Манифест элемента каталога (§3.2). Рантайм-интерфейсы обработчиков (`ElementContext`,
@@ -33,6 +59,15 @@ export const ElementManifestSchema = z
     supportsWatch: z.boolean().optional(),
     /** Только RECEIVER. */
     preserveIncomingKindDefault: z.boolean().optional(),
+    /**
+     * Только MANIPULATOR: JSON Schema аргумента `input` при вызове через API/MCP. Не задана —
+     * действует общая схема `ElementInvokeInput` с `kind` из `inputKinds` (§3.2.1).
+     */
+    inputSchema: JsonSchemaSchema.optional(),
+    /** Только MANIPULATOR: JSON Schema `data` результата; не задана — `PipelineDataPayload`. */
+    outputSchema: JsonSchemaSchema.optional(),
+    /** Не задано — значение по умолчанию для вида (`elementExposure`). */
+    exposure: ElementExposureSchema.optional(),
   })
   .superRefine((manifest, ctx) => {
     const issue = (message: string, path: PropertyKey[]): void => {
@@ -59,8 +94,68 @@ export const ElementManifestSchema = z
         'preserveIncomingKindDefault',
       ]);
     }
+    if (kind !== 'MANIPULATOR') {
+      for (const field of ['inputSchema', 'outputSchema'] as const) {
+        if (manifest[field] !== undefined) issue(`${field} допустим только у MANIPULATOR`, [field]);
+      }
+      if (manifest.exposure?.api === true || manifest.exposure?.mcp === true) {
+        issue('вне графа (api/mcp) в Фазе 1 вызываются только MANIPULATOR', ['exposure']);
+      }
+    }
   });
 export type ElementManifest = z.infer<typeof ElementManifestSchema>;
+
+/** Фактическая доступность элемента вне графа с учётом значения по умолчанию для вида. */
+export function elementExposure(
+  manifest: Pick<ElementManifest, 'kind' | 'exposure'>,
+): ElementExposure {
+  if (manifest.kind !== 'MANIPULATOR') return { ...EXPOSURE_OFF };
+  return { ...(manifest.exposure ?? MANIPULATOR_EXPOSURE_DEFAULT) };
+}
+
+/**
+ * Имя MCP-инструмента элемента в общем шлюзе (§10.3): `image.grayscale` → `element__image_grayscale`.
+ * В именах MCP-инструментов точка недопустима; `_` в ключах элементов не встречается, поэтому
+ * замена `.` → `_` однозначна.
+ */
+export function elementMcpToolName(key: string): string {
+  return `element__${ElementKeySchema.parse(key).replaceAll('.', '_')}`;
+}
+
+// ── Вызов элемента вне графа: REST `invoke` и MCP (§3.2.1) ──────────
+
+/**
+ * Входные данные вызова без служебных полей конверта: `payloadId`, `origin`, `itemKey`, `lineage`
+ * и `producedBy` сервер проставляет сам, после чего проверяет результат `PipelineDataPayloadSchema`.
+ */
+export const ElementInvokeInputSchema = z.strictObject({
+  kind: PayloadKindSchema,
+  data: z.unknown().optional(),
+  /** Бинарь — только ссылками `file://` внутри `ELSYNC_ARTIFACTS_DIR`. */
+  files: z.array(FileRefSchema).optional(),
+  meta: PayloadMetaSchema.optional(),
+});
+export type ElementInvokeInput = z.infer<typeof ElementInvokeInputSchema>;
+
+/** `POST /elements/:key/invoke` (T04) и аргументы MCP-инструмента `element__<key>` (T08b). */
+export const ElementInvokeRequestSchema = z.strictObject({
+  /** Не задана — последняя опубликованная версия. */
+  version: SemverSchema.optional(),
+  /** Проверяется `configSchema` элемента. */
+  config: z.unknown(),
+  input: ElementInvokeInputSchema,
+});
+export type ElementInvokeRequest = z.infer<typeof ElementInvokeRequestSchema>;
+
+export const ElementInvokeResponseSchema = z.strictObject({
+  /** id вызова: `origin.runId` результатов, `TokenUsage` и `AuditLog`. */
+  invocationId: IdSchema,
+  element: z.strictObject({ key: ElementKeySchema, version: SemverSchema }),
+  /** Результат `process()`; одиночный payload приводится к массиву. */
+  outputs: z.array(PipelineDataPayloadSchema).min(1),
+  durationMs: z.int().nonnegative(),
+});
+export type ElementInvokeResponse = z.infer<typeof ElementInvokeResponseSchema>;
 
 function hasDuplicates(kinds: readonly PayloadKind[]): boolean {
   return new Set(kinds).size !== kinds.length;

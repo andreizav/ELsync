@@ -1,6 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { HealthResponseSchema, type ComponentHealth } from '@elsync/shared';
+import { ErrorResponseSchema, HealthResponseSchema, type ComponentHealth } from '@elsync/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../database/prisma.service.js';
 import { MemoryService, QDRANT_CLIENT } from '../memory/memory.service.js';
@@ -17,6 +18,7 @@ describe('GET /api/v1/health', () => {
 
   beforeAll(async () => {
     vi.stubEnv('ELSYNC_GIT_COMMIT', '2BA2828');
+    vi.stubEnv('ELSYNC_MASTER_KEY', randomBytes(32).toString('base64'));
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(db)
@@ -80,5 +82,17 @@ describe('GET /api/v1/health', () => {
   it('без префикса /api/v1 эндпоинта нет', async () => {
     const res = await fetch(`${baseUrl}/health`);
     expect(res.status).toBe(404);
+  });
+
+  it('неизвестный путь API — 404 в формате { error }', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/no-such-endpoint`);
+    expect(res.status).toBe(404);
+    expect(ErrorResponseSchema.parse(await res.json()).error.code).toBe('NOT_FOUND');
+  });
+
+  it('health доступен без аутентификации и отдаёт x-request-id', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/health`, { headers: { 'x-request-id': 'probe-1' } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-request-id')).toBe('probe-1');
   });
 });
