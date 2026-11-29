@@ -20,6 +20,10 @@ describe('buildCliChildEnv', () => {
     vi.stubEnv('ELSYNC_MASTER_KEY', 'super-secret-master-key');
     vi.stubEnv('DATABASE_URL', 'postgresql://user:pass@localhost:5432/db');
     vi.stubEnv('ELSYNC_CLAUDE_HOME', '/var/lib/claude-home');
+    vi.stubEnv('USER', 'alice');
+    vi.stubEnv('LOGNAME', 'alice');
+    vi.stubEnv('TMPDIR', '');
+    vi.stubEnv('LANG', '');
     try {
       const subEnv = buildCliChildEnv({
         apiUrl: 'http://127.0.0.1:3000',
@@ -29,9 +33,12 @@ describe('buildCliChildEnv', () => {
         'ELSYNC_API_URL',
         'ELSYNC_JOB_TOKEN',
         'HOME',
+        'LOGNAME',
         'PATH',
+        'USER',
       ]);
       expect(subEnv['HOME']).toBe('/var/lib/claude-home');
+      expect(subEnv['USER']).toBe('alice');
       expect(subEnv['ELSYNC_MASTER_KEY']).toBeUndefined();
       expect(subEnv['DATABASE_URL']).toBeUndefined();
       expect(subEnv['ANTHROPIC_API_KEY']).toBeUndefined();
@@ -44,7 +51,7 @@ describe('buildCliChildEnv', () => {
       expect(apiKeyEnv['ANTHROPIC_API_KEY']).toBe('sk-ant-test-key');
 
       const chatEnv = buildCliChildEnv({});
-      expect(Object.keys(chatEnv).sort()).toEqual(['HOME', 'PATH']);
+      expect(Object.keys(chatEnv).sort()).toEqual(['HOME', 'LOGNAME', 'PATH', 'USER']);
       expect(chatEnv['ELSYNC_JOB_TOKEN']).toBeUndefined();
       expect(chatEnv['ELSYNC_API_URL']).toBeUndefined();
     } finally {

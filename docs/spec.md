@@ -755,8 +755,9 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 | `GET /agent-jobs/:id` · `GET /agent-jobs/:id/messages` | view | T08b | Статус, лента сообщений |
 | `POST /agent-jobs/:id/messages` | edit | T08b | `{ text, nodeId?, inputMode }` — чат (с узлом — правка элемента), `--resume` сессии |
 | `POST /agent-jobs/:id/nodes/:nodeId/approve` | approve | T08a | Кнопка Done для узла |
-| `GET /agent-jobs/:id/diff` | view | T08a | Сводка изменений ветки относительно `main` (файлы, +/−, нарушения allowlist) |
+| `GET /agent-jobs/:id/diff` | view | T08a / §18 | Сводка изменений ветки относительно `main` (файлы, +/−, нарушения allowlist, `behindMainCount`) |
 | `POST /agent-jobs/:id/gates` | edit | T08a | Прогнать гейты сейчас → результат в ленту |
+| `POST /agent-jobs/:id/rebase` | edit | §18 | Rebase ветки worktree на свежий `main` и повторный прогон гейтов |
 | `POST /agent-jobs/:id/publish` | publish | T08a | Опубликовать (требует: все узлы approved, гейты зелёные) |
 | `POST /agent-jobs/:id/discard` | publish | T08a | Отменить: остановить превью, удалить worktree и ветку (с подтверждением в UI) |
 | `GET /user-input-requests?status=PENDING` | view | T08b | Открытые карточки запросов |
@@ -779,6 +780,8 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 | `GET /model-prices` · `PUT /model-prices/:provider/:modelId` | view / admin | T08a | Цены моделей, вводятся вручную (§11.3) |
 | `GET /usage/summary?from=&to=&groupBy=provider|model|routine|day` | view | T08a | Агрегаты токенов и стоимости |
 | `GET /cli-agents` · `POST /cli-agents/:id/check` · `PATCH /cli-agents/:id` | admin | T08b | Обнаружение, версия, тестовый запрос, выбор по умолчанию |
+| **Память (Qdrant)** | | | |
+| `GET /memory/experience?query=&kinds=&limit=` | view | §18 | Поиск похожего опыта из `elsync_experience_v1` (векторный через `ai-worker` или текстовый fallback; строгий фильтр `tenant_id`) |
 | **Интеграции** | | | |
 | `GET /integrations/google/auth-url` · `GET /integrations/google/callback` | admin* | T06 | OAuth loopback (§13.5) |
 | `GET /integrations/google/accounts` · `DELETE /integrations/google/accounts/:id` | admin | T06 | |
@@ -1240,5 +1243,5 @@ Push локальных публикаций в GitHub — не выполняе
 **Принятое решение:** запуск в `PAUSED_ALERT` (как и `RUNNING`/`AWAITING_CONFIRM`) продолжает занимать слот `routine.concurrency` (`RunsQueueService`), пока алерт не разрешён (`retry | skip_step | abort_run`). Оставлено как есть: следующий запуск рутины не обгоняет упавший.
 
 - [x] **Журнал шагов в UI** — просмотр по запуску: items → шаги, статусы, длительности, снапшоты входа/выхода и ошибки упавшего шага (данные уже есть в БД, нужен REST + экран/панель запуска). Сделано: `GET /runs/:id/snapshots/:snapshotId`, панель «Журнал шагов» под прогрессом запуска (`run-step-log.component.ts`), фильтр «Только ошибки», обновление по `run.step.updated`.
-- [ ] **Отставание ветки DEMO от `main` + похожий опыт из Qdrant** — индикатор «ветка отстаёт на N коммитов» у агентской задачи/worktree (с подсказкой rebase перед гейтами) и блок похожих рутин/решений из `elsync_experience_v1` в мастере рутины и «+ Добавить элемент».
+- [x] **Отставание ветки DEMO от `main` + похожий опыт из Qdrant** — индикатор «ветка отстаёт на N коммитов» у агентской задачи/worktree (`behindMainCount` в `GET /agent-jobs/:id/diff`, кнопка «Обновить из main» → `POST /agent-jobs/:id/rebase`) и блок «Похожий опыт» из `elsync_experience_v1` (`GET /memory/experience`, `els-similar-experience` в мастере рутины и «+ Добавить элемент»).
 - [ ] **Ручной прогон Сценария 1 на реальных сервисах** — по чек-листу `docs/checklists/t10-scenario1-manual.md` (реальный Claude CLI и Google Drive, включая проверку `drive.file` на существующей папке — §17, риск 1); результат зафиксировать в чек-листе.

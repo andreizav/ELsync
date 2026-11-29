@@ -64,6 +64,9 @@ function fakeClient() {
     createPayloadIndex: vi.fn(async () => ({ operation_id: 1, status: 'completed' as const })),
     upsert: vi.fn(async () => ({ operation_id: 2, status: 'completed' as const })),
     query: vi.fn(async (): Promise<Schemas['QueryResponse']> => ({ points: [] })),
+    scroll: vi.fn(async () => ({
+      points: [] as Array<{ id: string | number; payload?: unknown }>,
+    })),
   };
 }
 
@@ -288,6 +291,34 @@ describe('MemoryService', () => {
         status: 'down',
         message: expect.stringContaining('20 мс'),
       });
+    });
+  });
+
+  describe('searchExperience', () => {
+    it('переключается на текстовый scroll-fallback с фильтром tenant_id, если ai-worker отключён', async () => {
+      client.scroll.mockResolvedValueOnce({
+        points: [
+          {
+            id: point.id,
+            payload: { ...point.payload, tenant_id: 'local' },
+          },
+        ],
+      });
+      const res = await memory.searchExperience('local', {
+        query: 'фото',
+        kinds: ['routine_prompt'],
+        limit: 5,
+      });
+      expect(res.mode).toBe('fallback');
+      expect(res.hits).toHaveLength(1);
+      expect(res.hits[0]?.payload.title).toBe('Ч/б фото');
+
+      client.scroll.mockResolvedValueOnce({
+        points: [{ id: 'foreign', payload: { ...point.payload, tenant_id: 'other' } }],
+      });
+      await expect(
+        memory.searchExperience('local', { query: 'фото', limit: 5 }),
+      ).rejects.toMatchObject({ code: 'MEMORY_TENANT_MISMATCH' });
     });
   });
 });

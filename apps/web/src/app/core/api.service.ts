@@ -23,6 +23,8 @@ import type {
   Device,
   ElementCatalogItem,
   ElementsQuery,
+  ExperienceSearchQuery,
+  ExperienceSearchResponse,
   Folder,
   FolderTreeNode,
   FsBrowseResponse,
@@ -44,6 +46,7 @@ import type {
   PublishAgentJobResponse,
   PutModelPriceRequest,
   PutModelProfileRequest,
+  RebaseAgentJobResponse,
   Routine,
   RoutineDetail,
   RoutineExport,
@@ -277,6 +280,26 @@ export class ApiService {
   runGates(jobId: string): Promise<AgentGatesResult> {
     return firstValueFrom(
       this.http.post<AgentGatesResult>(`${BASE}/agent-jobs/${jobId}/gates`, {}),
+    );
+  }
+
+  rebaseJob(jobId: string): Promise<RebaseAgentJobResponse> {
+    return firstValueFrom(
+      this.http.post<RebaseAgentJobResponse>(`${BASE}/agent-jobs/${jobId}/rebase`, {}),
+    );
+  }
+
+  searchExperience(
+    query: Partial<ExperienceSearchQuery> & { query: string },
+  ): Promise<ExperienceSearchResponse> {
+    let params = new HttpParams().set('query', query.query);
+    if (query.limit !== undefined) params = params.set('limit', String(query.limit));
+    if (query.kinds) {
+      const kinds = Array.isArray(query.kinds) ? query.kinds : [query.kinds];
+      for (const k of kinds) params = params.append('kinds', k);
+    }
+    return firstValueFrom(
+      this.http.get<ExperienceSearchResponse>(`${BASE}/memory/experience`, { params }),
     );
   }
 

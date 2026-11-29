@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { AgentMessage } from '@elsync/shared';
 import { describeError } from '../common/timeout.js';
@@ -98,19 +98,39 @@ const DEFAULT_TIMEOUT_MIN = 45;
 const DEFAULT_KILL_GRACE_MS = 10_000;
 const MAX_STDERR_CHARS = 4_000;
 
+function resolveOsUsername(): string {
+  const fromEnv = process.env['USER']?.trim() || process.env['LOGNAME']?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    return userInfo().username || 'elsync';
+  } catch {
+    return 'elsync';
+  }
+}
+
 /**
  * Строгий allowlist переменных окружения дочернего CLI-процесса (§10.2, §13):
  * `ELSYNC_MASTER_KEY`, `DATABASE_URL`, `REDIS_URL`, `QDRANT_API_KEY` сюда никогда не попадают.
+ * `USER` / `LOGNAME` / `TMPDIR` / `LANG` нужны Claude CLI для чтения macOS Keychain при `subscription_login`.
  */
 export function buildCliChildEnv(params: {
   apiUrl?: string | null | undefined;
   jobToken?: string | null | undefined;
   anthropicApiKey?: string | null | undefined;
 }): NodeJS.ProcessEnv {
+  const username = resolveOsUsername();
   const env: NodeJS.ProcessEnv = {
     PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: process.env['ELSYNC_CLAUDE_HOME']?.trim() || homedir(),
+    USER: username,
+    LOGNAME: process.env['LOGNAME']?.trim() || username,
   };
+  if (process.env['TMPDIR']) {
+    env['TMPDIR'] = process.env['TMPDIR'];
+  }
+  if (process.env['LANG']) {
+    env['LANG'] = process.env['LANG'];
+  }
   if (params.jobToken) {
     env['ELSYNC_JOB_TOKEN'] = params.jobToken;
   }

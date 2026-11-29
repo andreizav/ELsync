@@ -8,6 +8,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { ShellStoreService } from '../core/shell-store.service';
 import { VoiceButtonComponent } from '../shared/voice-button/voice-button.component';
+import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
 import { apiErrorMessage } from '../core/api-error';
 
 export interface CreateRoutineDialogData {
@@ -30,7 +31,14 @@ function cliKind(agent: CliAgentView): CliAgentKind {
  */
 @Component({
   selector: 'els-create-routine-dialog',
-  imports: [FormsModule, MatButtonModule, MatDialogModule, TranslatePipe, VoiceButtonComponent],
+  imports: [
+    FormsModule,
+    MatButtonModule,
+    MatDialogModule,
+    TranslatePipe,
+    VoiceButtonComponent,
+    SimilarExperienceComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h1 mat-dialog-title class="!text-base !font-semibold !text-[var(--el-text)]">
@@ -97,6 +105,7 @@ function cliKind(agent: CliAgentView): CliAgentKind {
                 class="els-input min-w-0 flex-1"
                 [placeholder]="'WIZARD.PROMPT_HINT' | translate"
                 [(ngModel)]="promptText"
+                (ngModelChange)="promptQuery.set($event)"
                 (input)="inputMode = 'text'"
               ></textarea>
               <els-voice-button
@@ -105,6 +114,11 @@ function cliKind(agent: CliAgentView): CliAgentKind {
               />
             </div>
           </label>
+          <els-similar-experience
+            [query]="promptQuery()"
+            [kinds]="['routine_prompt', 'routine_architecture']"
+            (apply)="applyExperience($event)"
+          />
           <div class="grid grid-cols-2 gap-2">
             <label class="flex flex-col gap-1">
               <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.AGENT' | translate }}</span>
@@ -190,6 +204,7 @@ export class CreateRoutineDialogComponent {
   folderId = this.data?.folderId ?? this.store.folders()[0]?.id ?? '';
   newFolderName = '';
   promptText = this.data?.promptText ?? '';
+  readonly promptQuery = signal(this.data?.promptText ?? '');
   inputMode: 'text' | 'voice' = 'text';
   executionMode: ExecutionMode = this.data?.executionMode ?? 'auto';
   agent: CliAgentKind = 'claude_cli';
@@ -235,7 +250,14 @@ export class CreateRoutineDialogComponent {
 
   onVoice(value: string): void {
     this.promptText = value;
+    this.promptQuery.set(value);
     this.inputMode = 'voice';
+  }
+
+  applyExperience(text: string): void {
+    this.promptText = text;
+    this.promptQuery.set(text);
+    this.inputMode = 'text';
   }
 
   async createFolder(): Promise<void> {

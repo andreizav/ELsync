@@ -6,6 +6,7 @@ import {
   type AgentJobView,
   type AgentMessage,
   type PublishAgentJobResponse,
+  type RebaseAgentJobResponse,
   type WorktreeDiff,
 } from '@elsync/shared';
 import type { RequestOrigin } from '../auth/auth.types.js';
@@ -63,6 +64,16 @@ export class WorktreesController {
       userId: origin.userId,
     });
     return out.result;
+  }
+
+  @Post(':id/rebase')
+  @HttpCode(200)
+  @RequireAction('edit')
+  rebase(
+    @Origin() origin: RequestOrigin,
+    @Param('id', idPipe) id: string,
+  ): Promise<RebaseAgentJobResponse> {
+    return this.worktrees.rebaseOnMain(origin.tenantId, id, { userId: origin.userId });
   }
 
   @Post(':id/publish')

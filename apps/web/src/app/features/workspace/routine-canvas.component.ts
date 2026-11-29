@@ -16,6 +16,7 @@ import type {
 } from '@elsync/shared';
 import {
   FCanvasComponent,
+  type FCreateConnectionEvent,
   FFlowModule,
   type FMoveNodesEvent,
   type FSelectionChangeEvent,
@@ -90,6 +91,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 
     .els-connector--source {
       right: -7px;
+      cursor: crosshair;
     }
   `,
   template: `
@@ -99,12 +101,16 @@ import { TranslatePipe } from '@ngx-translate/core';
         (fNodesRendered)="onNodesRendered()"
         (fMoveNodes)="onMoveNodes($event)"
         (fSelectionChange)="onSelectionChange($event)"
+        (fCreateConnection)="onCreateConnection($event)"
       >
         <f-background>
           <f-circle-pattern />
         </f-background>
 
         <f-canvas fZoom>
+          <f-connection-for-create fType="bezier">
+            <f-connection-marker-arrow />
+          </f-connection-for-create>
           @for (edge of graph().edges; track edge.id) {
             <f-connection
               [fConnectionId]="edge.id"
@@ -260,6 +266,7 @@ export class RoutineCanvasComponent {
 
   readonly nodeSelected = output<string | null>();
   readonly nodesMoved = output<Array<{ id: string; position: { x: number; y: number } }>>();
+  readonly edgeCreated = output<{ from: string; to: string }>();
 
   private readonly canvasRef = viewChild(FCanvasComponent);
   private readonly zoomRef = viewChild(FZoomDirective);
@@ -380,6 +387,15 @@ export class RoutineCanvasComponent {
         position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
       })),
     );
+  }
+
+  onCreateConnection(event: FCreateConnectionEvent): void {
+    if (!event.targetId) return;
+    const from = event.sourceId.startsWith('out:') ? event.sourceId.slice(4) : null;
+    const to = event.targetId.startsWith('in:') ? event.targetId.slice(3) : null;
+    if (from && to && from !== to) {
+      this.edgeCreated.emit({ from, to });
+    }
   }
 
   onNodesRendered(): void {

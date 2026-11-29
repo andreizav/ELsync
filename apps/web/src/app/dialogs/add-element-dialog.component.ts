@@ -8,6 +8,8 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { FolderBrowserComponent } from '../features/agent-job/folder-browser.component';
 import { VoiceButtonComponent } from '../shared/voice-button/voice-button.component';
+import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
+import { apiErrorMessage } from '../core/api-error';
 
 export interface AddElementDialogData {
   kind?: ElementKind;
@@ -43,6 +45,7 @@ const TOGGLES: Record<ElementKind, readonly string[]> = {
     TranslatePipe,
     VoiceButtonComponent,
     FolderBrowserComponent,
+    SimilarExperienceComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -171,11 +174,17 @@ const TOGGLES: Record<ElementKind, readonly string[]> = {
             data-testid="element-prompt"
             class="els-input min-w-0 flex-1"
             [(ngModel)]="promptText"
+            (ngModelChange)="promptQuery.set($event)"
             (input)="inputMode = 'text'"
           ></textarea>
           <els-voice-button [targetInput]="promptArea" (transcribed)="onVoice(promptArea.value)" />
         </div>
       </label>
+      <els-similar-experience
+        [query]="promptQuery()"
+        [kinds]="['element_description', 'routine_prompt']"
+        (apply)="applyExperience($event)"
+      />
       <label class="flex flex-col gap-1">
         <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.MODEL' | translate }}</span>
         <input
@@ -221,6 +230,7 @@ export class AddElementDialogComponent {
   readonly submitting = signal(false);
   readonly errorText = signal('');
   promptText = this.data?.promptText ?? '';
+  readonly promptQuery = signal(this.data?.promptText ?? '');
   inputMode: 'text' | 'voice' = 'text';
   driveFolderId = '';
   modelId = '';
@@ -237,7 +247,14 @@ export class AddElementDialogComponent {
 
   onVoice(value: string): void {
     this.promptText = value;
+    this.promptQuery.set(value);
     this.inputMode = 'voice';
+  }
+
+  applyExperience(text: string): void {
+    this.promptText = text;
+    this.promptQuery.set(text);
+    this.inputMode = 'text';
   }
 
   pickLocal(path: string): void {
@@ -280,8 +297,7 @@ export class AddElementDialogComponent {
       this.dialogRef.close(job.id);
       await this.router.navigate(['/jobs', job.id]);
     } catch (error) {
-      const body = (error as { error?: { error?: { message?: unknown } } } | null)?.error?.error;
-      this.errorText.set(typeof body?.message === 'string' ? body.message : String(error));
+      this.errorText.set(apiErrorMessage(error));
     } finally {
       this.submitting.set(false);
     }

@@ -104,7 +104,12 @@
     "CONFIG_SAVE": "Сохранить настройки",
     "CONFIG_SAVED": "Настройки узла сохранены",
     "CONFIG_INVALID": "Некорректное значение",
-    "CONFIG_READONLY_HINT": "Настройки меняются в черновике; у DEMO-рутины — через чат узла."
+    "CONFIG_READONLY_HINT": "Настройки меняются в черновике; у DEMO-рутины — через чат узла.",
+    "INSPECTOR_EDGES": "Связи",
+    "INSPECTOR_NO_EDGES": "Нет связей (протяните стрелку от выхода элемента)",
+    "INSPECTOR_DELETE_NODE": "Удалить узел",
+    "SELECT_GOOGLE_ACCOUNT": "Выберите подключённый аккаунт Google…",
+    "NO_GOOGLE_ACCOUNTS_HINT": "Аккаунты Google не подключены (Настройки → Интеграции)"
   },
   "DIALOGS": {
     "CANCEL": "Отмена",
@@ -210,6 +215,9 @@
       "CONFIRM_UPGRADE": "Подтвердить дозапрос",
       "CONNECT": "Подключить аккаунт Google",
       "EMPTY": "Аккаунты Google не подключены",
+      "OAUTH_CONFIG_TITLE": "Google OAuth 2.0 (для Google Drive)",
+      "OAUTH_MISSING": "Не настроено",
+      "OAUTH_READY": "Готово к подключению",
       "REASON": "Зачем нужен доступ",
       "REQUEST_READONLY": "Запросить drive.readonly",
       "UPGRADE_WARNING": "Приложение получит чтение всего Google Drive."
@@ -420,7 +428,10 @@
     "BLOCKED_GATES": "Сначала зелёные гейты",
     "BLOCKED_NODES": "Нажмите Done на всех узлах DEMO",
     "STAGE_DEMO": "Этап 2 — демо-тест",
-    "STAGE_BUILD": "Сборка агентом"
+    "STAGE_BUILD": "Сборка агентом",
+    "BEHIND_MAIN": "ветка отстаёт на {{count}}",
+    "REBASE_FROM_MAIN": "Обновить из main",
+    "REBASING": "Обновление…"
   },
   "WIZARD": {
     "AGENT": "Агент",
@@ -474,5 +485,10 @@
     "KIND": "Вид: {{kind}}",
     "TRUNCATED": "Показано начало данных, полный размер — {{size}}",
     "NO_DATA": "Нет данных"
+  },
+  "EXPERIENCE": {
+    "TITLE": "Похожий опыт",
+    "EMPTY": "Подходящего опыта в базе пока нет",
+    "APPLY": "Использовать"
   }
 }

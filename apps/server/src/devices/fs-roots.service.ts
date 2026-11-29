@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import { realpath, readdir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { Injectable } from '@nestjs/common';
 import type { FsBrowseEntry, FsBrowseQuery, FsBrowseResponse } from '@elsync/shared';
@@ -49,7 +51,8 @@ export class FsRootsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getRoots(): Promise<string[]> {
-    const raw = process.env['ELSYNC_FS_ROOTS']?.trim() || '/srv/elsync/files';
+    const defaultRoot = existsSync('/srv/elsync/files') ? '/srv/elsync/files' : homedir();
+    const raw = process.env['ELSYNC_FS_ROOTS']?.trim() || defaultRoot;
     const parts = raw
       .split(':')
       .map((s) => s.trim())

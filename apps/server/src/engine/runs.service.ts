@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   OriginContextSchema,
   type ConfirmStepDecision,
@@ -19,6 +19,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_SERVER_DEVICE_ID } from '../database/seed-database.js';
 import { Prisma, type Run as RunRow } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { GraphValidatorService } from '../routines/graph-validator.service.js';
 import { toPayloadSnapshotView } from './payload-snapshot-view.js';
 import { RunExecutorService } from './run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from './runs-queue.service.js';
@@ -31,6 +32,7 @@ export class RunsService {
     private readonly executor: RunExecutorService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
+    @Optional() private readonly validator?: GraphValidatorService,
   ) {}
 
   async startManualRun(
@@ -73,8 +75,11 @@ export class RunsService {
 
     const version = await this.prisma.routineVersion.findFirst({
       where: { id: versionId, tenantId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, graph: true },
     });
+    if (this.validator && version) {
+      await this.validator.validate(tenantId, version.graph, { mode: 'strict' });
+    }
     const previewJobId = await this.resolveActivePreviewJobId(
       tenantId,
       routine,
