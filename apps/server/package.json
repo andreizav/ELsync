@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "elsync-mcp": "dist/mcp/stdio/main.js"
+  },
   "scripts": {
     "generate": "prisma generate",
-    "build": "prisma generate && rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "prisma generate && rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/mcp/stdio/main.js",
     "dev": "prisma generate && tsc -p tsconfig.build.json && (tsc -p tsconfig.build.json --watch --preserveWatchOutput & node --enable-source-maps --watch-path=dist --watch-path=../../packages/shared/dist dist/main.js)",
     "start": "node --enable-source-maps dist/main.js",
     "typecheck": "prisma generate && tsc -p tsconfig.json",

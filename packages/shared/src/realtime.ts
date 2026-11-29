@@ -3,6 +3,7 @@ import {
   AgentGatesResultSchema,
   AgentJobStatusSchema,
   AgentMessageSchema,
+  PreviewLifecycleStatusSchema,
   PublishStageSchema,
   UserInputRequestSchema,
 } from './agent.js';
@@ -69,6 +70,8 @@ export const RealtimeEventSchemas = {
     jobId: IdSchema,
     status: AgentJobStatusSchema,
     previewUrl: z.string().min(1).optional(),
+    previewStatus: PreviewLifecycleStatusSchema.optional(),
+    error: z.string().min(1).optional(),
   }),
   /** Стрим текста агента — чанками `kind: 'progress'`. */
   'agent.message': AgentMessageSchema,

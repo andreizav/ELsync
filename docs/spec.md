@@ -317,7 +317,7 @@ export interface ChatThread { id: string; tenantId: string; title: string; mode:
 export interface ChatMessage { id: string; tenantId: string; threadId: string; role: ChatRole; content: string /* markdown */; draftPrompt?: DraftPrompt; fileDiff?: WorktreeDiff; tokenUsageId?: string; createdAt: string } // draftPrompt/fileDiff/tokenUsageId — только у assistant
 ```
 Режимы:
-- **`CHAT_ONLY`** (по умолчанию, строго read-only): ответы на вопросы о проекте с доступом к контексту — дерево папок и рутин, графы, каталог элементов, определения настроек (без значений секретов), поиск опыта в Qdrant (tenant-фильтр принудительно). Ничего не пишет ни в БД (кроме сообщений и `TokenUsage`), ни в репозиторий. Генерирует выверенные промпты: `draftPrompt` в UI даёт две кнопки в 1 клик — «Протестировать в создании рутины» (мастер «+ Создать рутину», `CREATE_ROUTINE`, поля переносятся в `AgentPrompt`) и «Создать элемент по промпту» («+ Добавить элемент», `CREATE_ELEMENT`).
+- **`CHAT_ONLY`** (по умолчанию, строго read-only): ответы на вопросы о проекте с доступом к контексту — дерево папок и рутин, графы, каталог элементов, определения настроек (без значений секретов), поиск опыта в Qdrant (tenant-фильтр принудительно). Ничего не пишет ни в БД (кроме сообщений и `TokenUsage`), ни в репозиторий. Поддерживает как `target.type = 'provider'` (`LlmGateway`, синхронно), так и `target.type = 'cli'` (синхронный запуск CLI с `--permission-mode plan`, `--allowedTools Read,Glob,Grep`, без `Edit`/`Write`/`Bash`/`--mcp-config`; `cwd = ELSYNC_REPO_DIR` допустим исключительно в этом read-only режиме, `TokenUsage` пишется с `costSource = 'reported'` и `agentJobId = null`). Генерирует выверенные промпты: `draftPrompt` в UI даёт две кнопки в 1 клик — «Протестировать в создании рутины» (мастер «+ Создать рутину», `CREATE_ROUTINE`, поля переносятся в `AgentPrompt`) и «Создать элемент по промпту» («+ Добавить элемент», `CREATE_ELEMENT`).
 - **`FILE_WRITE`** (создание файлов): скиллы `.claude/skills/**`, `README.md`, документация `docs/**`, отчёты `reports/**`. Только через CLI-агента (`target.type = 'cli'`) в worktree: сообщение ставит или продолжает (`--resume`) задачу `AgentJob { kind: 'CHAT_FILE_WRITE' }` (`Worktree.kind = CHAT`, ветка `feat/chat-<slug>`). Path-allowlist задачи — ровно эти четыре пути (`CHAT_FILE_WRITE_PATH_ALLOWLIST`), код не меняется никогда; `.claude/skills/routines/**` сервер перегенерирует при публикации рутины, поэтому правки там недолговечны. Изменения приходят в чат сообщением с `fileDiff`; публикация в `main` — кнопкой в чате через `POST /agent-jobs/:id/publish` (гейты §10.6, подтверждение OWNER).
 - Внешний текст (содержимое файлов, сообщений) попадает в промпт только через `wrapExternalData()` (§13.4).
 
@@ -326,7 +326,7 @@ export interface ChatMessage { id: string; tenantId: string; threadId: string; r
 ## 4. Движок выполнения
 
 ### 4.1 Очередь
-- BullMQ, Redis. Очереди: `runs` (main), `runs:preview:<jobId>` (превью-инстансы), `agent-jobs`, `triggers:maintenance`.
+- BullMQ, Redis. Очереди: `runs` (main, префикс `elsync`), превью-инстансы используют ту же очередь `runs` с префиксом `preview:<jobId>` (Redis-ключи `preview:<jobId>:runs:*`), `agent-jobs`, `triggers:maintenance`.
 - Приоритеты (меньше = важнее): `manual = 1`, `alert_retry = 2`, `file_watch/drive_changes = 5`, `cron/calendar = 10`; рутина может сдвинуть ±2 полем `priority`.
 - Параллелизм: глобальный `ENGINE_CONCURRENCY` (default 4) запусков; на рутину `routine.concurrency` (default 1) — пересекающиеся запуски ждут в очереди (BullMQ group/ключ блокировки в Redis `lock:routine:<id>`).
 - Внутри запуска items обрабатываются с параллелизмом `ITEM_CONCURRENCY` (default 4), порядок шагов item — по топологической сортировке DAG.
@@ -591,7 +591,15 @@ model AgentJob {
   createdAt DateTime @default(now()) ; startedAt DateTime? ; finishedAt DateTime?
 }
 model AgentMessage { id String @id @default(uuid()) ; tenantId String ; jobId String ; nodeKey String? ; role String /* user|agent|system|tool */ ; kind String /* text|progress|diff|gate_result */ ; content Json ; createdAt DateTime @default(now()) }
-model UserInputRequest { id String @id @default(uuid()) ; tenantId String ; jobId String ; kind InputKind ; title String ; body String ; options Json? ; settingKey String? ; qrPayload String? ; status InputStatus @default(PENDING) ; answer Json? ; expiresAt DateTime? ; createdAt DateTime @default(now()) ; answeredAt DateTime? }
+model UserInputRequest { id String @id @default(uuid()) ; tenantId String ; jobId String ; kind InputKind ; title String ; body String ; options Json? /* Array<{id,label}> */ ; settingKey String? ; qrPayload String? ; status InputStatus @default(PENDING) ; answer Json? ; expiresAt DateTime? ; createdAt DateTime @default(now()) ; answeredAt DateTime? } // allowlist CONFIRM хранит кнопки в options и пути в body (DTO вычисляет details)
+// ── Токены доступа MCP (§10.3, аддитивная миграция T08b) ───────────────
+model McpAccessToken {
+  id String @id @default(uuid()) ; tenantId String ; kind McpTokenKind /* JOB | ELEMENT */
+  tokenHash String @unique ; last4 String? ; jobId String? ; elementKeys String[] @default([])
+  label String? ; createdByUserId String?
+  createdAt DateTime @default(now()) ; expiresAt DateTime? ; revokedAt DateTime? ; lastUsedAt DateTime?
+  @@index([tenantId]) @@index([jobId])
+}
 
 // ── Чат проекта (§3.7, аддитивная миграция T03) ───────────────────────
 model ChatThread {
@@ -752,6 +760,8 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 | `GET /user-input-requests?status=PENDING` | view | T08b | Открытые карточки запросов |
 | `POST /user-input-requests/:id/answer` | edit | T08b | `UserInputAnswer` |
 | `POST /user-input-requests/:id/secret` | admin | T08b | `{ value }` → шифруется (`SecretsService` из T03), возвращает `{ secretId, last4 }`; агент видит только `secret://<id>` |
+| `POST/GET /agent-jobs/:id/preview/*` | edit / view | T08b | `start`, `stop`, `restart`, `GET :id/preview` (`PreviewStatus`), `GET :id/preview/session` (выдача HttpOnly cookie `elsync_preview`) |
+| `GET /mcp-tokens` · `POST /mcp-tokens` · `DELETE /mcp-tokens/:id` | admin | T08b | Управление внешними токенами MCP (`kind = ELEMENT`); plaintext отдаётся один раз при создании |
 | **Чат проекта (§3.7)** | | | |
 | `GET /chat/threads` · `GET /chat/threads/:id` | view | T08a | Треды (свои для tenant), режим и модель |
 | `POST /chat/threads` · `PATCH /chat/threads/:id` · `DELETE /chat/threads/:id` | edit | T08a | `CreateChatThreadRequest` / `UpdateChatThreadRequest`: переключение модели (`target`) и режима; `FILE_WRITE` — только с CLI-целью |
@@ -850,7 +860,7 @@ claude -p "<prompt>"
 - Субагенты: Claude CLI сам решает делегировать подзадачи по `.claude/skills/core/delegation/SKILL.md` (например, вызов `gemini` CLI в plan/read-only режиме для черновиков i18n). Вызовы субагентов идут через MCP-инструмент `delegate` (а не прямой Bash), чтобы сервер учитывал токены и применял те же ограничения.
 
 ### 10.3 MCP-шлюз elsync (stdio-сервер внутри `apps/server`, `elsync-mcp` bin)
-Аутентифицируется по `ELSYNC_JOB_TOKEN` (одноразовый токен задачи), все вызовы привязаны к `jobId` и пишутся в `AuditLog`.
+Реализован самописным JSON-RPC 2.0 stdio-клиентом (newline-delimited, протокол `2025-06-18`, `apps/server/src/mcp/stdio/`) без внешних MCP-зависимостей (правило §4). Процесс `elsync-mcp` не имеет доступа к БД, Redis, `ELSYNC_MASTER_KEY` и секретам — он аутентифицируется Bearer-токеном (`ELSYNC_JOB_TOKEN` или `ELSYNC_MCP_TOKEN`) в серверных эндпоинтах `POST /api/v1/mcp/tools/list` и `POST /api/v1/mcp/tools/call` (long-poll без 300 с таймаута клиента). Токены хранятся в таблице `mcp_access_tokens` (SHA-256 `tokenHash`, `kind = JOB | ELEMENT`, `last4`, `elementKeys`, `expiresAt`, `revokedAt`, `lastUsedAt`); все вызовы привязаны к `jobId` (для `JOB`) и пишутся в `AuditLog`.
 
 | Инструмент | Вход | Поведение |
 |---|---|---|
@@ -862,10 +872,10 @@ claude -p "<prompt>"
 | `request_secret_value_for_test` | `{ secretRef, purpose }` | **Запрещён.** Значения секретов агенту не выдаются никогда; тесты элементов используют моки, живые прогоны — превью-инстанс, который сам расшифровывает |
 | `run_preview` | `{ reprocess? }` | Запуск DEMO-прогона в превью, возвращает итог прогресса и ошибки |
 | `report_progress` | `{ stage, message }` | Лента UI |
-| `delegate` | `{ agent: 'gemini_cli'|'ollama', task, files? }` | Вызов субагента (read-only), учёт токенов |
+| `delegate` | `{ agent: 'gemini_cli'|'ollama', task, files? }` | Вызов субагента (read-only), учёт токенов (в Фазе 1 без настроенного read-only бинаря возвращает `DELEGATE_NOT_CONFIGURED`) |
 | `element__<key>` | `{ config, input }` (схема из `configSchema` + `inputSchema`) | Вызов опубликованного манипулятора с `exposure.mcp = true` через `ElementInvoker` (§3.2.1); результат — `ElementInvokeResponse` |
 
-Режим одного элемента: `elsync-mcp --element <key>` — отдельный изолированный stdio-сервер с единственным инструментом `element__<key>`, чтобы любой опубликованный манипулятор можно было подключить к внешним агентам (Claude Desktop/Code, Gemini CLI и др.). Аутентификация — токен доступа MCP, выпускаемый в Настройках (хранится хэшем, привязан к tenant и списку элементов; детали — T08b); вызов идёт в `POST /elements/:key/invoke` локального сервера, процесс MCP секретов и `ELSYNC_MASTER_KEY` не получает.
+Режим одного элемента: `elsync-mcp --element <key>` — отдельный изолированный stdio-сервер с единственным инструментом `element__<key>`, чтобы любой опубликованный манипулятор можно было подключить к внешним агентам (Claude Desktop/Code, Gemini CLI и др.). Аутентификация — токен доступа MCP (`kind = ELEMENT`, `ELSYNC_MCP_TOKEN`), выпускаемый в Настройках через `POST /api/v1/mcp-tokens` (хранится SHA-256 хэшем в `mcp_access_tokens`, привязан к tenant и `elementKeys`, plaintext отдаётся один раз); вызов идёт через `POST /api/v1/mcp/tools/call` → `ElementInvoker` локального сервера, процесс MCP секретов и `ELSYNC_MASTER_KEY` не получает.
 
 ### 10.4 WorktreeService
 - Пути: репозиторий — `ELSYNC_REPO_DIR` (рабочая копия `main`, из которой работает сервер); worktree — `ELSYNC_WORKTREES_DIR/<kind>-<slug>`.
@@ -877,15 +887,15 @@ claude -p "<prompt>"
 ### 10.5 Preview instance
 - Сборка: набор пакетов определяется по диффу worktree относительно `baseCommit` — `pnpm --filter "...[<baseCommit>]" build` (изменённые пакеты и зависящие от них). `apps/web` пересобирается с `--base-href /preview/<jobId>/` только если дифф затрагивает `apps/web/**` или его workspace-зависимости (`packages/shared/**`). Иначе превью работает headless: только API и воркер, без своей сборки web; DEMO-рутина открывается в основном UI (`/routines/<id>?stage=demo`), а её прогоны уходят в очередь превью.
 - Запуск: `node <wt>/apps/server/dist/main.js` с env `ELSYNC_MODE=preview`, `PREVIEW_JOB_ID`, `PORT` из пула `127.0.0.1:4100–4199`, `BULLMQ_PREFIX=preview:<jobId>`, те же `DATABASE_URL`/`REDIS_URL`/`QDRANT_URL`, тот же `ELSYNC_MASTER_KEY` (только в памяти процесса).
-- В режиме `preview` инстанс: не запускает триггеры и миграции; потребляет только очередь `runs:preview:<jobId>`; не принимает мутации, кроме запусков/подтверждений; отдаёт свою сборку web, только если она собиралась.
+- В режиме `preview` инстанс: не запускает триггеры и миграции; потребляет очередь BullMQ с именем `runs` и префиксом `preview:<jobId>` (Redis-ключи `preview:<jobId>:runs:*`); `PreviewModeGuard` разрешает `GET/HEAD/OPTIONS` и `POST` только для `routines/:id/runs`, `runs/:id/steps/:stepId/confirm`, `runs/:id/cancel` и `alerts/:id/actions` (`403 PREVIEW_MUTATION_FORBIDDEN` для прочих мутаций); отдаёт свою сборку web, только если она собиралась.
 - Проксирование идёт только через контейнер `server`. Превью-инстансы — дочерние процессы этого контейнера и слушают его loopback `127.0.0.1:<previewPort>`.
   ```
   браузер → web (nginx) location /preview/ → server:3000/preview/:jobId/* → прокси-модуль NestJS → 127.0.0.1:<previewPort>
   ```
   - nginx не знает портов превью: весь `/preview/` уходит на `server:3000` с заголовками `Upgrade`/`Connection` для WebSocket.
-  - Сервер перед проксированием находит активный `Worktree.previewPort` по `jobId` и проверяет токен превью в cookie (`HttpOnly`, `SameSite=Strict`, `Path=/preview/<jobId>/`). Без токена — 403.
+  - Сервер перед проксированием находит активный `Worktree.previewPort` по `jobId` и проверяет токен превью в cookie `elsync_preview` (`HttpOnly`, `SameSite=Strict`, `Path=/preview/<jobId>/`, выдаётся через `GET /api/v1/agent-jobs/:id/preview/session`, SHA-256 в Redis `preview:token:<jobId>`). Без токена — 403.
   - Порты пула `4100–4199` не публикуются ни на хост, ни в сеть docker.
-  - Реализация прокси — `http-proxy-middleware` или встроенный `node:http`; выбор с обоснованием в T08b.
+  - Реализация прокси (T08b): встроенный `node:http` (`PreviewProxyService` — HTTP + WebSocket `upgrade` socket piping) без добавления `http-proxy-middleware` (правило §4). При проксировании на `127.0.0.1:<previewPort>` префикс `/preview/<jobId>` срезается и выставляется заголовок `x-forwarded-prefix`.
 - Основной UI тоже показывает DEMO-рутину и прогоны из превью (события через Redis).
 - Health-check превью каждые 30 с; падение → `agent.job.status` с ошибкой и кнопкой «Перезапустить превью».
 - Ограничение Фазы 1: БД общая, поэтому в worktree запрещены миграции (гейт). Состояние элементов — в `ElementState` (JSON), настройки — через `SettingDefinition` (данные, а не схема).
@@ -1180,7 +1190,7 @@ Push локальных публикаций в GitHub — не выполняе
   REST-модули: `agent-jobs` — `diff`, `gates`, `publish`, `discard`, `nodes/:nodeId/approve`; `providers/:id/check`, `providers/:id/models`; `model-profiles`; `model-prices`; `usage/summary`; `chat` — треды и сообщения в режиме `CHAT_ONLY` через `LlmGateway` (§3.7).
   *Приёмка (временный git-репозиторий, job-фикстура со скриптовыми изменениями, без CLI):* worktree создаётся вне репо; изменение файла вне allowlist блокирует publish до CONFIRM; дифф с `sk-ant-…` блокирует publish; publish → merge-коммит в main, `SKILL.md` по шаблону, точки в Qdrant, worktree и ветка удалены; сломанная сборка после merge → revert-коммит + алерт; `LlmGateway` на моках HTTP: fallback при 429/5xx/refusal, usage записан, без цены `costUsd = null` и `costSource = 'unknown'`, с ценой — `computed`; `PUT /model-profiles` отклоняет modelId, которого нет в списке провайдера; `usage/summary` корректно группирует; чат `CHAT_ONLY` на моке провайдера: ответ сохранён с `tokenUsageId`, `draftPrompt` проходит `DraftPromptSchema`, внешние данные контекста обёрнуты `wrapExternalData`, в БД и репозитории ничего не меняется, кроме сообщений и `TokenUsage`; переключение `target` между провайдерами работает, `FILE_WRITE` с провайдером → 400; гейт allowlist для `CHAT_FILE_WRITE` пропускает `docs/**` и блокирует `apps/**`.
 
-- [ ] **T08b — Claude CLI, MCP-шлюз, карточки запросов, превью** (`feat/t08b-cli-mcp-preview`)
+- [x] **T08b — Claude CLI, MCP-шлюз, карточки запросов, превью** (`feat/t08b-cli-mcp-preview`)
   `CliAgentRunner` (stream-json, сессии `--resume`, таймауты, env-allowlist, `--model` только при явном выборе), MCP-шлюз (§10.3), поток `UserInputRequest`, `PreviewInstanceManager` (порт-пул, headless-режим без пересборки web, прокси `server:3000/preview/:jobId` → `127.0.0.1:<port>` с WebSocket, health), core-скиллы `.claude/skills/core/*`.
   Чат `FILE_WRITE`: задача `CHAT_FILE_WRITE` (worktree `CHAT`, allowlist §3.7, `fileDiff` в чат, публикация через `agent-jobs`), `CHAT_ONLY` с CLI-целью (read-only); `elsync-mcp --element <key>` (stdio, токен доступа, вызов `invoke`) и инструменты `element__<key>` общего шлюза; требование MCP-ready в `element-author/SKILL.md` (§10.9).
   REST-модули: `agent-jobs` — создание, статус, сообщения; `user-input-requests`; `cli-agents`; `chat/threads/:id/messages` в режиме `FILE_WRITE`.

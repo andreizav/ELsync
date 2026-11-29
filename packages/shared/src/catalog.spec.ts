@@ -249,6 +249,20 @@ describe('UserInputRequestSchema', () => {
       UserInputRequestSchema.safeParse({ ...base, kind: 'SECRET', settingKey: 'telegram.botToken' })
         .success,
     ).toBe(true);
+    expect(
+      UserInputRequestSchema.safeParse({
+        ...base,
+        kind: 'CONFIRM',
+        options: [
+          { id: 'confirm', label: 'Подтвердить' },
+          { id: 'reject', label: 'Отклонить' },
+        ],
+        details: {
+          pathsKey: 'apps/server/src/x.ts',
+          paths: ['apps/server/src/x.ts'],
+        },
+      }).success,
+    ).toBe(true);
   });
 });
 

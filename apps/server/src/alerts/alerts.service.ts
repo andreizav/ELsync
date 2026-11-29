@@ -181,7 +181,7 @@ export class AlertsService {
 
       const dto = toAlertDto(resolved, alertRow.run.origin);
       this.realtime.publish(tenantId, 'alert.updated', dto);
-      await this.queue.dispatchRoutine(tenantId, alertRow.routineId);
+      await this.queue.dispatchRoutine(tenantId, alertRow.routineId, alertRow.run.previewJobId);
       return dto;
     }
 
@@ -282,9 +282,9 @@ export class AlertsService {
         },
         { routineId: alertRow.routineId, runId: alertRow.runId },
       );
-      await this.queue.dispatchRoutine(tenantId, alertRow.routineId);
+      await this.queue.dispatchRoutine(tenantId, alertRow.routineId, alertRow.run.previewJobId);
     } else if (shouldDispatch) {
-      await this.queue.dispatchRoutine(tenantId, alertRow.routineId);
+      await this.queue.dispatchRoutine(tenantId, alertRow.routineId, alertRow.run.previewJobId);
     }
 
     return dto;

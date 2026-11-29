@@ -10,6 +10,7 @@ import {
   agentPathAllowlist,
   type AgentGatesResult,
   type AgentJobKind,
+  type AgentJobStatus,
   type AgentJobView,
   type AgentMessage,
   type DiffFile,
@@ -24,12 +25,18 @@ import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
-import type { Prisma, WorktreeKind } from '../generated/prisma/client.js';
+import type { Prisma, WorktreeKind, WorktreeStatus } from '../generated/prisma/client.js';
 import { MemoryService } from '../memory/memory.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { RoutinesService } from '../routines/routines.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
+import {
+  ALLOWLIST_CONFIRM_OPTIONS,
+  ALLOWLIST_CONFIRM_TITLE,
+  buildAllowlistConfirmBody,
+  extractAllowlistPathsFromBody,
+} from './allowlist-confirm.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -176,6 +183,9 @@ export class WorktreeService {
   private readonly logger = new Logger(WorktreeService.name);
   private readonly runner: WorktreeCommandRunner;
   private localGitChain: Promise<void> = Promise.resolve();
+  private readonly beforeCleanupListeners = new Set<
+    (tenantId: string, jobId: string) => Promise<void>
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -187,6 +197,18 @@ export class WorktreeService {
     @Optional() @Inject(WORKTREE_COMMAND_RUNNER) runner?: WorktreeCommandRunner | null,
   ) {
     this.runner = runner ?? createPnpmCommandRunner();
+  }
+
+  onBeforeWorktreeCleanup(listener: (tenantId: string, jobId: string) => Promise<void>): void {
+    this.beforeCleanupListeners.add(listener);
+  }
+
+  private async notifyBeforeWorktreeCleanup(tenantId: string, jobId: string): Promise<void> {
+    for (const listener of this.beforeCleanupListeners) {
+      await listener(tenantId, jobId).catch((err: unknown) => {
+        this.logger.warn(`Cleanup hook failed for job ${jobId}: ${describeError(err)}`);
+      });
+    }
   }
 
   private get repoDir(): string {
@@ -212,6 +234,8 @@ export class WorktreeService {
       slugHint?: string;
       cliAgentId?: string;
       actor?: AuditActor;
+      initialStatus?: AgentJobStatus;
+      initialWorktreeStatus?: WorktreeStatus;
     } = {},
   ): Promise<AgentJobView> {
     const prompt = AgentPromptSchema.parse(promptRaw);
@@ -269,6 +293,7 @@ export class WorktreeService {
     const wtPath = path.join(worktreesReal, `${branchPrefix}-${chosenSlug}`);
     const baseCommit = await this.git(repoReal, ['rev-parse', 'HEAD']);
     await this.git(repoReal, ['worktree', 'add', '-b', branch, wtPath, 'main']);
+    await this.ensureWorktreeGitExclude(wtPath, '.elsync/');
 
     const job = await this.prisma.$transaction(async (tx) => {
       const wt = await tx.worktree.create({
@@ -280,7 +305,7 @@ export class WorktreeService {
           path: wtPath,
           baseCommit,
           headCommit: baseCommit,
-          status: 'READY',
+          status: options.initialWorktreeStatus ?? 'READY',
           ...(prompt.routineId && { routineId: prompt.routineId }),
         },
       });
@@ -289,7 +314,7 @@ export class WorktreeService {
           tenantId,
           worktreeId: wt.id,
           kind: prompt.kind,
-          status: 'READY_FOR_REVIEW',
+          status: options.initialStatus ?? 'READY_FOR_REVIEW',
           prompt: prompt as unknown as Prisma.InputJsonValue,
           cliAgentId,
         },
@@ -553,6 +578,7 @@ export class WorktreeService {
   async discard(tenantId: string, jobId: string, actor: AuditActor): Promise<{ discarded: true }> {
     return this.withGitLock(async () => {
       const job = await this.loadJobWithWorktree(tenantId, jobId);
+      await this.notifyBeforeWorktreeCleanup(tenantId, job.id);
       const wt = job.worktree;
       if (wt) {
         const repoReal = await realpath(this.repoDir);
@@ -565,6 +591,10 @@ export class WorktreeService {
       await this.prisma.agentJob.update({
         where: { id: job.id },
         data: { status: 'DISCARDED', finishedAt: new Date() },
+      });
+      await this.prisma.mcpAccessToken.updateMany({
+        where: { tenantId, jobId: job.id, revokedAt: null },
+        data: { revokedAt: new Date() },
       });
       await this.audit.record({
         tenantId,
@@ -656,17 +686,14 @@ export class WorktreeService {
         wt.slug)
       : wt.slug;
 
+    const mergeType = prompt.kind === 'CHAT_FILE_WRITE' ? 'chat' : 'routine';
+    const mergeMessage = `feat(${mergeType}): ${routineName} [elsync-job:${job.id}]`;
+
     let mergeCommit: string;
     try {
       await this.git(repoReal, ['checkout', 'main']);
       try {
-        await this.git(repoReal, [
-          'merge',
-          '--no-ff',
-          wt.branch,
-          '-m',
-          `feat(routine): ${routineName} [elsync-job:${job.id}]`,
-        ]);
+        await this.git(repoReal, ['merge', '--no-ff', wt.branch, '-m', mergeMessage]);
       } catch {
         await this.git(repoReal, ['merge', '--abort']).catch(() => {});
         await this.git(wt.path, ['rebase', 'main']);
@@ -679,13 +706,7 @@ export class WorktreeService {
         ) {
           throw new Error('Гейты после rebase не пройдены');
         }
-        await this.git(repoReal, [
-          'merge',
-          '--no-ff',
-          wt.branch,
-          '-m',
-          `feat(routine): ${routineName} [elsync-job:${job.id}]`,
-        ]);
+        await this.git(repoReal, ['merge', '--no-ff', wt.branch, '-m', mergeMessage]);
       }
       mergeCommit = await this.git(repoReal, ['rev-parse', 'HEAD']);
       emitStage('merge', true, mergeCommit);
@@ -862,6 +883,8 @@ export class WorktreeService {
 
     await this.indexExperienceOnPublish(tenantId, job.id, wt, prompt.text, routineId ?? undefined);
     emitStage('index', true);
+
+    await this.notifyBeforeWorktreeCleanup(tenantId, job.id);
 
     this.realtime.publish(tenantId, 'server.restarting', { reason: 'publish', etaSec: 5 });
     emitStage('restart', true);
@@ -1117,25 +1140,39 @@ export class WorktreeService {
 
     const confirmed = existing.find((r) => {
       if (r.status !== 'ANSWERED') return false;
-      const ans = r.answer as { confirmed?: boolean } | null;
-      const opts = r.options as { pathsKey?: string } | null;
-      return ans?.confirmed === true && (!opts?.pathsKey || opts.pathsKey === sortedKey);
+      const extracted = extractAllowlistPathsFromBody(r.body);
+      if (!extracted || [...extracted].sort().join(',') !== sortedKey) return false;
+      const ans = r.answer as { confirmed?: boolean; choiceIds?: unknown } | null;
+      if (ans?.confirmed === true) return true;
+      if (ans?.confirmed === false) return false;
+      return Array.isArray(ans?.choiceIds) && ans.choiceIds.includes('confirm');
     });
     if (confirmed) return [];
 
-    const hasPending = existing.some((r) => r.status === 'PENDING');
+    const hasPending = existing.some((r) => {
+      if (r.status !== 'PENDING') return false;
+      const extracted = extractAllowlistPathsFromBody(r.body);
+      return extracted !== null && [...extracted].sort().join(',') === sortedKey;
+    });
     if (!hasPending) {
+      const stalePendingIds = existing
+        .filter((r) => r.status === 'PENDING' && extractAllowlistPathsFromBody(r.body) !== null)
+        .map((r) => r.id);
+      if (stalePendingIds.length > 0) {
+        await this.prisma.userInputRequest.updateMany({
+          where: { id: { in: stalePendingIds }, tenantId, status: 'PENDING' },
+          data: { status: 'CANCELLED' },
+        });
+      }
+
       await this.prisma.userInputRequest.create({
         data: {
           tenantId,
           jobId,
           kind: 'CONFIRM',
-          title: 'Подтверждение изменений вне allowlist',
-          body: `Агент затронул файлы вне path-allowlist:\n${outsidePaths.map((p) => `- \`${p}\``).join('\n')}`,
-          options: {
-            pathsKey: sortedKey,
-            paths: [...outsidePaths],
-          } as unknown as Prisma.InputJsonValue,
+          title: ALLOWLIST_CONFIRM_TITLE,
+          body: buildAllowlistConfirmBody(outsidePaths),
+          options: ALLOWLIST_CONFIRM_OPTIONS as unknown as Prisma.InputJsonValue,
           status: 'PENDING',
         },
       });
@@ -1218,7 +1255,20 @@ export class WorktreeService {
     };
   }
 
+  /** Добавляет шаблон (например `.elsync/`) в git `info/exclude`, чтобы служебные файлы не попали в diff и коммиты. */
+  async ensureWorktreeGitExclude(wtPath: string, pattern: string): Promise<void> {
+    const excludeRaw = await this.git(wtPath, ['rev-parse', '--git-path', 'info/exclude']);
+    const excludePath = path.resolve(wtPath, excludeRaw);
+    await mkdir(path.dirname(excludePath), { recursive: true });
+    const existing = await readFile(excludePath, 'utf8').catch(() => '');
+    const lines = existing.split(/\r?\n/).map((l) => l.trim());
+    if (lines.includes(pattern)) return;
+    const prefix = existing.length === 0 || existing.endsWith('\n') ? '' : '\n';
+    await writeFile(excludePath, `${existing}${prefix}${pattern}\n`, 'utf8');
+  }
+
   private async commitDirtyWorktreeChanges(wtPath: string, message: string): Promise<void> {
+    await this.ensureWorktreeGitExclude(wtPath, '.elsync/');
     const status = await this.git(wtPath, ['status', '--porcelain']);
     if (!status.trim()) return;
     await this.git(wtPath, ['add', '-A']);

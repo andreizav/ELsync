@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
-import { SettingKeySchema } from './settings.js';
+import { SecretInputSchema, SecretMetaSchema, SettingKeySchema } from './settings.js';
 
 export const AgentJobKindSchema = z.enum([
   'CREATE_ROUTINE',
@@ -129,6 +129,13 @@ export type UserInputKind = z.infer<typeof UserInputKindSchema>;
 
 export const UserInputStatusSchema = z.enum(['PENDING', 'ANSWERED', 'CANCELLED', 'EXPIRED']);
 
+/** Детали карточки CONFIRM для подтверждения изменений вне path-allowlist (§10.6). */
+export const UserInputAllowlistDetailsSchema = z.strictObject({
+  pathsKey: z.string().min(1),
+  paths: z.array(z.string().min(1)).min(1),
+});
+export type UserInputAllowlistDetails = z.infer<typeof UserInputAllowlistDetailsSchema>;
+
 /** Интерактивная карточка запроса агента к пользователю. */
 export const UserInputRequestSchema = z
   .strictObject({
@@ -141,6 +148,7 @@ export const UserInputRequestSchema = z
     options: z
       .array(z.strictObject({ id: z.string().min(1), label: z.string().min(1) }))
       .optional(),
+    details: UserInputAllowlistDetailsSchema.optional(),
     settingKey: SettingKeySchema.optional(),
     qrPayload: z.string().min(1).optional(),
     status: UserInputStatusSchema,
@@ -175,6 +183,23 @@ export const UserInputAnswerSchema = z.strictObject({
     .optional(),
 });
 export type UserInputAnswer = z.infer<typeof UserInputAnswerSchema>;
+
+export const UserInputRequestsQuerySchema = z.strictObject({
+  status: UserInputStatusSchema.optional(),
+  jobId: IdSchema.optional(),
+});
+export type UserInputRequestsQuery = z.infer<typeof UserInputRequestsQuerySchema>;
+
+export const AnswerUserInputSecretRequestSchema = z.strictObject({
+  value: SecretInputSchema,
+});
+export type AnswerUserInputSecretRequest = z.infer<typeof AnswerUserInputSecretRequestSchema>;
+
+export const AnswerUserInputSecretResponseSchema = z.strictObject({
+  secretId: IdSchema,
+  last4: z.string().length(4).nullable(),
+});
+export type AnswerUserInputSecretResponse = z.infer<typeof AnswerUserInputSecretResponseSchema>;
 
 /** Сообщение ленты агентской задачи (`agent.message`). `nodeId` — чат конкретного элемента. */
 export const AgentMessageSchema = z.strictObject({
@@ -272,3 +297,79 @@ export const PublishAgentJobResponseSchema = z.strictObject({
   skillPath: z.string().optional(),
 });
 export type PublishAgentJobResponse = z.infer<typeof PublishAgentJobResponseSchema>;
+
+// ── REST запросы задач, CLI-агенты и превью (T08b) ──────────────────
+
+export const CreateAgentJobRequestSchema = AgentPromptSchema;
+export type CreateAgentJobRequest = z.infer<typeof CreateAgentJobRequestSchema>;
+
+export const PostAgentMessageRequestSchema = z.strictObject({
+  text: z.string().trim().min(1).max(20_000),
+  nodeId: IdSchema.optional(),
+  inputMode: InputModeSchema.default('text'),
+});
+export type PostAgentMessageRequest = z.infer<typeof PostAgentMessageRequestSchema>;
+
+/** Тип CLI-агента (≡ Prisma `CliAgentType`). */
+export const CliAgentTypeSchema = z.enum(['CLAUDE_CLI', 'GEMINI_CLI']);
+export type CliAgentType = z.infer<typeof CliAgentTypeSchema>;
+
+export const CliAuthModeSchema = z.enum(['api_key', 'subscription_login']);
+export type CliAuthMode = z.infer<typeof CliAuthModeSchema>;
+
+export const CliAgentViewSchema = z.strictObject({
+  id: IdSchema,
+  tenantId: TenantIdSchema,
+  type: CliAgentTypeSchema,
+  binPath: z.string().min(1),
+  version: z.string().nullable(),
+  isDefault: z.boolean(),
+  authMode: CliAuthModeSchema,
+  secretId: IdSchema.nullable(),
+  secret: SecretMetaSchema.nullable().optional(),
+  lastCheckAt: IsoDateTimeSchema.nullable(),
+  lastCheckOk: z.boolean().nullable(),
+  lastCheckOutput: z.string().nullable(),
+});
+export type CliAgentView = z.infer<typeof CliAgentViewSchema>;
+
+export const CliAgentCheckResultSchema = z.strictObject({
+  ok: z.boolean(),
+  checkedAt: IsoDateTimeSchema,
+  version: z.string().nullable(),
+  output: z.string().nullable(),
+  agent: CliAgentViewSchema,
+});
+export type CliAgentCheckResult = z.infer<typeof CliAgentCheckResultSchema>;
+
+export const PatchCliAgentRequestSchema = z
+  .strictObject({
+    isDefault: z.boolean().optional(),
+    binPath: z.string().trim().min(1).max(1024).optional(),
+    authMode: CliAuthModeSchema.optional(),
+    secretId: IdSchema.nullable().optional(),
+  })
+  .refine((patch) => Object.values(patch).some((v) => v !== undefined), {
+    message: 'нужно хотя бы одно поле',
+  });
+export type PatchCliAgentRequest = z.infer<typeof PatchCliAgentRequestSchema>;
+
+export const PreviewLifecycleStatusSchema = z.enum([
+  'stopped',
+  'building',
+  'starting',
+  'running',
+  'failed',
+]);
+export type PreviewLifecycleStatus = z.infer<typeof PreviewLifecycleStatusSchema>;
+
+export const PreviewStatusSchema = z.strictObject({
+  jobId: IdSchema,
+  status: PreviewLifecycleStatusSchema,
+  port: z.int().min(1).max(65535).nullable(),
+  url: z.string().min(1).nullable(),
+  hasWebBuild: z.boolean(),
+  lastHealthCheckAt: IsoDateTimeSchema.nullable(),
+  error: z.string().nullable(),
+});
+export type PreviewStatus = z.infer<typeof PreviewStatusSchema>;

@@ -30,7 +30,7 @@ import { AppModule } from '../src/app/app.module.js';
 import { configureApp } from '../src/app/configure-app.js';
 import { INBOX_FOLDER_ID, LOCAL_TENANT_ID } from '../src/database/seed-database.js';
 import { PrismaService } from '../src/database/prisma.service.js';
-import type { Prisma } from '../src/generated/prisma/client.js';
+import { Prisma } from '../src/generated/prisma/client.js';
 import { EMBEDDING_DIM, MemoryService } from '../src/memory/memory.service.js';
 import { LLM_HTTP_FETCH, LlmGatewayService } from '../src/usage/llm-gateway.service.js';
 import {
@@ -164,6 +164,10 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
       await prisma?.agentJob.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.worktree.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.tokenUsage.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.modelProfile.updateMany({
+        where: { tenantId: LOCAL_TENANT_ID, purpose: 'element_runtime' },
+        data: { primary: Prisma.JsonNull, fallbacks: [] },
+      });
       await prisma?.modelPrice.deleteMany({});
       await prisma?.run.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });

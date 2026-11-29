@@ -115,11 +115,11 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    if (process.env['ELSYNC_MODE'] === 'preview') return;
+
     this.routines.onRoutineLifecycleChanged((tenantId, routineId) =>
       this.syncRoutineTriggers(tenantId, routineId),
     );
-
-    if (process.env['ELSYNC_MODE'] === 'preview') return;
 
     if (this.redis.isConfigured) {
       const qConn = this.redis.createConnection();

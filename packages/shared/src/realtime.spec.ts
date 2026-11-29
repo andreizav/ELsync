@@ -98,6 +98,17 @@ describe('RealtimeEvents', () => {
     expect(RealtimeEventSchemas['usage.updated'].safeParse(data).success).toBe(true);
   });
 
+  it('agent.job.status допускает previewUrl, previewStatus и error', () => {
+    const ok = RealtimeEventSchemas['agent.job.status'].safeParse({
+      jobId: RUN_ID,
+      status: 'READY_FOR_REVIEW',
+      previewUrl: `/preview/${RUN_ID}/`,
+      previewStatus: 'failed',
+      error: 'Preview health check failed',
+    });
+    expect(ok.success).toBe(true);
+  });
+
   it('подписка только на комнаты routine/run/job/chat с UUID', () => {
     const { subscribe } = RealtimeClientEventSchemas;
     expect(subscribe.safeParse({ room: `run:${RUN_ID}` }).success).toBe(true);
