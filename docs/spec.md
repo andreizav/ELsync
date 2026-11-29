@@ -169,7 +169,7 @@ export interface ElementManifest {
 
 export interface ElementContext {
   origin: OriginContext;
-  node: { id: string; config: unknown; contextMode: ContextMode; preserveIncomingKind: boolean };
+  node: { id: string /* nodeKey */; routineId: string; config: unknown; contextMode: ContextMode; preserveIncomingKind: boolean };
   secrets: { get(ref: string): Promise<string> };      // только серверная сторона, значение не логируется
   artifacts: { write(name: string, data: Buffer | NodeJS.ReadableStream, mime: string): Promise<FileRef>; read(ref: FileRef): NodeJS.ReadableStream };
   ledger: { expectWrite(absPathOrRemoteId: string, sha256: string): Promise<void> }; // анти-петля
@@ -222,6 +222,9 @@ export interface Routine {
 export type RunStatus = 'QUEUED' | 'RUNNING' | 'AWAITING_CONFIRM' | 'PAUSED_ALERT' | 'SUCCEEDED' | 'PARTIAL' | 'FAILED' | 'ABORTED';
 export type StepStatus = 'PENDING' | 'RUNNING' | 'AWAITING_CONFIRM' | 'SUCCEEDED' | 'SKIPPED' | 'FAILED';
 export interface RunProgress { runId: string; status: RunStatus; itemsTotal: number | null; itemsDone: number; itemsFailed: number; perNode: Record<string, { done: number; failed: number }> }
+
+// Идентификаторы: во всех контрактах, REST и WS `nodeId` ≡ `GraphNode.id` ≡ `NodeInstance.nodeKey` (стабилен между версиями);
+// `TriggerSpec.id` ≡ `Trigger.triggerKey`. Суррогатные `NodeInstance.id` / `Trigger.id` наружу не отдаются (§6.1).
 
 export interface RoutineExport { format: 'elsync.routine'; formatVersion: 1; exportedAt: string; routine: Pick<Routine,'name'|'slug'|'description'|'executionMode'|'concurrency'|'priority'>; graph: RoutineGraph; elements: Array<{ key: string; version: string }> } // без секретов
 ```
@@ -327,7 +330,7 @@ QUEUED → RUNNING → (AWAITING_CONFIRM ⇄ RUNNING)* → SUCCEEDED | PARTIAL |
 ```
 normalizedPathOrId = local: realpath в NFC, lower-case на case-insensitive ФС; gdrive: "gdrive:" + fileId
 contentSha256      = SHA-256 содержимого (для Drive — md5Checksum недостаточно; берём sha256Checksum, если API отдаёт, иначе считаем при скачивании)
-sourceOrRunMarker  = nodeInstanceId источника (обычный режим) | runId (принудительная переобработка, флаг reprocess=true)
+sourceOrRunMarker  = "<routineId>:<nodeKey>" источника (обычный режим; стабилен между версиями, поэтому публикация v2 не вызывает переобработку) | runId (принудительная переобработка, флаг reprocess=true)
 dedupKey           = SHA-256(normalizedPathOrId + "|" + contentSha256 + "|" + sourceOrRunMarker)
 ```
 Уникальность `(tenantId, namespace, dedupKey)` в таблице `dedup_entries`; запись создаётся при постановке item (`status = IN_PROGRESS`), финализируется при успехе (`DONE`); упавшие items (`FAILED`) не блокируют повтор.
@@ -405,19 +408,24 @@ model RoutineVersion {
   createdBy String ; createdAt DateTime @default(now())
   @@unique([routineId, version])
 }
-model NodeInstance {                        // нормализованная проекция graph.nodes (для FK, прогресса, чата)
-  id String @id ; tenantId String ; routineVersionId String ; elementDefinitionId String
+model NodeInstance {                        // проекция graph.nodes одной версии (FK, прогресс, чат)
+  id String @id @default(uuid())            // суррогатный ключ строки; наружу не отдаётся
+  tenantId String ; routineId String ; routineVersionId String ; elementDefinitionId String
+  nodeKey String                            // = GraphNode.id, стабилен между версиями рутины (§6.1)
   label String ; config Json ; contextMode ContextMode @default(result_only)
   preserveIncomingKind Boolean @default(true)
   status Lifecycle ; approvedAt DateTime?
   positionX Float ; positionY Float
-  @@unique([routineVersionId, id])
+  @@unique([routineVersionId, nodeKey]) @@index([routineId, nodeKey])
 }
-model Edge { id String @id @default(uuid()) ; tenantId String ; routineVersionId String ; fromNodeId String ; toNodeId String ; fromPort String? ; toPort String? }
+model Edge { id String @id @default(uuid()) ; tenantId String ; routineVersionId String ; fromNodeKey String ; toNodeKey String ; fromPort String? ; toPort String? }
 model Trigger {
   id String @id @default(uuid()) ; tenantId String ; routineId String ; routineVersionId String
-  type TriggerType ; enabled Boolean @default(true) ; sourceNodeId String? ; config Json
+  triggerKey String                         // = TriggerSpec.id, стабилен между версиями
+  type TriggerType ; enabled Boolean @default(true) ; sourceNodeKey String? ; config Json
   cursor Json?                              // drive startPageToken, последний обработанный mtime и т.п.
+  cursorFingerprint String?                 // SHA-256 полей, идентифицирующих источник (folderId/path/glob) — условие переноса cursor (§6.1)
+  @@unique([routineVersionId, triggerKey])
 }
 model ElementDefinition {
   id String @id @default(uuid()) ; tenantId String
@@ -429,7 +437,13 @@ model ElementDefinition {
   createdAt DateTime @default(now())
   @@unique([tenantId, key, version])
 }
-model ElementState { id String @id @default(uuid()) ; tenantId String ; nodeInstanceId String ; key String ; value Json ; updatedAt DateTime @updatedAt ; @@unique([nodeInstanceId, key]) } // персистентное состояние узла
+model ElementState {                        // персистентное состояние узла; не зависит от версии рутины (§6.1)
+  id String @id @default(uuid()) ; tenantId String
+  routineId String ; nodeKey String
+  scope String @default("main")             // 'main' | 'preview:<jobId>'
+  key String ; value Json ; updatedAt DateTime @updatedAt
+  @@unique([routineId, nodeKey, scope, key])
+}
 
 // ── Запуски ─────────────────────────────────────────────────────────
 model Run {
@@ -444,7 +458,8 @@ model Run {
 }
 model RunItem { id String @id @default(uuid()) ; tenantId String ; runId String ; itemKey String ; label String ; status StepStatus ; @@unique([runId, itemKey]) }
 model RunStep {
-  id String @id @default(uuid()) ; tenantId String ; runId String ; runItemId String ; nodeInstanceId String
+  id String @id @default(uuid()) ; tenantId String ; runId String ; runItemId String
+  nodeInstanceId String ; nodeKey String   // точная версия узла + стабильный ключ для агрегатов
   status StepStatus ; attempt Int @default(0)
   inputSnapshotId String? ; outputSnapshotId String?
   error Json? ; startedAt DateTime? ; finishedAt DateTime? ; durationMs Int?
@@ -487,14 +502,21 @@ model ModelPrice { id String @id @default(uuid()) ; provider ProviderType ; mode
 model TokenUsage {
   id String @id @default(uuid()) ; tenantId String
   provider ProviderType ; modelId String ; source String     // 'api' | 'claude_cli' | 'gemini_cli' | 'ollama'
-  routineId String? ; runId String? ; agentJobId String? ; nodeInstanceId String?
+  routineId String? ; runId String? ; agentJobId String? ; nodeKey String?
   inputTokens Int ; outputTokens Int ; cacheReadTokens Int @default(0) ; cacheWriteTokens Int @default(0)
-  costUsd Decimal ; costSource String       // 'reported' (CLI total_cost_usd) | 'computed' (ModelPrice)
+  costUsd Decimal? ; costSource String      // 'reported' (CLI total_cost_usd) | 'computed' (ModelPrice) | 'unknown' (цена не задана → costUsd = null)
   at DateTime @default(now())
   @@index([tenantId, at]) @@index([routineId, at])
 }
 model CliAgent { id String @id @default(uuid()) ; tenantId String ; type CliAgentType ; binPath String ; version String? ; isDefault Boolean @default(false) ; authMode String /* 'api_key' | 'subscription_login' */ ; secretId String? ; lastCheckAt DateTime? ; lastCheckOk Boolean? ; lastCheckOutput String? }
-model OAuthConnection { id String @id @default(uuid()) ; tenantId String ; provider String /* 'google' */ ; accountEmail String ; scopes String[] ; refreshSecretId String ; createdAt DateTime @default(now()) ; @@unique([tenantId, provider, accountEmail]) }
+model OAuthConnection {
+  id String @id @default(uuid()) ; tenantId String ; provider String /* 'google' */ ; accountEmail String
+  scopes String[]                           // фактически выданные скоупы (из ответа token endpoint)
+  refreshSecretId String
+  scopeUpgrades Json @default("[]")         // [{ scope, reason, requestedAt, approvedByUserId, approvedAt, grantedAt? }] — инкрементальный дозапрос (§13.5)
+  createdAt DateTime @default(now())
+  @@unique([tenantId, provider, accountEmail])
+}
 
 // ── Агенты и worktree ───────────────────────────────────────────────
 model Worktree {
@@ -509,11 +531,11 @@ model AgentJob {
   id String @id @default(uuid()) ; tenantId String ; worktreeId String?
   kind String ; status AgentJobStatus ; prompt Json  /* AgentPrompt */
   cliAgentId String ; cliSessionId String?           // для --resume
-  nodeId String?                                     // чат конкретного элемента
+  nodeKey String?                                    // чат конкретного элемента
   summary String? ; error Json?
   createdAt DateTime @default(now()) ; startedAt DateTime? ; finishedAt DateTime?
 }
-model AgentMessage { id String @id @default(uuid()) ; tenantId String ; jobId String ; nodeId String? ; role String /* user|agent|system|tool */ ; kind String /* text|progress|diff|gate_result */ ; content Json ; createdAt DateTime @default(now()) }
+model AgentMessage { id String @id @default(uuid()) ; tenantId String ; jobId String ; nodeKey String? ; role String /* user|agent|system|tool */ ; kind String /* text|progress|diff|gate_result */ ; content Json ; createdAt DateTime @default(now()) }
 model UserInputRequest { id String @id @default(uuid()) ; tenantId String ; jobId String ; kind InputKind ; title String ; body String ; options Json? ; settingKey String? ; qrPayload String? ; status InputStatus @default(PENDING) ; answer Json? ; expiresAt DateTime? ; createdAt DateTime @default(now()) ; answeredAt DateTime? }
 
 // ── Устройства и аудит ──────────────────────────────────────────────
@@ -521,9 +543,23 @@ model Device { id String @id @default(uuid()) ; tenantId String ; name String ; 
 model AuditLog { id String @id @default(uuid()) ; tenantId String ; actorUserId String? ; actorAgentJobId String? ; action String ; target String ; details Json ; at DateTime @default(now()) }
 ```
 
-Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `Device{ category: SERVER, name: hostname }`; папка «Входящие»; встроенные `ElementDefinition` (§10.7); `SettingDefinition` из `config/settings/definitions/*.json`; `ModelPrice` (§11.3); `ModelProfile` по умолчанию.
+Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `Device{ category: SERVER, name: hostname }`; папка «Входящие»; встроенные `ElementDefinition` (§10.7); `SettingDefinition` из `config/settings/definitions/*.json`; `ModelProfile` по назначениям — с пустыми `primary`/`fallbacks`. Конкретные modelId и `ModelPrice` не сидируются (§11.2–11.3).
 
 Правила миграций: только аддитивные в Фазе 1; агентские worktree миграции не создают (гейт).
+
+### 6.1 Версии рутины: узлы, состояние, курсоры триггеров
+1. **`nodeKey`.** `GraphNode.id` генерируется при создании узла (uuid v7) и не меняется при правке `config`, `label` или позиции. Удалить узел и добавить заново = новый ключ и новое состояние.
+2. **Строки на версию.** Каждая `RoutineVersion` получает свои строки `NodeInstance`, `Edge`, `Trigger` с суррогатными `id` и теми же `nodeKey`/`triggerKey`. Поэтому сохранение v2 не конфликтует с v1. `RunStep` хранит и `nodeInstanceId` (точная версия), и `nodeKey` (агрегаты по узлу через версии).
+3. **`ElementState`** привязан к `(routineId, nodeKey, scope)` и переживает публикацию новых версий.
+   - Превью пишет только в `scope = 'preview:<jobId>'`. При первом чтении ключа значение копируется из `main` (copy-on-read).
+   - При публикации и при отмене DEMO превью-состояние удаляется; опубликованная версия продолжает с `main`-состоянием.
+   - Если у того же `nodeKey` сменился `elementKey` или мажорная версия элемента, `main`-состояние узла сбрасывается при публикации с записью в `AuditLog`.
+4. **Перенос `Trigger.cursor` при публикации** выполняется в одной транзакции со сменой `Routine.publishedVersionId`:
+   - Для каждого триггера новой версии берётся триггер предыдущей опубликованной версии с тем же `triggerKey`.
+   - `cursor` копируется, если совпадают `type`, `sourceNodeKey` и `cursorFingerprint`.
+   - Иначе `cursor = null` и триггер инициализируется заново: DRIVE_CHANGES получает новый `startPageToken`, FILE_WATCH стартует с `ignoreInitial`. Уже обработанные файлы не повторяются благодаря дедупу по `routineId:nodeKey` (§5.3).
+   - Триггеры старой версии выключаются в той же транзакции. Поллер читает `cursor` только у включённого триггера, поэтому на стыке версий нет двойной обработки.
+5. **DEMO не трогает курсоры** опубликованных триггеров: превью-инстанс триггеры не запускает (§10.5).
 
 ---
 
@@ -563,64 +599,97 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 
 ## 8. REST API
 
-База: `/api/v1`. JSON, ошибки — `{ error: { code, message, details? } }`. Все эндпоинты под `AuthGuard` + `UserRoleGuard`; в таблице — минимальная роль. Валидация — Zod-схемы из `@elsync/shared`.
+База: `/api/v1`. JSON, ошибки — `{ error: { code, message, details? } }`. Валидация — Zod-схемы из `@elsync/shared`.
 
-| Метод и путь | Роль | Назначение |
+### 8.1 Роли и действия
+Это два независимых понятия:
+- **`Role`** (`User.role`) — кто пользователь: `OWNER`, `ADMIN`, `CONSOLE_RESTRICTED`, `CHILD_SOURCE_ONLY`.
+- **Действие** (`AccessGrant.actions`) — что разрешено над объектом `scope` (`routine:<id>`, `folder:<id>`, `device:<id>`, `*`).
+
+Эндпоинт объявляет требуемое действие декоратором `@RequireAction('<action>')`. `UserRoleGuard` вычисляет эффективные действия как `roleDefaults(role)` плюс действия из `AccessGrant`, чей `scope` совпадает с объектом запроса или равен `*`. Эндпоинты с пометкой `admin*` дополнительно требуют `Role = OWNER` (`@RequireOwner()`).
+
+| Действие | Что разрешает |
+|---|---|
+| `view` | Чтение дерева, рутин, запусков, алертов, каталога, статистики |
+| `run` | Запуск и отмена, step_confirm, кнопки алертов, голосовой ввод |
+| `edit` | Папки, рутины, графы, импорт, создание агентских задач, чат с агентом, ответы на карточки |
+| `approve` | Кнопка Done по узлам DEMO |
+| `publish` | Публикация (merge в `main`) и отмена DEMO |
+| `admin` | Секреты, настройки, провайдеры, профили моделей, CLI-агенты, интеграции, устройства, браузер ФС |
+| `source_only` | Только передача данных в разрешённые источники (Фаза 3) |
+
+| Role | Действия по умолчанию (scope `*`) | Фаза 1 |
 |---|---|---|
-| `GET /health` | — | `{ status, version, gitCommit, components: { db, redis, qdrant, aiWorker, claudeCli } }` |
-| `GET /me` | any | Текущий пользователь и роль |
-| **Папки и рутины** | | |
-| `GET /folders/tree` | view | Дерево папок с рутинами (id, name, status, lastRun) |
-| `POST /folders` · `PATCH /folders/:id` · `DELETE /folders/:id` | ADMIN | CRUD (удаление только пустой папки) |
-| `GET /routines/:id` | view | Рутина + текущая (draft/published) версия графа |
-| `POST /routines` | ADMIN | Создать пустую DRAFT-рутину (ручной режим) |
-| `PATCH /routines/:id` | ADMIN | Имя, папка, executionMode, concurrency, priority |
-| `PUT /routines/:id/draft-graph` | ADMIN | Сохранить граф черновика (валидация DAG, configSchema, kinds) |
-| `GET /routines/:id/versions` · `GET /routines/:id/versions/:v` | view | История версий |
-| `GET /routines/:id/export` | view | `RoutineExport` JSON (без секретов) |
-| `POST /routines/import` | ADMIN | Импорт → новая DRAFT-рутина; отсутствующие элементы — в ответе `missingElements` |
-| `POST /routines/:id/archive` | ADMIN | Архивировать (триггеры выключаются) |
-| **Запуски** | | |
-| `POST /routines/:id/runs` | run | `{ target?: 'MAIN'|'PREVIEW', reprocess?: boolean }` → `Run` (DEMO-рутина → PREVIEW автоматически) |
-| `GET /runs?routineId=&status=&limit=` · `GET /runs/:id` | view | Список/детали с прогрессом |
-| `GET /runs/:id/steps?status=` | view | Шаги (пагинация) |
-| `POST /runs/:id/cancel` | run | Отмена |
-| `POST /runs/:id/steps/:stepId/confirm` | run | `{ decision: 'continue'|'skip'|'abort' }` (step_confirm) |
-| **Алерты** | | |
-| `GET /alerts?status=` · `GET /alerts/:id` | view | |
-| `POST /alerts/:id/actions` | run | `{ action: 'retry'|'skip_step'|'abort_run', patchConfig? }` |
-| `POST /alerts/:id/reply` | run | `{ text }` — Фаза 1: сохраняется; Фаза 2: ИИ-резолвер |
-| **Элементы** | | |
-| `GET /elements?kind=&status=` | view | Каталог (`ElementManifest` + статус) |
-| `GET /elements/:key/versions/:version` | view | Детали + configSchema |
-| **Агентские задачи** | | |
-| `POST /agent-jobs` | ADMIN | `AgentPrompt` → `AgentJob` (создаёт worktree; для CREATE_ROUTINE — ещё и DRAFT-рутину) |
-| `GET /agent-jobs/:id` · `GET /agent-jobs/:id/messages` | view | Статус, лента сообщений |
-| `POST /agent-jobs/:id/messages` | ADMIN | `{ text, nodeId?, inputMode }` — чат (с узлом — правка элемента), `--resume` сессии |
-| `POST /agent-jobs/:id/nodes/:nodeId/approve` | ADMIN | Кнопка Done для узла |
-| `GET /agent-jobs/:id/diff` | ADMIN | Сводка изменений ветки относительно `main` (файлы, +/−, нарушения allowlist) |
-| `POST /agent-jobs/:id/gates` | ADMIN | Прогнать гейты сейчас → результат в ленту |
-| `POST /agent-jobs/:id/publish` | OWNER | Опубликовать (требует: все узлы approved, гейты зелёные) |
-| `POST /agent-jobs/:id/discard` | OWNER | Отменить: остановить превью, удалить worktree и ветку (с подтверждением в UI) |
-| `GET /user-input-requests?status=PENDING` | view | Открытые карточки запросов |
-| `POST /user-input-requests/:id/answer` | ADMIN | `UserInputAnswer` |
-| `POST /user-input-requests/:id/secret` | ADMIN | `{ value }` → шифруется, возвращает `{ secretId, last4 }`; агент видит только `secret://<id>` |
-| **Настройки и провайдеры** | | |
-| `GET /settings/definitions` · `GET /settings/values` | view | Значения секретов маскируются (`••••last4`) |
-| `PUT /settings/values/:key` | ADMIN | Значение (секрет — шифруется) |
-| `GET/POST/PATCH/DELETE /providers` | ADMIN | ИИ-провайдеры; `POST /providers/:id/check` — проверка ключа (дешёвый запрос) |
-| `GET /providers/:id/models` | view | Список моделей провайдера (Anthropic Models API / Ollama `/api/tags` / Gemini models) |
-| `GET/PUT /model-profiles/:purpose` | ADMIN | Основная → fallback |
-| `GET /cli-agents` · `POST /cli-agents/:id/check` · `PATCH /cli-agents/:id` | ADMIN | Обнаружение, версия, тестовый запрос, выбор по умолчанию |
-| `GET /usage/summary?from=&to=&groupBy=provider|model|routine|day` | view | Агрегаты токенов и стоимости |
-| **Интеграции** | | |
-| `GET /integrations/google/auth-url` · `GET /integrations/google/callback` | OWNER | OAuth loopback (§13.5) |
-| `GET /integrations/google/accounts` · `DELETE /integrations/google/accounts/:id` | ADMIN | |
-| `GET /integrations/google/picker-config` | ADMIN | `{ clientId, appId, developerKey, oauthToken(short-lived) }` для Google Picker |
-| **STT и прочее** | | |
-| `POST /stt` | any | multipart `audio` (webm/opus, wav, ≤ 25 МБ, ≤ 10 мин) → `{ text, language, durationSec }` (прокси в ai-worker) |
-| `GET /devices` · `POST /devices` · `PATCH /devices/:id` | view/ADMIN | Реестр (Фаза 1 — минимально) |
-| `GET /fs/browse?deviceId=&path=` | ADMIN | Просмотр папок на сервере в пределах `ELSYNC_FS_ROOTS` (whitelist), для выбора источника |
+| `OWNER` | все, включая `admin*` | единственный пользователь (режим `LOCAL_OWNER`) |
+| `ADMIN` | `view run edit approve admin` (без `publish` и `admin*`) | роль есть в схеме, пользователей нет |
+| `CONSOLE_RESTRICTED` | нет; только явные `AccessGrant` (обычно `view run` на рутину или папку) | только в тестах guard |
+| `CHILD_SOURCE_ONLY` | нет; только `AccessGrant` с `source_only` | только в тестах guard |
+
+Без guard работает только `GET /health`. Остальные эндпоинты требуют аутентификации; «аутент.» в таблице означает «любой аутентифицированный пользователь без проверки действия».
+
+### 8.2 Эндпоинты
+Колонка «Тикет» фиксирует, в каком тикете §16 реализуется эндпоинт.
+
+| Метод и путь | Действие | Тикет | Назначение |
+|---|---|---|---|
+| `GET /health` | — | T01 | `{ status, version, gitCommit, publishing, components: { db, redis, qdrant, aiWorker, claudeCli } }`; компоненты добавляются в своих тикетах |
+| `GET /me` | аутент. | T03 | Текущий пользователь, роль, эффективные действия |
+| **Папки и рутины** | | | |
+| `GET /folders/tree` | view | T04 | Дерево папок с рутинами (id, name, status, lastRun) |
+| `POST /folders` · `PATCH /folders/:id` · `DELETE /folders/:id` | edit | T04 | CRUD (удаление только пустой папки) |
+| `GET /routines/:id` | view | T04 | Рутина + текущая (draft/published) версия графа |
+| `POST /routines` | edit | T04 | Создать пустую DRAFT-рутину (ручной режим) |
+| `PATCH /routines/:id` | edit | T04 | Имя, папка, executionMode, concurrency, priority |
+| `PUT /routines/:id/draft-graph` | edit | T04 | Сохранить граф черновика (валидация DAG, configSchema, kinds) |
+| `GET /routines/:id/versions` · `GET /routines/:id/versions/:v` | view | T04 | История версий |
+| `GET /routines/:id/export` | view | T04 | `RoutineExport` JSON (без секретов) |
+| `POST /routines/import` | edit | T04 | Импорт → новая DRAFT-рутина; отсутствующие элементы — в ответе `missingElements` |
+| `POST /routines/:id/archive` | edit | T04 | Архивировать (триггеры выключаются) |
+| **Запуски** | | | |
+| `POST /routines/:id/runs` | run | T04 | `{ target?: 'MAIN'|'PREVIEW', reprocess?: boolean }` → `Run` (DEMO-рутина → PREVIEW автоматически) |
+| `GET /runs?routineId=&status=&limit=` · `GET /runs/:id` | view | T04 | Список/детали с прогрессом |
+| `GET /runs/:id/steps?status=` | view | T04 | Шаги (пагинация) |
+| `POST /runs/:id/cancel` | run | T04 | Отмена |
+| `POST /runs/:id/steps/:stepId/confirm` | run | T04 | `{ decision: 'continue'|'skip'|'abort' }` (step_confirm) |
+| **Алерты** | | | |
+| `GET /alerts?status=` · `GET /alerts/:id` | view | T04 | |
+| `POST /alerts/:id/actions` | run | T04 | `{ action: 'retry'|'skip_step'|'abort_run', patchConfig? }` (`patchConfig` дополнительно требует `edit`) |
+| `POST /alerts/:id/reply` | run | T04 | `{ text }` — Фаза 1: сохраняется; Фаза 2: ИИ-резолвер |
+| **Элементы** | | | |
+| `GET /elements?kind=&status=` | view | T04 | Каталог (`ElementManifest` + статус) |
+| `GET /elements/:key/versions/:version` | view | T04 | Детали + configSchema |
+| **Агентские задачи** | | | |
+| `POST /agent-jobs` | edit | T08b | `AgentPrompt` → `AgentJob` (создаёт worktree; для CREATE_ROUTINE — ещё и DRAFT-рутину) |
+| `GET /agent-jobs/:id` · `GET /agent-jobs/:id/messages` | view | T08b | Статус, лента сообщений |
+| `POST /agent-jobs/:id/messages` | edit | T08b | `{ text, nodeId?, inputMode }` — чат (с узлом — правка элемента), `--resume` сессии |
+| `POST /agent-jobs/:id/nodes/:nodeId/approve` | approve | T08a | Кнопка Done для узла |
+| `GET /agent-jobs/:id/diff` | view | T08a | Сводка изменений ветки относительно `main` (файлы, +/−, нарушения allowlist) |
+| `POST /agent-jobs/:id/gates` | edit | T08a | Прогнать гейты сейчас → результат в ленту |
+| `POST /agent-jobs/:id/publish` | publish | T08a | Опубликовать (требует: все узлы approved, гейты зелёные) |
+| `POST /agent-jobs/:id/discard` | publish | T08a | Отменить: остановить превью, удалить worktree и ветку (с подтверждением в UI) |
+| `GET /user-input-requests?status=PENDING` | view | T08b | Открытые карточки запросов |
+| `POST /user-input-requests/:id/answer` | edit | T08b | `UserInputAnswer` |
+| `POST /user-input-requests/:id/secret` | admin | T08b | `{ value }` → шифруется (`SecretsService` из T03), возвращает `{ secretId, last4 }`; агент видит только `secret://<id>` |
+| **Настройки, провайдеры, модели, учёт** | | | |
+| `GET /settings/definitions` · `GET /settings/values` | view | T03 | Значения секретов маскируются (`••••last4`) |
+| `PUT /settings/values/:key` | admin | T03 | Значение (секрет — шифруется) |
+| `GET /providers` · `POST` · `PATCH /providers/:id` · `DELETE /providers/:id` | admin | T03 | CRUD ИИ-провайдеров, ключ хранится как `Secret` |
+| `POST /providers/:id/check` | admin | T08a | Проверка ключа дешёвым запросом через адаптер `LlmGateway` |
+| `GET /providers/:id/models` | view | T08a | Список моделей провайдера: Anthropic Models API, Ollama `/api/tags`, список адаптера Gemini |
+| `GET /model-profiles` · `PUT /model-profiles/:purpose` | view / admin | T08a | Основная → fallback; modelId принимается только из списка провайдера (§11.2) |
+| `GET /model-prices` · `PUT /model-prices/:provider/:modelId` | view / admin | T08a | Цены моделей, вводятся вручную (§11.3) |
+| `GET /usage/summary?from=&to=&groupBy=provider|model|routine|day` | view | T08a | Агрегаты токенов и стоимости |
+| `GET /cli-agents` · `POST /cli-agents/:id/check` · `PATCH /cli-agents/:id` | admin | T08b | Обнаружение, версия, тестовый запрос, выбор по умолчанию |
+| **Интеграции** | | | |
+| `GET /integrations/google/auth-url` · `GET /integrations/google/callback` | admin* | T06 | OAuth loopback (§13.5) |
+| `GET /integrations/google/accounts` · `DELETE /integrations/google/accounts/:id` | admin | T06 | |
+| `POST /integrations/google/accounts/:id/scope-upgrade` | admin* | T06 | `{ scope: 'drive.readonly', reason }` → URL авторизации с `include_granted_scopes=true` (§13.5) |
+| `GET /integrations/google/picker-config` | admin | T06 | `{ clientId, appId, developerKey, oauthToken(short-lived) }` для Google Picker |
+| **STT, устройства, ФС** | | | |
+| `POST /stt` | run | T07 | multipart `audio` (webm/opus, wav, ≤ 25 МБ, ≤ 10 мин) → `{ text, language, durationSec }` (прокси в ai-worker) |
+| `GET /devices` · `GET /devices/:id` | view | T05 | Реестр устройств (Фаза 1 — локальный сервер) |
+| `POST /devices` · `PATCH /devices/:id` | admin | T05 | |
+| `GET /fs/browse?deviceId=&path=` | admin | T05 | Просмотр папок на сервере в пределах `ELSYNC_FS_ROOTS` (whitelist), для выбора источника |
 
 ---
 
@@ -679,7 +748,7 @@ UI prompt ─► POST /agent-jobs ─► AgentJob(QUEUED) ─► agent-jobs queu
 ```
 claude -p "<prompt>"
   --output-format stream-json --verbose
-  --model <ModelProfile.routine_build.primary.modelId>        # default claude-opus-5-5
+  [--model <modelId>]                                          # только если модель явно выбрана в профиле routine_build
   --permission-mode acceptEdits
   --allowedTools "Read,Edit,Write,Glob,Grep,Bash(pnpm build*),Bash(pnpm typecheck*),Bash(pnpm test*),Bash(pnpm --filter*),Bash(git status*),Bash(git diff*),Bash(git add*),Bash(git commit*),mcp__elsync__*"
   --disallowedTools "Bash(git push*),Bash(git reset*),Bash(git checkout main*),Bash(rm -rf*),Read(./.env*),Read(**/secrets/**)"
@@ -687,6 +756,7 @@ claude -p "<prompt>"
   --append-system-prompt "<системный промпт задачи: правила elsync-core, path-allowlist, контекст опыта>"
   [--resume <cliSessionId>]                                     # чат элемента и продолжение после ask_user
 ```
+- `--model` по умолчанию не передаётся: CLI использует свою модель по умолчанию. Флаг добавляется, только если пользователь явно выбрал модель в профиле `routine_build`. Значение проверяется при сохранении профиля тестовым вызовом CLI (`POST /cli-agents/:id/check`); список и формат принимаемых значений сверяются с `claude --help` установленной версии.
 - Процесс: `cwd = worktree`, env очищен до allowlist (`PATH`, `HOME=<claude-home>`, `ANTHROPIC_API_KEY?`, `ELSYNC_JOB_TOKEN`), таймаут задачи `AGENT_JOB_TIMEOUT_MIN` (default 45), отмена — SIGTERM → 10 с → SIGKILL.
 - Парсинг stream-json построчно: `system/init` → `cliSessionId`; `assistant` (text/tool_use) → `AgentMessage`; `result` → итог, `usage` и `total_cost_usd` → `TokenUsage(costSource='reported')`. Неизвестные типы строк — логируются и игнорируются (устойчивость к версиям CLI).
 - Субагенты: Claude CLI сам решает делегировать подзадачи по `.claude/skills/core/delegation/SKILL.md` (например, вызов `gemini` CLI в plan/read-only режиме для черновиков i18n). Вызовы субагентов идут через MCP-инструмент `delegate` (а не прямой Bash), чтобы сервер учитывал токены и применял те же ограничения.
@@ -714,16 +784,24 @@ claude -p "<prompt>"
 - Ограничение: не более `MAX_ACTIVE_WORKTREES` (default 5) одновременно; DEMO может жить сколько угодно долго (без автоудаления), но UI показывает «ветка отстаёт от main на N коммитов» и кнопку «Обновить из main» (rebase + гейты).
 
 ### 10.5 Preview instance
-- Сборка: в worktree `pnpm --filter server build && pnpm --filter web build -- --base-href /preview/<jobId>/`.
+- Сборка: набор пакетов определяется по диффу worktree относительно `baseCommit` — `pnpm --filter "...[<baseCommit>]" build` (изменённые пакеты и зависящие от них). `apps/web` пересобирается с `--base-href /preview/<jobId>/` только если дифф затрагивает `apps/web/**` или его workspace-зависимости (`packages/shared/**`). Иначе превью работает headless: только API и воркер, без своей сборки web; DEMO-рутина открывается в основном UI (`/routines/<id>?stage=demo`), а её прогоны уходят в очередь превью.
 - Запуск: `node <wt>/apps/server/dist/main.js` с env `ELSYNC_MODE=preview`, `PREVIEW_JOB_ID`, `PORT` из пула `127.0.0.1:4100–4199`, `BULLMQ_PREFIX=preview:<jobId>`, те же `DATABASE_URL`/`REDIS_URL`/`QDRANT_URL`, тот же `ELSYNC_MASTER_KEY` (только в памяти процесса).
-- В режиме `preview` инстанс: не запускает триггеры и миграции; потребляет только очередь `runs:preview:<jobId>`; не принимает мутации, кроме запусков/подтверждений; отдаёт свою сборку web.
-- Ссылка: основной nginx/сервер проксирует `/preview/<jobId>/` → `127.0.0.1:<port>` (токен задачи в cookie), поэтому отдельный порт наружу не открывается. Основной UI тоже показывает DEMO-рутину и прогоны из превью (события через Redis).
+- В режиме `preview` инстанс: не запускает триггеры и миграции; потребляет только очередь `runs:preview:<jobId>`; не принимает мутации, кроме запусков/подтверждений; отдаёт свою сборку web, только если она собиралась.
+- Проксирование идёт только через контейнер `server`. Превью-инстансы — дочерние процессы этого контейнера и слушают его loopback `127.0.0.1:<previewPort>`.
+  ```
+  браузер → web (nginx) location /preview/ → server:3000/preview/:jobId/* → прокси-модуль NestJS → 127.0.0.1:<previewPort>
+  ```
+  - nginx не знает портов превью: весь `/preview/` уходит на `server:3000` с заголовками `Upgrade`/`Connection` для WebSocket.
+  - Сервер перед проксированием находит активный `Worktree.previewPort` по `jobId` и проверяет токен превью в cookie (`HttpOnly`, `SameSite=Strict`, `Path=/preview/<jobId>/`). Без токена — 403.
+  - Порты пула `4100–4199` не публикуются ни на хост, ни в сеть docker.
+  - Реализация прокси — `http-proxy-middleware` или встроенный `node:http`; выбор с обоснованием в T08b.
+- Основной UI тоже показывает DEMO-рутину и прогоны из превью (события через Redis).
 - Health-check превью каждые 30 с; падение → `agent.job.status` с ошибкой и кнопкой «Перезапустить превью».
 - Ограничение Фазы 1: БД общая, поэтому в worktree запрещены миграции (гейт). Состояние элементов — в `ElementState` (JSON), настройки — через `SettingDefinition` (данные, а не схема).
 
 ### 10.6 Гейты, публикация, мёрж
 Гейты (в worktree, последовательно, лог в ленту):
-1. `pnpm build`, `pnpm typecheck`, `pnpm test`.
+1. `pnpm build`, `pnpm typecheck`, `pnpm test`. На стадии TESTING — с фильтром `--filter "...[<baseCommit>]"`; перед публикацией — полный прогон по всему монорепо.
 2. Path-allowlist по `git diff --name-only main...HEAD` (см. `elsync-core.md` §6). Нарушения → карточка `CONFIRM` с диффом этих файлов; без подтверждения публикация заблокирована.
 3. Запреты: изменения `apps/server/prisma/migrations/**`, `.env*`, `docker/**`, `scripts/**` → блок; сканер секретов по диффу (паттерны ключей `sk-ant-`, `AIza`, `ya29.`, приватные ключи) → блок.
 4. Все узлы DEMO рутины `approved = true` (для CREATE_ROUTINE/EDIT_*).
@@ -777,7 +855,7 @@ description: <одна строка: что делает рутина и ког�
 <команды тестов элементов; как запустить DEMO-прогон>
 ```
 
-### 10.9 Скиллы core (создаются в T8)
+### 10.9 Скиллы core (создаются в T08b)
 `.claude/skills/core/routine-builder/SKILL.md` (как собирать граф и элементы, allowlist, тесты), `element-author/SKILL.md` (интерфейсы handler, манифест, моки ctx), `settings-extender/SKILL.md` (инструкция пользователю + `define_setting` + `ask_user SECRET`), `delegation/SKILL.md` (когда звать Gemini/Ollama через `delegate`).
 
 ---
@@ -786,25 +864,24 @@ description: <одна строка: что делает рутина и ког�
 
 ### 11.1 LlmGateway
 Единый интерфейс `complete({ purpose, messages, schema?, routineId?, runId?, nodeId? })` → маршрутизация по `ModelProfile(purpose)`: primary → fallbacks по ошибкам 429/5xx/timeout/refusal. Адаптеры:
-- **Anthropic** — официальный `@anthropic-ai/sdk`, Messages API; структурированный вывод через `output_config.format`; для моделей Claude 5.x — без `temperature` и `budget_tokens`, глубина через `output_config.effort`; проверка `stop_reason === 'refusal'`. Учёт: `usage.input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`.
+- **Anthropic** — официальный `@anthropic-ai/sdk`, Messages API; структурированный вывод через `output_config.format`; допустимые параметры (thinking, effort, sampling) определяются по `capabilities` модели из Models API, а не по захардкоженному списку; проверка `stop_reason === 'refusal'`. Учёт: `usage.input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`.
 - **Gemini** — Interactions API через адаптер `GeminiInteractionsAdapter` (официальный SDK `@google/genai`); `generateContent` не используется. Точная форма запросов и полей usage сверяется с документацией в момент реализации адаптера (тикет вне Фазы 1 MVP, если не нужен для Сценария 1).
 - **Ollama** — `POST /api/chat` с `format: <JSON Schema>` (Structured Outputs), `stream: false`; usage из `prompt_eval_count`/`eval_count`, стоимость 0.
 
-### 11.2 Профили по умолчанию (seed, редактируются в Настройках)
-| purpose | primary | fallback |
-|---|---|---|
-| `routine_build` (Claude CLI) | `claude-opus-5-5` | `claude-sonnet-5-5` |
-| `element_runtime` | `claude-sonnet-5-5` | `ollama:<локальная модель>` (если настроена) |
-| `alert_resolver` | `ollama:<локальная модель>` | `claude-haiku-5-5` |
+### 11.2 Профили моделей (без захардкоженных modelId)
+Seed создаёт профили `routine_build`, `element_runtime`, `alert_resolver` с пустыми `primary` и `fallbacks`. Конкретные modelId не захардкожены ни в коде, ни в seed, ни в конфиге.
+- **Источник истины — провайдер.** Список моделей берётся через `GET /providers/:id/models`: Anthropic Models API (`GET /v1/models`), Ollama `/api/tags`, список адаптера Gemini. `PUT /model-profiles/:purpose` принимает только modelId из этого списка.
+- **`routine_build` (Claude CLI).** Пустой `primary` означает модель CLI по умолчанию, флаг `--model` не передаётся (§10.2).
+- **`element_runtime`.** Пустой `primary` — узел, которому нужна модель, падает с ошибкой «Модель для назначения не выбрана». Это обычный алерт со ссылкой на Настройки, а не молчаливый выбор модели.
+- **`alert_resolver`.** Пустой `primary` — ИИ-резолвер выключен, работают только кнопки алерта.
+- **Первый запуск.** В Настройках показывается чек-лист: подключить провайдера, затем выбрать модели по назначениям.
 
-### 11.3 Цены (seed `ModelPrice`, USD за 1M токенов, Anthropic first-party; актуализируются вручную в Настройках)
-| modelId | input | output | cache read |
-|---|---|---|---|
-| `claude-fable-5-2` | 8.00 | 40.00 | 0.20 |
-| `claude-opus-5-5` | 4.00 | 20.00 | 0.20 |
-| `claude-sonnet-5-5` | 2.00 | 10.00 | 0.10 |
-| `claude-haiku-5-5` | 0.10 | 0.50 | — (уточнить) |
-Цена записи в кэш и цены Gemini — заполняются при подключении провайдера (поле nullable). Для Claude CLI приоритетен `total_cost_usd` из события `result` (`costSource = 'reported'`).
+### 11.3 Цены и стоимость
+- `ModelPrice` не сидируется. Цены за 1M токенов (input, output, cache read, cache write) вводятся в Настройках для моделей из списка провайдера. У Ollama стоимость равна 0 автоматически.
+- **Claude CLI:** стоимость берётся из `total_cost_usd` события `result` (`costSource = 'reported'`).
+- **Вызовы API:** `costUsd` считается по `ModelPrice`, действующей на момент вызова (`costSource = 'computed'`).
+- **Цены нет:** `costUsd = null`, `costSource = 'unknown'`. Токены учитываются всё равно, а UI помечает модель «цена не задана».
+- Изменение цены не пересчитывает прошлые записи (`validFrom`).
 
 ### 11.4 Статистика
 `GET /usage/summary` — агрегаты по провайдеру, модели, рутине, дню; UI — таблица + график расходов по дням и топ рутин.
@@ -830,7 +907,11 @@ description: <одна строка: что делает рутина и ког�
 ## 13. Безопасность
 
 ### 13.1 Сеть
-- `docker-compose.yml`: `postgres`, `redis`, `qdrant` — `ports: ["127.0.0.1:<port>:<port>"]` (для dev-доступа с хоста) и внутренняя сеть `elsync`; `ai-worker` — только `expose`; `server` — `127.0.0.1:3000`; `web` — `${ELSYNC_BIND_HOST:-127.0.0.1}:8080`.
+- `docker-compose.yml`: хост-порты параметризованы, а IP привязки фиксирован на `127.0.0.1`:
+  - `postgres` — `127.0.0.1:${POSTGRES_PORT:-5432}:5432`, `redis` — `127.0.0.1:${REDIS_PORT:-6379}:6379`, `qdrant` — `127.0.0.1:${QDRANT_PORT:-6333}:6333`, `server` — `127.0.0.1:${SERVER_PORT:-3000}:3000`;
+  - `web` — `${ELSYNC_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8080}:80`; `ai-worker` — только `expose`;
+  - порты переопределяются в `.env`, например когда на Mac под OrbStack стандартные порты уже заняты. IP баз через переменные не меняется;
+  - внутренняя сеть `elsync`.
 - Удалённый доступ — Tailscale (`tailscale serve https / http://127.0.0.1:8080`) или SSH-туннель. Если `ELSYNC_BIND_HOST != 127.0.0.1` при выключенном логине — сервер пишет WARN при каждом старте и показывает баннер в UI.
 - Redis с паролем (`requirepass`), Qdrant с `api-key`, Postgres с отдельным паролем; все значения генерирует `bootstrap.sh`.
 
@@ -853,6 +934,12 @@ description: <одна строка: что делает рутина и ког�
 - Скоуп: `https://www.googleapis.com/auth/drive.file` (+ `openid email` для идентификации аккаунта). Выбор папок/файлов — Google Picker.
 - Redirect URI: `http://localhost:8080/api/v1/integrations/google/callback` (доступ через SSH-туннель) или `https://<host>.<tailnet>.ts.net/api/v1/integrations/google/callback` (Tailscale HTTPS). LAN-IP Google не принимает как redirect URI. Параметры OAuth-клиента — в Настройках (client secret шифруется).
 - `state` + PKCE; refresh-токен → `Secret`, access-токен — только в памяти.
+- **Инкрементальный дозапрос `drive.readonly`** закладывается сразу, а включается, только если тест T06 подтвердит, что `drive.file` не даёт доступа к уже лежащим фото выбранной папки.
+  - Запускается только по явному подтверждению OWNER: карточка `CONFIRM` объясняет, что приложение получит чтение всего Drive.
+  - Затем `POST /integrations/google/accounts/:id/scope-upgrade` → OAuth с `include_granted_scopes=true` и `scope=…/drive.readonly`.
+  - Запрос и подтверждение пишутся в `OAuthConnection.scopeUpgrades` и `AuditLog`. Фактические скоупы берутся из ответа token endpoint.
+  - Элементы Drive проверяют `scopes` аккаунта. При нехватке они дают типизированную ошибку с кнопкой дозапроса, а не молча пропускают файлы.
+  - Отозвать расширенный скоуп = отозвать токен и подключить аккаунт заново только с `drive.file`.
 
 ### 13.6 Агенты
 См. §10.2–10.6: cwd = worktree, allowlist инструментов и env, секреты только по ссылке, гейты, path-allowlist, сканер секретов, merge только после подтверждения OWNER.
@@ -923,12 +1010,12 @@ description: <одна строка: что делает рутина и ког�
 ### 15.1 docker/docker-compose.yml (сервисы)
 | Сервис | Образ | Порты (host) | Тома |
 |---|---|---|---|
-| `postgres` | `pgvector/pgvector:pg16` | `127.0.0.1:5432` | `pg-data` |
-| `redis` | `redis:7-alpine` (`requirepass`, AOF) | `127.0.0.1:6379` | `redis-data` |
-| `qdrant` | `qdrant/qdrant` (`QDRANT__SERVICE__API_KEY`) | `127.0.0.1:6333` | `qdrant-data` |
+| `postgres` | `pgvector/pgvector:pg16` | `127.0.0.1:${POSTGRES_PORT:-5432}` | `pg-data` |
+| `redis` | `redis:7-alpine` (`requirepass`, AOF) | `127.0.0.1:${REDIS_PORT:-6379}` | `redis-data` |
+| `qdrant` | `qdrant/qdrant` (`QDRANT__SERVICE__API_KEY`) | `127.0.0.1:${QDRANT_PORT:-6333}` | `qdrant-data` |
 | `ai-worker` | build `docker/ai-worker.Dockerfile` | — (`expose: 8001`) | `ai-models`, tmpfs `/tmp` |
-| `server` | build `docker/server.Dockerfile` (node 24, pnpm, git, claude CLI) | `127.0.0.1:3000` | bind `${ELSYNC_REPO_DIR}:/srv/elsync/repo`, `worktrees`, `artifacts`, `claude-home`, `${ELSYNC_FS_ROOTS}` |
-| `web` | `nginx:alpine` | `${ELSYNC_BIND_HOST:-127.0.0.1}:8080` | `${ELSYNC_REPO_DIR}/apps/web/dist/web/browser:ro` |
+| `server` | build `docker/server.Dockerfile` (node 24, pnpm, git, claude CLI) | `127.0.0.1:${SERVER_PORT:-3000}` | bind `${ELSYNC_REPO_DIR}:/srv/elsync/repo`, `worktrees`, `artifacts`, `claude-home`, `${ELSYNC_FS_ROOTS}` |
+| `web` | `nginx:alpine` | `${ELSYNC_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8080}` | `${ELSYNC_REPO_DIR}/apps/web/dist/web/browser:ro` |
 - `server` работает от UID/GID владельца репозитория на хосте (`user: "${ELSYNC_UID}:${ELSYNC_GID}"`), `restart: unless-stopped`, entrypoint `scripts/docker-entrypoint-server.sh`: `prisma migrate deploy` → `pnpm build` при изменении `HEAD` (маркер `.elsync/built-commit`) → `node apps/server/dist/main.js`. Выход с кодом 75 = запрошенный перезапуск после публикации.
 - healthcheck у всех сервисов; `depends_on: condition: service_healthy`.
 - Профиль `gpu` для ai-worker (CUDA-образ, `deploy.resources.reservations.devices`).
@@ -955,46 +1042,55 @@ Push локальных публикаций в GitHub — не выполняе
 ---
 ## 16. План Фазы 1 — тикеты
 
-Общий критерий приёмки любого тикета: `pnpm build`, `pnpm typecheck`, `pnpm test` зелёные; отдельный коммит; отмечен `[x]` здесь.
+Общий критерий приёмки любого тикета: `pnpm build`, `pnpm typecheck`, `pnpm test` зелёные; отдельный коммит; отмечен `[x]` здесь. Привязка каждого REST-эндпоинта к тикету — колонка «Тикет» в §8.2.
 
 - [ ] **T01 — Монорепо и инфраструктура** (`feat/t01-monorepo`)
-  pnpm workspaces, `tsconfig.base`, ESLint/Prettier, vitest; каркасы `apps/server` (Nest, `/api/v1/health`), `apps/web` (Angular 20 standalone, пустой shell), `apps/ai-worker` (FastAPI `/health`, ruff/mypy/pytest), `packages/shared`; `docker/docker-compose.yml`, Dockerfile'ы, `nginx.conf`; `scripts/bootstrap.sh`, `scripts/deploy.sh`, entrypoint; `.gitignore`, `.env.example`.
-  *Приёмка:* `docker compose config` валиден; тест-скрипт проверяет, что у postgres/redis/qdrant/server/web все `ports` начинаются с `127.0.0.1` (или `${ELSYNC_BIND_HOST}`), у ai-worker `ports` нет; `shellcheck scripts/*.sh` без ошибок; `bootstrap.sh` повторно запускается без перезаписи `.env`; `curl /api/v1/health` и ai-worker `/health` отвечают в `docker compose up`.
+  pnpm workspaces, `tsconfig.base`, ESLint/Prettier, vitest; каркасы `apps/server` (Nest, `GET /api/v1/health`), `apps/web` (Angular 20 standalone, пустой shell), `apps/ai-worker` (FastAPI `/health`, ruff/mypy/pytest), `packages/shared`; `docker/docker-compose.yml` с параметризованными хост-портами (`127.0.0.1:${POSTGRES_PORT:-5432}:5432`, аналогично `REDIS_PORT`, `QDRANT_PORT`, `SERVER_PORT`, `WEB_PORT`), Dockerfile'ы, `nginx.conf` (включая `location /preview/` → `server:3000`); `scripts/bootstrap.sh`, `scripts/deploy.sh`, entrypoint; `.gitignore`, `.env.example`.
+  *Приёмка:* `docker compose config` валиден; тест разбирает `docker compose config` при значениях портов по умолчанию и при переопределённых (`POSTGRES_PORT=15432` и т.д.) и проверяет, что у postgres/redis/qdrant/server IP привязки всегда `127.0.0.1`, у web — `${ELSYNC_BIND_HOST}` с дефолтом `127.0.0.1`, у ai-worker `ports` нет; `shellcheck scripts/*.sh` без ошибок; `bootstrap.sh` повторно запускается без перезаписи `.env`; `curl /api/v1/health` и ai-worker `/health` отвечают в `docker compose up` (проверка на OrbStack и Linux).
 
 - [ ] **T02 — Контракты, PostgreSQL, Qdrant** (`feat/t02-contracts-db`)
-  `@elsync/shared`: все типы §3 + Zod; Prisma-схема §6, первая миграция, seed; `MemoryService` (Qdrant): идемпотентное создание `elsync_experience_v1` с payload-индексами, upsert/search с принудительным `tenant_id`.
-  *Приёмка:* юнит-тесты Zod (валидные/невалидные payload, kinds, contextMode); `prisma migrate deploy` на чистой БД + seed (OWNER, tenant, SERVER device, папка); интеграционный тест: точки двух tenant не видны друг другу; вызов поиска без tenant — ошибка типа и рантайма.
+  `@elsync/shared`: все типы §3 + Zod; Prisma-схема §6 (включая `nodeKey`, `triggerKey`, `ElementState(routineId, nodeKey, scope)`), первая миграция, seed; `MemoryService` (Qdrant): идемпотентное создание `elsync_experience_v1` с payload-индексами, upsert/search с принудительным `tenant_id`.
+  *Приёмка:* юнит-тесты Zod (валидные/невалидные payload, kinds, contextMode); `prisma migrate deploy` на чистой БД + seed (OWNER, tenant, SERVER device, папка, пустые профили моделей, ни одной `ModelPrice`); интеграционный тест: две версии рутины с одинаковыми `nodeKey` сохраняются без конфликта уникальности; точки двух tenant не видны друг другу; поиск без tenant — ошибка типа и рантайма.
 
-- [ ] **T03 — Безопасность ядра** (`feat/t03-security-core`)
-  `CryptoService` (AES-256-GCM, AAD, ротация), `SecretsService`, `SecretValue`, pino-redact + `SecretScrubber`, `AuthGuard (LOCAL_OWNER)` + `UserRoleGuard` + `@Roles`, `OriginContextInterceptor`, `wrapExternalData`, `AuditLog`.
-  *Приёмка:* roundtrip шифрования; подмена ciphertext/tag/AAD → ошибка; ротация перешифровывает; API секретов никогда не возвращает значение (e2e-тест по всем эндпоинтам `/settings`, `/providers`); тест логов: значение секрета не встречается в выводе pino; роль `CONSOLE_RESTRICTED` получает 403 на ADMIN-эндпоинтах (через тестовый режим guard); `wrapExternalData` экранирует попытку закрыть тег.
+- [ ] **T03 — Безопасность ядра + REST настроек и провайдеров** (`feat/t03-security-core`)
+  `CryptoService` (AES-256-GCM, AAD, ротация), `SecretsService`, `SecretValue`, pino-redact + `SecretScrubber`, `AuthGuard (LOCAL_OWNER)`, `UserRoleGuard` + `@RequireAction` + `@RequireOwner` с маппингом §8.1, `OriginContextInterceptor`, `wrapExternalData`, `AuditLog`.
+  REST-модули: `GET /me`; `settings` (`/settings/definitions`, `/settings/values`); `providers` — CRUD без `check`/`models` (они в T08a).
+  *Приёмка:* roundtrip шифрования; подмена ciphertext/tag/AAD → ошибка; ротация перешифровывает; e2e по `/settings/*` и `/providers/*`: значение секрета никогда не возвращается, только `last4`; тест логов: значение секрета не встречается в выводе pino; матрица guard: `CONSOLE_RESTRICTED` без grant → 403 на `view`, с grant `view` на `routine:<id>` → 200 только для этой рутины, `ADMIN` → 403 на `publish` и `admin*`; `wrapExternalData` экранирует попытку закрыть тег.
 
 - [ ] **T04 — Движок выполнения и API рутин** (`feat/t04-engine`)
-  CRUD папок/рутин/версий, валидатор графа (DAG, без join, kinds, configSchema), экспорт/импорт; `ElementRegistry`; BullMQ `runs` с приоритетами и concurrency; `RunExecutor` (items, steps, снапшоты, contextMode, preserveIncomingKind, step_confirm); Alert & Resume (retry/skip/abort, без ИИ); `RunRecoveryService`; Socket.IO gateway + Redis adapter, события §9.
-  *Приёмка (интеграционные, реальные pg/redis, фейковые элементы):* 100 items → события прогресса до `100/100`, итог SUCCEEDED; падение на item 37 → PAUSED_ALERT со снапшотом, `retry` продолжает с упавшего шага (предыдущие шаги не повторяются); `skip_step` → PARTIAL; два запуска одной рутины при concurrency=1 исполняются последовательно, manual обгоняет cron в очереди; `full_history` отдаёт цепочку предков; рестарт процесса посреди запуска → продолжение; экспорт→импорт даёт эквивалентный граф без секретов.
+  REST-модули: `folders`, `routines` (версии, draft-graph, экспорт/импорт, архив), `runs`, `alerts`, `elements`. Валидатор графа (DAG, без join, kinds, configSchema); сохранение версий по §6.1; `ElementRegistry`; BullMQ `runs` с приоритетами и concurrency; `RunExecutor` (items, steps, снапшоты, contextMode, preserveIncomingKind, step_confirm); Alert & Resume (retry/skip/abort, без ИИ); `RunRecoveryService`; Socket.IO gateway + Redis adapter, события §9.
+  *Приёмка (интеграционные, реальные pg/redis, фейковые элементы):* 100 items → события прогресса до `100/100`, итог SUCCEEDED; падение на item 37 → PAUSED_ALERT со снапшотом, `retry` продолжает с упавшего шага (предыдущие шаги не повторяются); `skip_step` → PARTIAL; два запуска одной рутины при concurrency=1 исполняются последовательно, manual обгоняет cron в очереди; `full_history` отдаёт цепочку предков; рестарт процесса посреди запуска → продолжение; экспорт→импорт даёт эквивалентный граф без секретов; публикация v2 с тем же `nodeKey` сохраняет `ElementState` узла.
 
-- [ ] **T05 — Триггеры, анти-петля, дедуп** (`feat/t05-triggers`)
-  MANUAL, CRON, FILE_WATCH (Chokidar + awaitWriteFinish + debounce-батч), DRIVE_CHANGES (polling-каркас с мок-клиентом), write-ledger, `DedupService`, элементы `local.folder.source` / `local.folder.receiver`, `GET /fs/browse` в пределах `ELSYNC_FS_ROOTS`.
-  *Приёмка:* в tmp-папку кладутся 5 файлов → один запуск с 5 items; повторная запись тех же файлов → 0 новых items; receiver пишет в наблюдаемую папку → новых запусков нет; `reprocess=true` переобрабатывает; недописанный файл (запись по частям) не берётся до стабилизации; `/fs/browse` с `../` за пределы корня → 403.
+- [ ] **T05 — Триггеры, анти-петля, дедуп, устройства** (`feat/t05-triggers`)
+  MANUAL, CRON, FILE_WATCH (Chokidar + awaitWriteFinish + debounce-батч), DRIVE_CHANGES (polling-каркас с мок-клиентом), write-ledger, `DedupService` (маркер `routineId:nodeKey`), перенос `Trigger.cursor` при публикации (§6.1), элементы `local.folder.source` / `local.folder.receiver`.
+  REST-модули: `devices` (`GET/POST/PATCH /devices`), `GET /fs/browse` в пределах `ELSYNC_FS_ROOTS`.
+  *Приёмка:* в tmp-папку кладутся 5 файлов → один запуск с 5 items; повторная запись тех же файлов → 0 новых items; receiver пишет в наблюдаемую папку → новых запусков нет; `reprocess=true` переобрабатывает; недописанный файл (запись по частям) не берётся до стабилизации; публикация v2 без смены источника переносит cursor и не переобрабатывает файлы, со сменой папки — сбрасывает cursor; `/fs/browse` с `../` за пределы корня → 403; seed-устройство SERVER отдаётся `GET /devices`.
 
 - [ ] **T06 — Google Drive и ч/б-манипулятор** (`feat/t06-gdrive`)
-  OAuth loopback (PKCE, state, refresh → Secret), Picker-конфиг, Drive v3-клиент (`drive.file`), `gdrive.folder.source` (enumerate + changes polling), `gdrive.folder.receiver` (`appProperties`, ledger), `image.grayscale` (sharp), `ui.notify.receiver`.
-  *Приёмка:* юнит-тесты с моком Drive (пагинация `files.list`, `changes.list` с сохранением `startPageToken`, игнор собственных файлов); grayscale: выходное изображение — 1 канал/все пиксели R=G=B, EXIF-ориентация сохранена, формат и имя по шаблону; ручной чек-лист на реальном аккаунте: подключение, выбор папки, прогон 100 фото. Проверка поведения `drive.file` для содержимого выбранной папки (§17, риск 1) — результат фиксируется в этом тикете.
+  OAuth loopback (PKCE, state, refresh → Secret), Picker-конфиг, Drive v3-клиент (`drive.file`), инкрементальный дозапрос `drive.readonly` по подтверждению OWNER (`OAuthConnection.scopeUpgrades`, `scope-upgrade`, §13.5), `gdrive.folder.source` (enumerate + changes polling), `gdrive.folder.receiver` (`appProperties`, ledger), `image.grayscale` (sharp), `ui.notify.receiver`.
+  REST-модуль: `integrations/google` (§8.2).
+  *Приёмка:* юнит-тесты с моком Drive (пагинация `files.list`, `changes.list` с сохранением `startPageToken`, игнор собственных файлов); grayscale: выходное изображение — 1 канал/все пиксели R=G=B, EXIF-ориентация сохранена, формат и имя по шаблону; `scope-upgrade` без OWNER → 403, с OWNER → URL содержит `include_granted_scopes=true` и `drive.readonly`, событие в `AuditLog`; источник без нужного скоупа → типизированная ошибка, а не пустой список; ручной чек-лист на реальном аккаунте: подключение, выбор папки, прогон 100 фото. Результат проверки `drive.file` на существующей папке (§17, риск 1) фиксируется в этом тикете.
 
 - [ ] **T07 — ai-worker: STT и эмбеддинги** (`feat/t07-ai-worker`)
   `/stt` (faster-whisper, VAD, ru по умолчанию), `/embed` (multilingual-e5-base), токен доступа, кэш моделей; серверный прокси `POST /api/v1/stt` (лимиты размера/длительности), подключение `MemoryService` к `/embed`.
   *Приёмка:* pytest: фикстура WAV с русской фразой → текст содержит ожидаемые слова; неверный токен → 401; файл > лимита → 413; `/embed` возвращает 768-мерные нормированные векторы, близкие фразы ближе далёких; сервер: тест прокси с мок-воркером; образ собирается, модель кэшируется в томе.
 
-- [ ] **T08 — Агентская оркестрация (worktree + Claude CLI + MCP)** (`feat/t08-agents`)
-  `WorktreeService`, `CliAgentRunner` (stream-json, сессии, таймауты, env-allowlist, учёт токенов), MCP-шлюз (§10.3), `UserInputRequest` flow, `PreviewInstanceManager` (порт-пул, прокси `/preview/<jobId>/`, health), гейты (build/typecheck/test, path-allowlist, запреты, сканер секретов), publish (merge, SKILL.md, Qdrant, restart, cleanup, auto-revert), `LlmGateway` (Anthropic + Ollama адаптеры, fallback), core-скиллы `.claude/skills/core/*`, проверка CLI-агентов.
-  *Приёмка (интеграционные, временный git-репозиторий, фейковый `claude`-бинарь, эмитящий stream-json и вызывающий MCP):* job создаёт ветку и worktree вне репо; `ask_user SECRET` → job WAITING_USER → ответ через API → агент получает только `secret://id`; usage из `result` записан в `token_usage`; изменение файла вне allowlist блокирует publish до CONFIRM; дифф с `sk-ant-…` блокирует publish; publish → merge-коммит в main, `SKILL.md` создан по шаблону, точки в Qdrant, worktree и ветка удалены; сломанная сборка после merge → revert-коммит + алерт; реальный `claude --version` проверяется в `/cli-agents/:id/check` (тест пропускается, если бинаря нет, с явным сообщением).
+- [ ] **T08a — Worktree, гейты, публикация, LlmGateway, REST моделей и учёта** (`feat/t08a-worktree-publish`)
+  `WorktreeService` (ветки, пути вне репо, лимит, `lock:git`), модель `AgentJob` (без CLI), гейты (фильтрованные на TESTING, полные перед publish; path-allowlist, запреты, сканер секретов), publish (merge, SKILL.md, перенос состояния и курсоров по §6.1, Qdrant, restart, cleanup, auto-revert), `LlmGateway` (Anthropic SDK + Ollama, fallback, учёт `TokenUsage`).
+  REST-модули: `agent-jobs` — `diff`, `gates`, `publish`, `discard`, `nodes/:nodeId/approve`; `providers/:id/check`, `providers/:id/models`; `model-profiles`; `model-prices`; `usage/summary`.
+  *Приёмка (временный git-репозиторий, job-фикстура со скриптовыми изменениями, без CLI):* worktree создаётся вне репо; изменение файла вне allowlist блокирует publish до CONFIRM; дифф с `sk-ant-…` блокирует publish; publish → merge-коммит в main, `SKILL.md` по шаблону, точки в Qdrant, worktree и ветка удалены; сломанная сборка после merge → revert-коммит + алерт; `LlmGateway` на моках HTTP: fallback при 429/5xx/refusal, usage записан, без цены `costUsd = null` и `costSource = 'unknown'`, с ценой — `computed`; `PUT /model-profiles` отклоняет modelId, которого нет в списке провайдера; `usage/summary` корректно группирует.
+
+- [ ] **T08b — Claude CLI, MCP-шлюз, карточки запросов, превью** (`feat/t08b-cli-mcp-preview`)
+  `CliAgentRunner` (stream-json, сессии `--resume`, таймауты, env-allowlist, `--model` только при явном выборе), MCP-шлюз (§10.3), поток `UserInputRequest`, `PreviewInstanceManager` (порт-пул, headless-режим без пересборки web, прокси `server:3000/preview/:jobId` → `127.0.0.1:<port>` с WebSocket, health), core-скиллы `.claude/skills/core/*`.
+  REST-модули: `agent-jobs` — создание, статус, сообщения; `user-input-requests`; `cli-agents`.
+  *Приёмка (фейковый `claude`-бинарь, эмитящий stream-json и вызывающий MCP):* `cliSessionId` сохраняется, чат узла идёт через `--resume`; при пустом профиле `--model` в аргументах нет, при выбранной модели — есть; `ask_user SECRET` → job WAITING_USER → ответ через API → агент получает только `secret://id`; usage из `result` записан с `costSource = 'reported'`; env дочернего процесса не содержит `ELSYNC_MASTER_KEY` и `DATABASE_URL`; таймаут убивает процесс; превью стартует на порту из пула, прокси через `/preview/:jobId/` работает для HTTP и WebSocket, без cookie → 403; дифф без `apps/web/**` и `packages/shared/**` не пересобирает web; DEMO-прогон исполняется очередью превью; реальный `claude --version` проверяется в `/cli-agents/:id/check` (тест пропускается с явным сообщением, если бинаря нет).
 
 - [ ] **T09 — Angular: оболочка, холст, i18n** (`feat/t09-web-shell`)
   Tailwind + Material MDC (тёмная тема, токены §14.1, непрозрачные оверлеи), `@ngx-translate` RU/EN, layout (левая панель-дерево + «+ Создать рутину», верхняя панель со статусом ядра, Экспорт/Импорт, выпадающие списки элементов, навигация, «+ Добавить элемент»), холст `@foblex/flow` (`ng add @foblex/flow`) с узлами, бейджами DEMO/PUBLISHED и счётчиками, realtime-сервис (Socket.IO), страница Алертов, заглушка Устройств, кнопка микрофона (MediaRecorder → `/api/v1/stt`).
-  *Приёмка:* компонентные тесты: дерево рендерит папки/рутины и статусы, узел DEMO имеет класс/бейдж DEMO, счётчик обновляется из события `run.progress`; тест паритета ключей `ru.json`/`en.json`; тест стилей: у `cdk-overlay-pane` непрозрачный фон; `pnpm --filter web build` без предупреждений бюджета сверх лимита; ручная проверка: переключение RU/EN, экспорт/импорт JSON.
+  *Приёмка:* компонентные тесты: дерево рендерит папки/рутины и статусы, узел DEMO имеет класс/бейдж DEMO, счётчик обновляется из события `run.progress`; тест паритета ключей `ru.json`/`en.json`; тест стилей: у `cdk-overlay-pane` непрозрачный фон; `pnpm --filter web build` без предупреждений бюджета сверх лимита; в выводе сборки нет диагностик `FFxxxx` от `@foblex/flow`; Playwright-смоук открывает холст с графом из 3 узлов и падает, если в консоли браузера есть сообщения по шаблону `/FF\d{4}/` или любые `console.error`; ручная проверка: переключение RU/EN, экспорт/импорт JSON.
 
 - [ ] **T10 — Мастер рутины, элементы, Настройки, Сценарий 1 e2e** (`feat/t10-wizard-settings`)
-  Мастер (Этап 1: папка → промпт/голос → лента агента + интерактивные карточки; Этап 2: DEMO, пробный прогон, чат узла, Done, публикация с прогрессом стадий), диалог «+ Добавить элемент» (папка/агент), каталог-модалка, Настройки (провайдеры и проверка ключей, профили моделей, статистика токенов, CLI-агенты, интеграции Google, динамические настройки, промпт «Добавить настройку»).
+  Мастер (Этап 1: папка → промпт/голос → лента агента + интерактивные карточки; Этап 2: DEMO, пробный прогон, чат узла, Done, публикация с прогрессом стадий), диалог «+ Добавить элемент» (папка/агент), каталог-модалка, Настройки (провайдеры и проверка ключей, профили моделей с выбором из списка провайдера, цены моделей, статистика токенов, CLI-агенты, интеграции Google с дозапросом скоупа, динамические настройки, промпт «Добавить настройку»). Бэкенд для всех экранов уже есть в T03–T08b; новых REST-модулей в T10 нет.
   *Приёмка:* Playwright e2e на фейковом CLI и моке Drive: Сценарий 1 целиком — промпт → граф `gdrive.folder.source → image.grayscale → gdrive.folder.receiver` в DEMO → пробный прогон `100 / 100` → чат манипулятора «запускай при добавлении нового фото» → появился DRIVE_CHANGES-триггер → Done по всем узлам → публикация → статус PUBLISHED, ветка и worktree удалены, `SKILL.md` есть; Сценарий 4 на фейковом CLI: «Добавь поля для ключей Telegram-бота» → карточка INSTRUCTIONS → SECRET → поле в «Дополнительных», значение маскировано. Ручной прогон Сценария 1 на реальном Claude CLI и Google Drive — чек-лист в PR.
 
 ---
@@ -1009,12 +1105,13 @@ Push локальных публикаций в GitHub — не выполняе
 5. Ч/б в Сценарии 1 делается локально через `sharp`; ИИ-API изображений — опция узла (задел).
 6. Web и API по умолчанию доступны только на `127.0.0.1`; удалённый доступ — Tailscale/SSH-туннель, потому что логин в Фазе 1 выключен, а UI умеет запускать агента, меняющего код сервера.
 7. Gemini Interactions API, teleproto и Baileys в Фазу 1 не входят; для них заложены интерфейсы адаптеров.
+8. Конкретные modelId и цены не захардкожены: модели выбираются из списка провайдера, цены вводятся вручную (§11.2–11.3).
 
 **Риски:**
-1. **`drive.file` и существующая папка с фото.** Со скоупом `drive.file` приложение видит только файлы, созданные им или выбранные пользователем в Google Picker. Доступ к содержимому выбранной в Picker папки (уже лежащим и новым фото) нужно проверить на реальном аккаунте в T06. Запасные варианты: мультивыбор файлов в Picker; либо осознанное расширение скоупа источника до `drive.readonly` (требует вашего решения).
+1. **`drive.file` и существующая папка с фото.** Со скоупом `drive.file` приложение видит только файлы, созданные им или выбранные пользователем в Google Picker. Доступ к содержимому выбранной в Picker папки (уже лежащим и новым фото) нужно проверить на реальном аккаунте в T06. Запасные варианты: мультивыбор файлов в Picker; либо инкрементальный дозапрос `drive.readonly`, уже заложенный в схему и API (§13.5) и включаемый только явным подтверждением OWNER.
 2. **OAuth redirect.** Google не принимает LAN-IP как redirect URI. Работают `localhost` через SSH-туннель или HTTPS-домен Tailscale (`*.ts.net`).
-3. **Самопересборка сервера в контейнере.** Публикация пересобирает код из примонтированного репозитория и перезапускает контейнер. Сломанная сборка откатывается revert-коммитом; это покрывается тестом в T08.
-4. **Флаги Claude CLI** меняются между версиями. Runner устойчив к неизвестным событиям stream-json, а флаги сверяются с `claude --help` в T08.
+3. **Самопересборка сервера в контейнере.** Публикация пересобирает код из примонтированного репозитория и перезапускает контейнер. Сломанная сборка откатывается revert-коммитом; это покрывается тестом в T08a.
+4. **Флаги Claude CLI** меняются между версиями. Runner устойчив к неизвестным событиям stream-json, а флаги сверяются с `claude --help` в T08b. `--model` по умолчанию не передаётся.
 5. **Faster-Whisper на CPU.** Модель `small` даёт приемлемое качество для голосового ввода; `large-v3` без GPU будет медленной.
 
 **Открытые вопросы (не блокируют T01):**
