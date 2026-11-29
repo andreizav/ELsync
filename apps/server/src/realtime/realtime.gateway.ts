@@ -26,12 +26,25 @@ export class RealtimeGateway
   private pubClient: Redis | null = null;
   private subClient: Redis | null = null;
   private adapterReady = false;
+  private adapterAttached = false;
+  private namespace: Namespace | null = null;
 
   constructor(
     private readonly realtime: RealtimeService,
     private readonly redis: RedisService,
     @Inject(AUTH_IDENTITY_RESOLVER) private readonly identityResolver: AuthIdentityResolver,
   ) {}
+
+  /**
+   * Redis-адаптер связывает основной сервер и превью-инстансы (§9): события DEMO-прогона из
+   * превью доходят до UI. `afterInit` шлюза NestJS вызывает раньше `onModuleInit`, поэтому
+   * адаптер подключается тем из них, кто окажется вторым.
+   */
+  private attachRedisAdapter(): void {
+    if (this.adapterAttached || !this.namespace || !this.pubClient || !this.subClient) return;
+    this.namespace.server.adapter(createAdapter(this.pubClient, this.subClient));
+    this.adapterAttached = true;
+  }
 
   async onModuleInit(): Promise<void> {
     if (!this.redis.isConfigured) return;
@@ -43,15 +56,15 @@ export class RealtimeGateway
       this.pubClient = pub;
       this.subClient = sub;
       this.adapterReady = true;
+      this.attachRedisAdapter();
     } catch (error) {
       this.logger.warn(`Socket.IO Redis adapter не подключён: ${describeError(error)}`);
     }
   }
 
   afterInit(namespace: Namespace): void {
-    if (this.adapterReady && this.pubClient && this.subClient) {
-      namespace.server.adapter(createAdapter(this.pubClient, this.subClient));
-    }
+    this.namespace = namespace;
+    this.attachRedisAdapter();
 
     // Аутентификация выполняется до отправки CONNECT клиенту, чтобы обработчики
     // `subscribe`/`unsubscribe` в handleConnection всегда успевали навеситься до первого события.

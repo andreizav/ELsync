@@ -27,6 +27,8 @@ import { RealtimeService } from '../../core/realtime.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { DialogsService } from '../../dialogs/dialogs.service';
 import { VoiceButtonComponent } from '../../shared/voice-button/voice-button.component';
+import { AgentJobSession } from '../agent-job/agent-job.session';
+import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.component';
 
 export interface ChatTargetOption {
   key: string;
@@ -48,7 +50,15 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
 /** Панель Чата проекта: выбор модели/CLI-агента, Общение/Создание файлов, лента и draftPrompt (§14.8). */
 @Component({
   selector: 'els-chat-panel',
-  imports: [FormsModule, MatSelectModule, TranslatePipe, VoiceButtonComponent],
+  imports: [
+    FormsModule,
+    MatSelectModule,
+    TranslatePipe,
+    VoiceButtonComponent,
+    JobPublishPanelComponent,
+  ],
+  // FILE_WRITE: задача CHAT_FILE_WRITE треда — гейты, дифф и публикация прямо в чате (§3.7).
+  providers: [AgentJobSession],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="flex h-full flex-col bg-[var(--el-bg-surface)] text-[var(--el-text)]">
@@ -218,6 +228,22 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
                       </li>
                     }
                   </ul>
+                  @if (diff.patch) {
+                    <details class="mt-1.5">
+                      <summary class="cursor-pointer text-[11px] text-[var(--el-accent)]">
+                        {{ 'CHAT.FILE_DIFF_PATCH' | translate }}
+                      </summary>
+                      <pre
+                        class="mt-1 max-h-64 overflow-auto font-mono text-[10px]"
+                        data-testid="chat-file-patch"
+                        >{{ diff.patch }}</pre>
+                    </details>
+                  }
+                  @if (msg.id === lastDiffMessageId() && jobSession.job()?.id === diff.jobId) {
+                    <div class="mt-2 border-t border-[var(--el-border)] pt-2">
+                      <els-job-publish-panel />
+                    </div>
+                  }
                 </div>
               }
             </li>
@@ -293,6 +319,12 @@ export class ChatPanelComponent {
 
   readonly isProviderTarget = computed(() => this.selectedTarget()?.type === 'provider');
 
+  readonly jobSession = inject(AgentJobSession);
+  /** Кнопки публикации — только у последнего диффа треда. */
+  readonly lastDiffMessageId = computed(
+    () => [...this.messages()].reverse().find((m) => m.fileDiff !== undefined)?.id ?? null,
+  );
+
   constructor() {
     void this.loadTargets();
 
@@ -305,6 +337,7 @@ export class ChatPanelComponent {
       }
 
       this.mode.set(currentThread.mode);
+      if (currentThread.worktreeJobId) void this.jobSession.open(currentThread.worktreeJobId);
       this.selectedTarget.set(currentThread.target);
       this.ensureOptionExists(currentThread.target);
       void this.loadMessages(currentThread.id);
@@ -469,6 +502,8 @@ export class ChatPanelComponent {
       if (response.reply) {
         this.appendMessageUnique(response.reply);
       }
+      // FILE_WRITE: сообщение поставило задачу CHAT_FILE_WRITE — подписываемся на её ленту и публикацию.
+      if (response.jobId) void this.jobSession.open(response.jobId);
       this.draftText.set('');
       this.inputMode = 'text';
     } catch (error) {

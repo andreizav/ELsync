@@ -4,5 +4,10 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["e2e/**/*.ts", "playwright.config.ts"]
+  "include": [
+    "e2e/**/*.ts",
+    "e2e-full/**/*.ts",
+    "playwright.config.ts",
+    "playwright.full.config.ts"
+  ]
 }

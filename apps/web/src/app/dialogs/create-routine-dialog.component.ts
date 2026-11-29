@@ -1,12 +1,13 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
-import type { ExecutionMode, FolderTreeNode } from '@elsync/shared';
+import type { CliAgentView, ExecutionMode, FolderTreeNode } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { ShellStoreService } from '../core/shell-store.service';
+import { VoiceButtonComponent } from '../shared/voice-button/voice-button.component';
 
 export interface CreateRoutineDialogData {
   folderId?: string;
@@ -15,100 +16,168 @@ export interface CreateRoutineDialogData {
   executionMode?: ExecutionMode;
 }
 
+type CliAgentKind = 'claude_cli' | 'gemini_cli';
+
+function cliKind(agent: CliAgentView): CliAgentKind {
+  return agent.type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli';
+}
+
+function errorMessage(error: unknown): string {
+  const body = (error as { error?: { error?: { message?: unknown } } } | null)?.error?.error;
+  if (typeof body?.message === 'string') return body.message;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Мастер «+ Создать рутину», Этап 1 (§14.3): папка → название (опционально) и промпт с 🎙 →
+ * агент/модель → режим выполнения → «Собрать» (`POST /agent-jobs`, `CREATE_ROUTINE`).
+ * Экран сборки и Этап 2 (DEMO) — в рабочей области рутины. «Пустая рутина» — ручной режим.
+ */
 @Component({
   selector: 'els-create-routine-dialog',
-  imports: [FormsModule, MatButtonModule, MatDialogModule, TranslatePipe],
+  imports: [FormsModule, MatButtonModule, MatDialogModule, TranslatePipe, VoiceButtonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h1 mat-dialog-title class="!text-base !font-semibold !text-[var(--el-text)]">
-      {{ 'DIALOGS.CREATE_ROUTINE_TITLE' | translate }}
+      {{ 'WIZARD.TITLE' | translate }}
     </h1>
     <form (ngSubmit)="submit()">
-      <mat-dialog-content class="flex flex-col gap-3 !pt-1 min-w-80">
-        <p
-          class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-2 text-xs text-[var(--el-text-muted)]"
-        >
-          {{ 'DIALOGS.ROUTINE_WIZARD_STUB_HINT' | translate }}
-        </p>
+      <mat-dialog-content class="flex min-w-96 flex-col gap-3 !pt-1 text-xs">
+        <ol class="flex gap-3 text-[11px] text-[var(--el-text-muted)]">
+          <li [class.text-[var(--el-accent)]]="step() === 1">
+            1. {{ 'WIZARD.STEP_FOLDER' | translate }}
+          </li>
+          <li [class.text-[var(--el-accent)]]="step() === 2">
+            2. {{ 'WIZARD.STEP_PROMPT' | translate }}
+          </li>
+        </ol>
 
-        @if (data?.promptText) {
-          <div class="flex flex-col gap-1">
-            <span class="text-xs font-medium text-[var(--el-text-muted)]">
-              {{ 'DIALOGS.INITIAL_PROMPT_PREVIEW' | translate }}
-            </span>
-            <p
-              class="max-h-28 overflow-y-auto rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-2 text-xs text-[var(--el-text)] whitespace-pre-wrap"
+        @if (step() === 1) {
+          <label class="flex flex-col gap-1">
+            <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.FOLDER' | translate }}</span>
+            <select
+              name="folder"
+              data-testid="wizard-folder"
+              class="els-input"
+              [(ngModel)]="folderId"
             >
-              {{ data?.promptText }}
-            </p>
+              @for (folder of flatFolders(); track folder.id) {
+                <option [value]="folder.id">{{ folder.name }}</option>
+              }
+            </select>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.NEW_FOLDER' | translate }}</span>
+            <div class="flex gap-2">
+              <input name="newFolder" class="els-input flex-1" [(ngModel)]="newFolderName" />
+              <button
+                type="button"
+                class="els-btn"
+                [disabled]="!newFolderName.trim()"
+                (click)="createFolder()"
+              >
+                {{ 'DIALOGS.CREATE' | translate }}
+              </button>
+            </div>
+          </label>
+        } @else {
+          <label class="flex flex-col gap-1">
+            <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.NAME' | translate }}</span>
+            <input
+              name="name"
+              data-testid="wizard-name"
+              class="els-input"
+              [placeholder]="'WIZARD.NAME_HINT' | translate"
+              [(ngModel)]="name"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.PROMPT' | translate }}</span>
+            <div class="flex items-start gap-2">
+              <textarea
+                #promptArea
+                name="prompt"
+                rows="6"
+                data-testid="wizard-prompt"
+                class="els-input min-w-0 flex-1"
+                [placeholder]="'WIZARD.PROMPT_HINT' | translate"
+                [(ngModel)]="promptText"
+                (input)="inputMode = 'text'"
+              ></textarea>
+              <els-voice-button
+                [targetInput]="promptArea"
+                (transcribed)="onVoice(promptArea.value)"
+              />
+            </div>
+          </label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="flex flex-col gap-1">
+              <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.AGENT' | translate }}</span>
+              <select name="agent" class="els-input" [(ngModel)]="agent">
+                @for (option of agentOptions(); track option) {
+                  <option [value]="option">{{ 'WIZARD.AGENT_' + option | translate }}</option>
+                }
+              </select>
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.MODEL' | translate }}</span>
+              <input
+                name="model"
+                class="els-input"
+                [placeholder]="'WIZARD.MODEL_DEFAULT' | translate"
+                [(ngModel)]="modelId"
+              />
+            </label>
           </div>
+          <fieldset class="flex gap-3">
+            <legend class="mb-1 text-[var(--el-text-muted)]">
+              {{ 'WIZARD.EXECUTION_MODE' | translate }}
+            </legend>
+            <label class="flex items-center gap-1">
+              <input type="radio" name="mode" value="auto" [(ngModel)]="executionMode" />
+              {{ 'WIZARD.MODE_AUTO' | translate }}
+            </label>
+            <label class="flex items-center gap-1">
+              <input type="radio" name="mode" value="step_confirm" [(ngModel)]="executionMode" />
+              {{ 'WIZARD.MODE_STEP_CONFIRM' | translate }}
+            </label>
+          </fieldset>
+          <label class="flex items-center gap-2 text-[var(--el-text-muted)]">
+            <input type="checkbox" name="empty" [(ngModel)]="emptyRoutine" />
+            {{ 'WIZARD.EMPTY_ROUTINE' | translate }}
+          </label>
         }
-
-        <div class="flex flex-col gap-1">
-          <label for="routine-name" class="text-xs font-medium text-[var(--el-text-muted)]">
-            {{ 'DIALOGS.ROUTINE_NAME_LABEL' | translate }}
-          </label>
-          <input
-            id="routine-name"
-            name="name"
-            type="text"
-            required
-            maxlength="200"
-            [(ngModel)]="name"
-            class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-2 text-sm text-[var(--el-text)]"
-          />
-        </div>
-
-        <div class="flex flex-col gap-1">
-          <label for="routine-folder" class="text-xs font-medium text-[var(--el-text-muted)]">
-            {{ 'DIALOGS.ROUTINE_FOLDER_LABEL' | translate }}
-          </label>
-          <select
-            id="routine-folder"
-            name="folderId"
-            required
-            [(ngModel)]="folderId"
-            class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-2 text-sm text-[var(--el-text)]"
-          >
-            @for (folder of flatFolders(); track folder.id) {
-              <option [value]="folder.id">{{ folder.name }}</option>
-            }
-          </select>
-        </div>
-
-        <div class="flex flex-col gap-1">
-          <label for="routine-mode" class="text-xs font-medium text-[var(--el-text-muted)]">
-            {{ 'DIALOGS.ROUTINE_MODE_LABEL' | translate }}
-          </label>
-          <select
-            id="routine-mode"
-            name="executionMode"
-            [(ngModel)]="executionMode"
-            class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-2 text-sm text-[var(--el-text)]"
-          >
-            <option value="auto">{{ 'DIALOGS.ROUTINE_MODE_AUTO' | translate }}</option>
-            <option value="step_confirm">
-              {{ 'DIALOGS.ROUTINE_MODE_STEP_CONFIRM' | translate }}
-            </option>
-          </select>
-        </div>
-
-        @if (errorText()) {
-          <p role="alert" class="text-xs text-[var(--el-danger)]">{{ errorText() }}</p>
+        @if (errorText(); as message) {
+          <p class="text-[var(--el-danger)]" role="alert">{{ message }}</p>
         }
       </mat-dialog-content>
       <mat-dialog-actions align="end" class="gap-2">
         <button mat-button type="button" (click)="dialogRef.close()">
           {{ 'DIALOGS.CANCEL' | translate }}
         </button>
-        <button
-          mat-flat-button
-          type="submit"
-          [disabled]="submitting() || !name.trim() || !folderId"
-          class="!bg-[var(--el-accent)] !text-white"
-        >
-          {{ 'DIALOGS.CREATE' | translate }}
-        </button>
+        @if (step() === 1) {
+          <button
+            mat-flat-button
+            type="button"
+            data-testid="wizard-next"
+            [disabled]="!folderId"
+            (click)="step.set(2)"
+          >
+            {{ 'WIZARD.NEXT' | translate }}
+          </button>
+        } @else {
+          <button mat-button type="button" (click)="step.set(1)">
+            {{ 'WIZARD.BACK' | translate }}
+          </button>
+          <button
+            mat-flat-button
+            type="submit"
+            data-testid="wizard-build"
+            [disabled]="!canSubmit()"
+          >
+            {{ (emptyRoutine ? 'DIALOGS.CREATE' : 'WIZARD.BUILD') | translate }}
+          </button>
+        }
       </mat-dialog-actions>
     </form>
   `,
@@ -120,49 +189,117 @@ export class CreateRoutineDialogComponent {
   private readonly store = inject(ShellStoreService);
   private readonly router = inject(Router);
 
+  /** Из черновика чата папка уже известна — сразу шаг промпта. */
+  readonly step = signal<1 | 2>(this.data?.folderId && this.data.promptText ? 2 : 1);
   name = this.data?.title ?? '';
-  folderId = this.data?.folderId ?? this.firstFolderId();
+  folderId = this.data?.folderId ?? this.store.folders()[0]?.id ?? '';
+  newFolderName = '';
+  promptText = this.data?.promptText ?? '';
+  inputMode: 'text' | 'voice' = 'text';
   executionMode: ExecutionMode = this.data?.executionMode ?? 'auto';
+  agent: CliAgentKind = 'claude_cli';
+  modelId = '';
+  emptyRoutine = false;
   readonly submitting = signal(false);
   readonly errorText = signal('');
+  private readonly cliAgents = signal<CliAgentView[]>([]);
+
+  readonly agentOptions = computed<CliAgentKind[]>(() => {
+    const kinds = new Set(this.cliAgents().map(cliKind));
+    kinds.add('claude_cli');
+    return [...kinds];
+  });
+
+  constructor() {
+    void this.api
+      .listCliAgents()
+      .then((agents) => {
+        this.cliAgents.set(agents);
+        const preferred = agents.find((a) => a.isDefault);
+        if (preferred) this.agent = cliKind(preferred);
+      })
+      .catch(() => undefined);
+  }
 
   flatFolders(): FolderTreeNode[] {
     const out: FolderTreeNode[] = [];
     const walk = (nodes: FolderTreeNode[]): void => {
-      for (const n of nodes) {
-        out.push(n);
-        walk(n.children);
+      for (const node of nodes) {
+        out.push(node);
+        walk(node.children);
       }
     };
     walk(this.store.folders());
     return out;
   }
 
+  canSubmit(): boolean {
+    if (this.submitting() || !this.folderId) return false;
+    return this.emptyRoutine ? this.name.trim().length > 0 : this.promptText.trim().length > 0;
+  }
+
+  onVoice(value: string): void {
+    this.promptText = value;
+    this.inputMode = 'voice';
+  }
+
+  async createFolder(): Promise<void> {
+    try {
+      const folder = await this.api.createFolder({ name: this.newFolderName.trim() });
+      await this.store.refreshTree();
+      this.folderId = folder.id;
+      this.newFolderName = '';
+    } catch (error) {
+      this.errorText.set(errorMessage(error));
+    }
+  }
+
   async submit(): Promise<void> {
-    const trimmed = this.name.trim();
-    if (!trimmed || !this.folderId || this.submitting()) return;
+    if (!this.canSubmit()) return;
     this.submitting.set(true);
     this.errorText.set('');
     try {
-      const detail = await this.api.createRoutine({
-        folderId: this.folderId,
-        name: trimmed,
-        executionMode: this.executionMode,
-        concurrency: 1,
-        priority: 0,
-        ...(this.data?.promptText ? { description: this.data.promptText } : {}),
-      });
+      const routineId = this.emptyRoutine ? await this.createEmpty() : await this.startBuild();
       await this.store.refreshTree();
-      this.dialogRef.close(detail.routine.id);
-      await this.router.navigate(['/routines', detail.routine.id]);
+      this.dialogRef.close(routineId);
+      await this.router.navigate(['/routines', routineId]);
     } catch (error) {
-      this.errorText.set(error instanceof Error ? error.message : 'Error');
+      this.errorText.set(errorMessage(error));
     } finally {
       this.submitting.set(false);
     }
   }
 
-  private firstFolderId(): string {
-    return this.store.folders()[0]?.id ?? '';
+  private async createEmpty(): Promise<string> {
+    const detail = await this.api.createRoutine({
+      folderId: this.folderId,
+      name: this.name.trim(),
+      executionMode: this.executionMode,
+      concurrency: 1,
+      priority: 0,
+    });
+    return detail.routine.id;
+  }
+
+  /** Агент создаёт DRAFT-рутину и worktree; название и режим задаются сразу, если указаны. */
+  private async startBuild(): Promise<string> {
+    const modelId = this.modelId.trim();
+    const job = await this.api.createAgentJob({
+      kind: 'CREATE_ROUTINE',
+      text: this.promptText.trim(),
+      inputMode: this.inputMode,
+      folderId: this.folderId,
+      model: { agent: this.agent, ...(modelId && { modelId }) },
+    });
+    const routineId = job.prompt.routineId;
+    if (!routineId) throw new Error('сервер не вернул рутину задачи');
+    const name = this.name.trim();
+    if (name || this.executionMode !== 'auto') {
+      await this.api.updateRoutine(routineId, {
+        ...(name && { name }),
+        executionMode: this.executionMode,
+      });
+    }
+    return routineId;
   }
 }

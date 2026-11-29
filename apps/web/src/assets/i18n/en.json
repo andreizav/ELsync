@@ -177,7 +177,90 @@
     "TITLE": "Settings",
     "SUBTITLE": "General UI settings (full tabs for providers, models, and usage will be added in T10)",
     "LANGUAGE_SECTION": "Interface language",
-    "T10_STUB": "Tabs for AI providers, Models, Tokens, CLI agents, Integrations, and Advanced will be added in T10."
+    "T10_STUB": "Tabs for AI providers, Models, Tokens, CLI agents, Integrations, and Advanced will be added in T10.",
+    "ADDITIONAL": {
+      "CLEAR": "Clear",
+      "NOT_SET": "not set"
+    },
+    "ADD_SETTING": "Add setting",
+    "ADD_SETTING_PLACEHOLDER": "E.g. “Add fields for Telegram bot keys”",
+    "CLI": {
+      "AUTH": "Authentication",
+      "AUTH_API_KEY": "API key",
+      "AUTH_SUBSCRIPTION": "Subscription login",
+      "BIN": "Binary",
+      "EMPTY": "No CLI agents found",
+      "MAKE_DEFAULT": "Make default",
+      "TYPE": "Agent",
+      "VERSION": "Version"
+    },
+    "DELETE": "Delete",
+    "DISABLE": "Disable",
+    "ENABLE": "Enable",
+    "GOOGLE": {
+      "CONFIRM_UPGRADE": "Confirm upgrade",
+      "CONNECT": "Connect Google account",
+      "EMPTY": "No Google accounts connected",
+      "REASON": "Why access is needed",
+      "REQUEST_READONLY": "Request drive.readonly",
+      "UPGRADE_WARNING": "The app will be able to read your whole Google Drive."
+    },
+    "MODELS": {
+      "FALLBACK1": "Fallback 1",
+      "FALLBACK2": "Fallback 2",
+      "NOT_SET": "not set",
+      "NO_MODELS": "No models: connect a provider on the “AI providers” tab",
+      "PRIMARY": "Primary",
+      "PURPOSE": {
+        "alert_resolver": "Alert resolver",
+        "element_runtime": "Element runtime",
+        "routine_build": "Routine build",
+        "stt_postprocess": "STT post-processing"
+      }
+    },
+    "PRICES": {
+      "CACHE_READ": "Cache read, $/1M",
+      "CACHE_WRITE": "Cache write, $/1M",
+      "EMPTY": "No prices — cost is not computed",
+      "INPUT": "Input, $/1M",
+      "MODEL": "Model",
+      "OUTPUT": "Output, $/1M"
+    },
+    "PROVIDERS": {
+      "ADD": "Add provider",
+      "CHECK": "Check",
+      "EMPTY": "No providers",
+      "KEY": "API key",
+      "NAME": "Name",
+      "REPLACE_KEY": "Replace key",
+      "TYPE": "Type"
+    },
+    "SAVE": "Save",
+    "TAB": {
+      "additional": "Additional",
+      "cli": "CLI agents",
+      "integrations": "Integrations",
+      "language": "Language",
+      "models": "Models",
+      "prices": "Prices",
+      "providers": "AI providers",
+      "usage": "Tokens"
+    },
+    "USAGE": {
+      "CALLS": "Calls",
+      "COST_UNKNOWN": "cost unknown",
+      "DAYS": "{{days}} days",
+      "EMPTY": "No model calls in this period",
+      "GROUP": {
+        "day": "by day",
+        "model": "by model",
+        "provider": "by provider",
+        "routine": "by routine"
+      },
+      "KEY": "Group",
+      "TOKENS": "Tokens",
+      "TOTAL": "Total: input {{input}}, output {{output}}"
+    }
   },
   "CHAT": {
     "TITLE": "Project chat",
@@ -205,7 +288,8 @@
       "GOAL_ELEMENT": "For element",
       "TEST_ROUTINE": "Test in routine creation",
       "CREATE_ELEMENT": "Create element from prompt"
-    }
+    },
+    "FILE_DIFF_PATCH": "Show patch"
   },
   "VOICE": {
     "START": "Voice input",
@@ -223,5 +307,136 @@
     "IMPORT_SUCCESS": "Routine imported",
     "NODE_ADDED": "Node added to canvas",
     "NONE": "—"
+  },
+  "ADD_ELEMENT": {
+    "CHANGE": "Change",
+    "CHECK_LINK": "Check folder",
+    "TAB_AGENT": "Agent",
+    "TAB_FOLDER": "Folder",
+    "TOGGLE": {
+      "preserveIncomingKind": "Preserve incoming kind",
+      "reactiveTrigger": "Reactive trigger (run on new data)"
+    }
+  },
+  "FS": {
+    "EMPTY": "No subfolders",
+    "PICK": "Pick this folder"
+  },
+  "INPUT_CARD": {
+    "ALLOW": "Allow",
+    "CONNECT_GOOGLE": "Connect Google",
+    "DENY": "Deny",
+    "DONE": "Done",
+    "DRIVE_FOLDER_ID": "Google Drive folder ID",
+    "FOLDER_GDRIVE": "Google Drive",
+    "FOLDER_LOCAL": "Server",
+    "KIND": {
+      "CHOICE": "Choice",
+      "CONFIRM": "Confirmation",
+      "FOLDER_PICK": "Folder",
+      "INSTRUCTIONS": "Instructions",
+      "OAUTH_CONNECT": "Account connection",
+      "QR": "QR code",
+      "SECRET": "Secret",
+      "TEXT": "Text"
+    },
+    "QR_DONE": "Scanned",
+    "QR_HINT": "Scan the code with the phone app",
+    "SAVE_SECRET": "Save secret",
+    "SECRET_HINT": "The value is encrypted on the server; the agent only gets a secret:// reference",
+    "SECRET_LABEL": "Secret value",
+    "SEND": "Send"
+  },
+  "JOB": {
+    "APPROVED_COUNT": "Nodes done: {{done}} / {{total}}",
+    "DIFF_TITLE": "Branch {{branch}} changes: {{count}} files",
+    "DISCARD": "Discard DEMO",
+    "DISCARD_CONFIRM": "Remove worktree and branch?",
+    "DISCARD_YES": "Yes, discard",
+    "DONE_BUTTON": "Done",
+    "FEED_EMPTY": "No agent messages yet",
+    "GATE": {
+      "allowlist": "allowlist",
+      "build": "build",
+      "test": "test",
+      "typecheck": "typecheck"
+    },
+    "KIND": {
+      "ADD_SETTING": "Add setting",
+      "CHAT_FILE_WRITE": "Chat file write",
+      "CREATE_ELEMENT": "Create element",
+      "CREATE_ROUTINE": "Create routine",
+      "EDIT_NODE": "Edit node",
+      "EDIT_ROUTINE": "Edit routine"
+    },
+    "NODE_CHAT": "Node chat “{{label}}”",
+    "NODE_DONE": "Done",
+    "OPEN_ADDITIONAL_SETTINGS": "Open “Additional”",
+    "PANEL_TITLE": "Agent job",
+    "PREVIEW_LINK": "Preview",
+    "ROLE": {
+      "agent": "Agent",
+      "system": "System",
+      "tool": "Tool",
+      "user": "You"
+    },
+    "SEND": "Send",
+    "STAGE": {
+      "cleanup": "cleanup",
+      "done": "done",
+      "gates": "gates",
+      "index": "index",
+      "merge": "merge",
+      "restart": "restart",
+      "skill": "SKILL.md"
+    },
+    "STATUS": {
+      "DISCARDED": "Discarded",
+      "FAILED": "Failed",
+      "PREPARING": "Preparing",
+      "PUBLISHED": "Published",
+      "PUBLISHING": "Publishing",
+      "QUEUED": "Queued",
+      "READY_FOR_REVIEW": "Ready for review",
+      "RUNNING": "Agent running",
+      "TESTING": "Testing",
+      "WAITING_USER": "Waiting for you"
+    },
+    "CHAT_PLACEHOLDER": "Message to the agent…",
+    "NODE_CHAT_PLACEHOLDER": "What to change in this node?",
+    "GATES_RUNNING": "Running gates…",
+    "RUN_GATES": "Run gates",
+    "PUBLISHING": "Publishing…",
+    "PUBLISH": "Publish",
+    "BLOCKED_GATES": "Gates must pass first",
+    "BLOCKED_NODES": "Press Done on every DEMO node",
+    "STAGE_DEMO": "Stage 2 — demo test",
+    "STAGE_BUILD": "Agent build"
+  },
+  "WIZARD": {
+    "AGENT": "Agent",
+    "AGENT_claude_cli": "Claude CLI",
+    "AGENT_gemini_cli": "Gemini CLI",
+    "BACK": "Back",
+    "BUILD": "Build",
+    "EDIT_PROMPT": "What to change?",
+    "EDIT_ROUTINE": "Edit routine",
+    "EDIT_START": "Start editing",
+    "EMPTY_ROUTINE": "Empty routine without the agent (manual)",
+    "EXECUTION_MODE": "Execution mode",
+    "FOLDER": "Folder",
+    "MODEL": "Model",
+    "MODEL_DEFAULT": "default — agent model",
+    "MODE_AUTO": "Automatic",
+    "MODE_STEP_CONFIRM": "Confirm each step",
+    "NAME": "Name",
+    "NAME_HINT": "Optional — the agent will suggest",
+    "NEW_FOLDER": "New folder",
+    "NEXT": "Next",
+    "PROMPT": "What the routine should do",
+    "PROMPT_HINT": "E.g. “Take new photos from a Drive folder and save B/W copies next to them”",
+    "STEP_FOLDER": "Folder",
+    "STEP_PROMPT": "Description",
+    "TITLE": "+ Create routine"
   }
 }

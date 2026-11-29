@@ -1,13 +1,20 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
+  AgentGatesResult,
+  AgentJobView,
+  AgentMessage,
+  AgentPrompt,
   AiProvider,
   Alert,
   AlertActionRequest,
   AlertReplyRequest,
+  AnswerUserInputSecretResponse,
   ChatMessage,
   ChatThread,
+  CliAgentCheckResult,
   CliAgentView,
+  CreateAiProviderRequest,
   CreateChatThreadRequest,
   CreateFolderRequest,
   CreateRoutineRequest,
@@ -17,10 +24,25 @@ import type {
   ElementsQuery,
   Folder,
   FolderTreeNode,
+  FsBrowseResponse,
+  GoogleAccountView,
+  GoogleAuthUrlResponse,
+  GoogleScopeUpgradeRequest,
   HealthResponse,
+  ModelPriceView,
+  ModelProfile,
+  ModelPurpose,
+  PatchCliAgentRequest,
+  PostAgentMessageRequest,
   PostChatMessageRequest,
   PostChatMessageResponse,
+  PreviewStatus,
+  ProviderCheckResponse,
   ProviderModelInfo,
+  ProviderType,
+  PublishAgentJobResponse,
+  PutModelPriceRequest,
+  PutModelProfileRequest,
   Routine,
   RoutineDetail,
   RoutineExport,
@@ -30,9 +52,18 @@ import type {
   RoutineVersionView,
   RunView,
   RunsQuery,
+  SettingDefinition,
+  SettingValueView,
   SttResponse,
+  UpdateAiProviderRequest,
   UpdateChatThreadRequest,
   UpdateRoutineRequest,
+  UsageSummaryQuery,
+  UsageSummaryResponse,
+  UserInputAnswer,
+  UserInputRequest,
+  UserInputRequestsQuery,
+  WorktreeDiff,
 } from '@elsync/shared';
 import { API_PREFIX } from '@elsync/shared/constants';
 import { firstValueFrom } from 'rxjs';
@@ -179,5 +210,214 @@ export class ApiService {
 
   listCliAgents(): Promise<CliAgentView[]> {
     return firstValueFrom(this.http.get<CliAgentView[]>(`${BASE}/cli-agents`));
+  }
+
+  // ── Агентские задачи (§8.2, T08a/T08b) ──────────────────────────────
+
+  createAgentJob(body: AgentPrompt): Promise<AgentJobView> {
+    return firstValueFrom(this.http.post<AgentJobView>(`${BASE}/agent-jobs`, body));
+  }
+
+  getAgentJob(id: string): Promise<AgentJobView> {
+    return firstValueFrom(this.http.get<AgentJobView>(`${BASE}/agent-jobs/${id}`));
+  }
+
+  listAgentMessages(jobId: string): Promise<AgentMessage[]> {
+    return firstValueFrom(this.http.get<AgentMessage[]>(`${BASE}/agent-jobs/${jobId}/messages`));
+  }
+
+  postAgentMessage(jobId: string, body: PostAgentMessageRequest): Promise<AgentMessage> {
+    return firstValueFrom(
+      this.http.post<AgentMessage>(`${BASE}/agent-jobs/${jobId}/messages`, body),
+    );
+  }
+
+  approveNode(jobId: string, nodeId: string): Promise<{ approved: true; nodeId: string }> {
+    return firstValueFrom(
+      this.http.post<{ approved: true; nodeId: string }>(
+        `${BASE}/agent-jobs/${jobId}/nodes/${nodeId}/approve`,
+        {},
+      ),
+    );
+  }
+
+  getJobDiff(jobId: string): Promise<WorktreeDiff> {
+    return firstValueFrom(this.http.get<WorktreeDiff>(`${BASE}/agent-jobs/${jobId}/diff`));
+  }
+
+  runGates(jobId: string): Promise<AgentGatesResult> {
+    return firstValueFrom(
+      this.http.post<AgentGatesResult>(`${BASE}/agent-jobs/${jobId}/gates`, {}),
+    );
+  }
+
+  publishJob(jobId: string): Promise<PublishAgentJobResponse> {
+    return firstValueFrom(
+      this.http.post<PublishAgentJobResponse>(`${BASE}/agent-jobs/${jobId}/publish`, {}),
+    );
+  }
+
+  discardJob(jobId: string): Promise<{ discarded: true }> {
+    return firstValueFrom(
+      this.http.post<{ discarded: true }>(`${BASE}/agent-jobs/${jobId}/discard`, {}),
+    );
+  }
+
+  getPreview(jobId: string): Promise<PreviewStatus> {
+    return firstValueFrom(this.http.get<PreviewStatus>(`${BASE}/agent-jobs/${jobId}/preview`));
+  }
+
+  restartPreview(jobId: string): Promise<PreviewStatus> {
+    return firstValueFrom(
+      this.http.post<PreviewStatus>(`${BASE}/agent-jobs/${jobId}/preview/restart`, {}),
+    );
+  }
+
+  // ── Карточки запросов агента ────────────────────────────────────────
+
+  listUserInputRequests(query: UserInputRequestsQuery = {}): Promise<UserInputRequest[]> {
+    let params = new HttpParams();
+    if (query.status) params = params.set('status', query.status);
+    if (query.jobId) params = params.set('jobId', query.jobId);
+    return firstValueFrom(
+      this.http.get<UserInputRequest[]>(`${BASE}/user-input-requests`, { params }),
+    );
+  }
+
+  answerUserInput(id: string, body: UserInputAnswer): Promise<UserInputRequest> {
+    return firstValueFrom(
+      this.http.post<UserInputRequest>(`${BASE}/user-input-requests/${id}/answer`, body),
+    );
+  }
+
+  /** Значение секрета уходит прямо в сервер; агент получит только `secret://<id>`. */
+  submitUserInputSecret(id: string, value: string): Promise<AnswerUserInputSecretResponse> {
+    return firstValueFrom(
+      this.http.post<AnswerUserInputSecretResponse>(`${BASE}/user-input-requests/${id}/secret`, {
+        value,
+      }),
+    );
+  }
+
+  // ── Провайдеры, модели, цены, учёт ──────────────────────────────────
+
+  createProvider(body: CreateAiProviderRequest): Promise<AiProvider> {
+    return firstValueFrom(this.http.post<AiProvider>(`${BASE}/providers`, body));
+  }
+
+  updateProvider(id: string, body: UpdateAiProviderRequest): Promise<AiProvider> {
+    return firstValueFrom(this.http.patch<AiProvider>(`${BASE}/providers/${id}`, body));
+  }
+
+  deleteProvider(id: string): Promise<void> {
+    return firstValueFrom(this.http.delete(`${BASE}/providers/${id}`)).then(() => undefined);
+  }
+
+  checkProvider(id: string): Promise<ProviderCheckResponse> {
+    return firstValueFrom(
+      this.http.post<ProviderCheckResponse>(`${BASE}/providers/${id}/check`, {}),
+    );
+  }
+
+  listModelProfiles(): Promise<ModelProfile[]> {
+    return firstValueFrom(this.http.get<ModelProfile[]>(`${BASE}/model-profiles`));
+  }
+
+  putModelProfile(purpose: ModelPurpose, body: PutModelProfileRequest): Promise<ModelProfile> {
+    return firstValueFrom(this.http.put<ModelProfile>(`${BASE}/model-profiles/${purpose}`, body));
+  }
+
+  listModelPrices(): Promise<ModelPriceView[]> {
+    return firstValueFrom(this.http.get<ModelPriceView[]>(`${BASE}/model-prices`));
+  }
+
+  putModelPrice(
+    provider: ProviderType,
+    modelId: string,
+    body: PutModelPriceRequest,
+  ): Promise<ModelPriceView> {
+    return firstValueFrom(
+      this.http.put<ModelPriceView>(
+        `${BASE}/model-prices/${provider}/${encodeURIComponent(modelId)}`,
+        body,
+      ),
+    );
+  }
+
+  getUsageSummary(query: Partial<UsageSummaryQuery> = {}): Promise<UsageSummaryResponse> {
+    let params = new HttpParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined) params = params.set(key, String(value));
+    }
+    return firstValueFrom(this.http.get<UsageSummaryResponse>(`${BASE}/usage/summary`, { params }));
+  }
+
+  // ── CLI-агенты ──────────────────────────────────────────────────────
+
+  updateCliAgent(id: string, body: PatchCliAgentRequest): Promise<CliAgentView> {
+    return firstValueFrom(this.http.patch<CliAgentView>(`${BASE}/cli-agents/${id}`, body));
+  }
+
+  checkCliAgent(id: string): Promise<CliAgentCheckResult> {
+    return firstValueFrom(
+      this.http.post<CliAgentCheckResult>(`${BASE}/cli-agents/${id}/check`, {}),
+    );
+  }
+
+  // ── Интеграции Google ───────────────────────────────────────────────
+
+  listGoogleAccounts(): Promise<GoogleAccountView[]> {
+    return firstValueFrom(
+      this.http.get<GoogleAccountView[]>(`${BASE}/integrations/google/accounts`),
+    );
+  }
+
+  getGoogleAuthUrl(): Promise<GoogleAuthUrlResponse> {
+    return firstValueFrom(
+      this.http.get<GoogleAuthUrlResponse>(`${BASE}/integrations/google/auth-url`),
+    );
+  }
+
+  deleteGoogleAccount(id: string): Promise<void> {
+    return firstValueFrom(this.http.delete(`${BASE}/integrations/google/accounts/${id}`)).then(
+      () => undefined,
+    );
+  }
+
+  requestGoogleScopeUpgrade(
+    id: string,
+    body: GoogleScopeUpgradeRequest,
+  ): Promise<GoogleAuthUrlResponse> {
+    return firstValueFrom(
+      this.http.post<GoogleAuthUrlResponse>(
+        `${BASE}/integrations/google/accounts/${id}/scope-upgrade`,
+        body,
+      ),
+    );
+  }
+
+  // ── Настройки и ФС сервера ──────────────────────────────────────────
+
+  listSettingDefinitions(): Promise<SettingDefinition[]> {
+    return firstValueFrom(this.http.get<SettingDefinition[]>(`${BASE}/settings/definitions`));
+  }
+
+  listSettingValues(): Promise<SettingValueView[]> {
+    return firstValueFrom(this.http.get<SettingValueView[]>(`${BASE}/settings/values`));
+  }
+
+  putSettingValue(key: string, value: unknown): Promise<SettingValueView> {
+    return firstValueFrom(
+      this.http.put<SettingValueView>(`${BASE}/settings/values/${encodeURIComponent(key)}`, {
+        value,
+      }),
+    );
+  }
+
+  browseFs(path?: string, deviceId?: string): Promise<FsBrowseResponse> {
+    let params = new HttpParams();
+    if (path) params = params.set('path', path);
+    if (deviceId) params = params.set('deviceId', deviceId);
+    return firstValueFrom(this.http.get<FsBrowseResponse>(`${BASE}/fs/browse`, { params }));
   }
 }

@@ -177,7 +177,90 @@
     "TITLE": "Настройки",
     "SUBTITLE": "Общие параметры интерфейса (полные вкладки провайдеров, моделей и токенов — в T10)",
     "LANGUAGE_SECTION": "Язык интерфейса",
-    "T10_STUB": "Вкладки «ИИ-провайдеры», «Модели», «Токены», «CLI-агенты», «Интеграции» и «Дополнительные» будут добавлены в T10."
+    "T10_STUB": "Вкладки «ИИ-провайдеры», «Модели», «Токены», «CLI-агенты», «Интеграции» и «Дополнительные» будут добавлены в T10.",
+    "ADDITIONAL": {
+      "CLEAR": "Сбросить",
+      "NOT_SET": "не задано"
+    },
+    "ADD_SETTING": "Добавить настройку",
+    "ADD_SETTING_PLACEHOLDER": "Например: «Добавь поля для ключей Telegram-бота»",
+    "CLI": {
+      "AUTH": "Аутентификация",
+      "AUTH_API_KEY": "API-ключ",
+      "AUTH_SUBSCRIPTION": "Подписка (логин)",
+      "BIN": "Бинарь",
+      "EMPTY": "CLI-агенты не обнаружены",
+      "MAKE_DEFAULT": "По умолчанию",
+      "TYPE": "Агент",
+      "VERSION": "Версия"
+    },
+    "DELETE": "Удалить",
+    "DISABLE": "Выключить",
+    "ENABLE": "Включить",
+    "GOOGLE": {
+      "CONFIRM_UPGRADE": "Подтвердить дозапрос",
+      "CONNECT": "Подключить аккаунт Google",
+      "EMPTY": "Аккаунты Google не подключены",
+      "REASON": "Зачем нужен доступ",
+      "REQUEST_READONLY": "Запросить drive.readonly",
+      "UPGRADE_WARNING": "Приложение получит чтение всего Google Drive."
+    },
+    "MODELS": {
+      "FALLBACK1": "Fallback 1",
+      "FALLBACK2": "Fallback 2",
+      "NOT_SET": "не выбрана",
+      "NO_MODELS": "Нет моделей: подключите провайдера на вкладке «ИИ-провайдеры»",
+      "PRIMARY": "Основная",
+      "PURPOSE": {
+        "alert_resolver": "Разбор алертов",
+        "element_runtime": "Узлы рутин",
+        "routine_build": "Сборка рутин",
+        "stt_postprocess": "Постобработка голоса"
+      }
+    },
+    "PRICES": {
+      "CACHE_READ": "Кэш: чтение, $/1M",
+      "CACHE_WRITE": "Кэш: запись, $/1M",
+      "EMPTY": "Цены не заданы — стоимость не считается",
+      "INPUT": "Вход, $/1M",
+      "MODEL": "Модель",
+      "OUTPUT": "Выход, $/1M"
+    },
+    "PROVIDERS": {
+      "ADD": "Добавить провайдера",
+      "CHECK": "Проверить",
+      "EMPTY": "Провайдеры не подключены",
+      "KEY": "Ключ API",
+      "NAME": "Название",
+      "REPLACE_KEY": "Заменить ключ",
+      "TYPE": "Тип"
+    },
+    "SAVE": "Сохранить",
+    "TAB": {
+      "additional": "Дополнительные",
+      "cli": "CLI-агенты",
+      "integrations": "Интеграции",
+      "language": "Язык",
+      "models": "Модели",
+      "prices": "Цены",
+      "providers": "ИИ-провайдеры",
+      "usage": "Токены"
+    },
+    "USAGE": {
+      "CALLS": "Вызовы",
+      "COST_UNKNOWN": "стоимость неизвестна",
+      "DAYS": "{{days}} дн.",
+      "EMPTY": "Вызовов моделей за период нет",
+      "GROUP": {
+        "day": "по дням",
+        "model": "по моделям",
+        "provider": "по провайдерам",
+        "routine": "по рутинам"
+      },
+      "KEY": "Группа",
+      "TOKENS": "Токены",
+      "TOTAL": "Всего: вход {{input}}, выход {{output}}"
+    }
   },
   "CHAT": {
     "TITLE": "Чат проекта",
@@ -205,7 +288,8 @@
       "GOAL_ELEMENT": "Для элемента",
       "TEST_ROUTINE": "Протестировать в создании рутины",
       "CREATE_ELEMENT": "Создать элемент по промпту"
-    }
+    },
+    "FILE_DIFF_PATCH": "Показать патч"
   },
   "VOICE": {
     "START": "Голосовой ввод",
@@ -223,5 +307,136 @@
     "IMPORT_SUCCESS": "Рутина импортирована",
     "NODE_ADDED": "Узел добавлен на холст",
     "NONE": "—"
+  },
+  "ADD_ELEMENT": {
+    "CHANGE": "Изменить",
+    "CHECK_LINK": "Проверить папку",
+    "TAB_AGENT": "Агент",
+    "TAB_FOLDER": "Папка",
+    "TOGGLE": {
+      "preserveIncomingKind": "Сохранять тип входа",
+      "reactiveTrigger": "Реактивный триггер (запуск при появлении данных)"
+    }
+  },
+  "FS": {
+    "EMPTY": "Нет вложенных папок",
+    "PICK": "Выбрать эту папку"
+  },
+  "INPUT_CARD": {
+    "ALLOW": "Разрешить",
+    "CONNECT_GOOGLE": "Подключить Google",
+    "DENY": "Отклонить",
+    "DONE": "Готово",
+    "DRIVE_FOLDER_ID": "ID папки Google Drive",
+    "FOLDER_GDRIVE": "Google Drive",
+    "FOLDER_LOCAL": "Сервер",
+    "KIND": {
+      "CHOICE": "Выбор",
+      "CONFIRM": "Подтверждение",
+      "FOLDER_PICK": "Папка",
+      "INSTRUCTIONS": "Инструкция",
+      "OAUTH_CONNECT": "Подключение аккаунта",
+      "QR": "QR-код",
+      "SECRET": "Ключ",
+      "TEXT": "Текст"
+    },
+    "QR_DONE": "Отсканировано",
+    "QR_HINT": "Отсканируйте код в приложении на телефоне",
+    "SAVE_SECRET": "Сохранить ключ",
+    "SECRET_HINT": "Значение шифруется на сервере; агент получит только ссылку secret://",
+    "SECRET_LABEL": "Значение ключа",
+    "SEND": "Отправить"
+  },
+  "JOB": {
+    "APPROVED_COUNT": "Done по узлам: {{done}} / {{total}}",
+    "DIFF_TITLE": "Изменения ветки {{branch}}: файлов {{count}}",
+    "DISCARD": "Отменить DEMO",
+    "DISCARD_CONFIRM": "Удалить worktree и ветку?",
+    "DISCARD_YES": "Да, отменить",
+    "DONE_BUTTON": "Done",
+    "FEED_EMPTY": "Агент ещё ничего не написал",
+    "GATE": {
+      "allowlist": "allowlist",
+      "build": "build",
+      "test": "test",
+      "typecheck": "typecheck"
+    },
+    "KIND": {
+      "ADD_SETTING": "Добавление настройки",
+      "CHAT_FILE_WRITE": "Создание файлов из чата",
+      "CREATE_ELEMENT": "Создание элемента",
+      "CREATE_ROUTINE": "Создание рутины",
+      "EDIT_NODE": "Правка узла",
+      "EDIT_ROUTINE": "Правка рутины"
+    },
+    "NODE_CHAT": "Чат узла «{{label}}»",
+    "NODE_DONE": "Готово",
+    "OPEN_ADDITIONAL_SETTINGS": "Открыть «Дополнительные»",
+    "PANEL_TITLE": "Агентская задача",
+    "PREVIEW_LINK": "Превью",
+    "ROLE": {
+      "agent": "Агент",
+      "system": "Система",
+      "tool": "Инструмент",
+      "user": "Вы"
+    },
+    "SEND": "Отправить",
+    "STAGE": {
+      "cleanup": "очистка",
+      "done": "готово",
+      "gates": "гейты",
+      "index": "индексация",
+      "merge": "merge",
+      "restart": "перезапуск",
+      "skill": "SKILL.md"
+    },
+    "STATUS": {
+      "DISCARDED": "Отменена",
+      "FAILED": "Ошибка",
+      "PREPARING": "Подготовка",
+      "PUBLISHED": "Опубликована",
+      "PUBLISHING": "Публикация",
+      "QUEUED": "В очереди",
+      "READY_FOR_REVIEW": "Готово к проверке",
+      "RUNNING": "Агент работает",
+      "TESTING": "Гейты",
+      "WAITING_USER": "Ждёт ответа"
+    },
+    "CHAT_PLACEHOLDER": "Сообщение агенту…",
+    "NODE_CHAT_PLACEHOLDER": "Что изменить в этом узле?",
+    "GATES_RUNNING": "Гейты идут…",
+    "RUN_GATES": "Прогнать гейты",
+    "PUBLISHING": "Публикация…",
+    "PUBLISH": "Опубликовать",
+    "BLOCKED_GATES": "Сначала зелёные гейты",
+    "BLOCKED_NODES": "Нажмите Done на всех узлах DEMO",
+    "STAGE_DEMO": "Этап 2 — демо-тест",
+    "STAGE_BUILD": "Сборка агентом"
+  },
+  "WIZARD": {
+    "AGENT": "Агент",
+    "AGENT_claude_cli": "Claude CLI",
+    "AGENT_gemini_cli": "Gemini CLI",
+    "BACK": "Назад",
+    "BUILD": "Собрать",
+    "EDIT_PROMPT": "Что изменить в рутине?",
+    "EDIT_ROUTINE": "Изменить рутину",
+    "EDIT_START": "Начать правку",
+    "EMPTY_ROUTINE": "Пустая рутина без агента (ручной режим)",
+    "EXECUTION_MODE": "Режим выполнения",
+    "FOLDER": "Папка",
+    "MODEL": "Модель",
+    "MODEL_DEFAULT": "по умолчанию — модель агента",
+    "MODE_AUTO": "Автоматически",
+    "MODE_STEP_CONFIRM": "С подтверждением шагов",
+    "NAME": "Название",
+    "NAME_HINT": "Необязательно — агент предложит",
+    "NEW_FOLDER": "Новая папка",
+    "NEXT": "Далее",
+    "PROMPT": "Что должна делать рутина",
+    "PROMPT_HINT": "Например: «Бери новые фото из папки Drive и сохраняй ч/б копии рядом»",
+    "STEP_FOLDER": "Папка",
+    "STEP_PROMPT": "Описание",
+    "TITLE": "+ Создать рутину"
   }
 }

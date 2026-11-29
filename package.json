@@ -13,6 +13,7 @@
     "test": "pnpm -r --if-present test && vitest run",
     "test:int": "pnpm --filter server test:int",
     "test:e2e": "pnpm --filter @elsync/shared build && pnpm --filter web e2e",
+    "test:e2e:full": "pnpm --filter @elsync/shared build && pnpm --filter server build && pnpm --filter web e2e:full",
     "lint": "eslint . && pnpm -r --if-present lint",
     "lint:sh": "shellcheck scripts/*.sh",
     "format": "prettier --write .",

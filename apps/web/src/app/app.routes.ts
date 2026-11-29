@@ -21,6 +21,11 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'jobs/:id',
+    loadComponent: () =>
+      import('./features/agent-job/agent-job-page.component').then((m) => m.AgentJobPageComponent),
+  },
+  {
     path: 'alerts',
     loadComponent: () =>
       import('./features/alerts/alerts-page.component').then((m) => m.AlertsPageComponent),
