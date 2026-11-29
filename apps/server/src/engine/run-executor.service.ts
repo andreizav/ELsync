@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile, unlink } from 'node:fs/promises';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   OriginContextSchema,
@@ -12,6 +13,7 @@ import {
   type RunProgress,
   type RunStatus,
 } from '@elsync/shared';
+import { AuditService } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -20,6 +22,7 @@ import type {
   ElementContext,
   LlmGateway,
   ReceiverHandler,
+  TransferReceipt,
   SourceHandler,
 } from '../elements/element-handler.js';
 import {
@@ -37,6 +40,12 @@ import { RealtimeService } from '../realtime/realtime.service.js';
 import { SecretsService } from '../secrets/secrets.service.js';
 import { DedupService, sha256Hex } from '../triggers/dedup.service.js';
 import { WriteLedgerService } from '../triggers/write-ledger.service.js';
+import {
+  decideLocalDelete,
+  readTransferMode,
+  requireVerifiedReceipt,
+  type TransferMode,
+} from './move-to-cloud.js';
 
 const PROGRESS_THROTTLE_MS = 250;
 /** Период проверки отмены запуска в БД (отмена из другого процесса). */
@@ -93,6 +102,7 @@ export class RunExecutorService {
     private readonly realtime: RealtimeService,
     private readonly writeLedger: WriteLedgerService,
     private readonly dedup: DedupService,
+    private readonly audit: AuditService,
     @Optional() @Inject(LLM_GATEWAY) private readonly llmDelegate?: LlmGateway,
   ) {}
 
@@ -485,6 +495,8 @@ export class RunExecutorService {
     const stepByNodeKey = new Map(steps.map((s) => [s.nodeKey, s]));
     const outputsByNodeKey = new Map<string, PipelineDataPayload>();
     const skippedBranches = new Set<string>();
+    /** Квитанции приёмников этого прохода — для записи TransferReceipt в аудит (§5.4). */
+    const receiptsByNodeKey = new Map<string, TransferReceipt>();
 
     await this.prisma.runItem.update({
       where: { id: item.id },
@@ -649,6 +661,9 @@ export class RunExecutorService {
         origin,
         ctx,
         signal,
+        requireReceipt:
+          node.elementDefinition.kind === 'RECEIVER' &&
+          itemTransferMode(outputsByNodeKey, nodeByKey) === 'MOVE_TO_CLOUD',
       });
 
       if (!stepOutcome.ok) {
@@ -658,6 +673,9 @@ export class RunExecutorService {
 
       if (stepOutcome.output) {
         outputsByNodeKey.set(nodeKey, stepOutcome.output);
+      }
+      if (stepOutcome.receipt) {
+        receiptsByNodeKey.set(nodeKey, stepOutcome.receipt);
       }
     }
 
@@ -680,6 +698,19 @@ export class RunExecutorService {
       const sourceSnap = [...outputsByNodeKey.values()].find(
         (p) => typeof p.meta['dedupKey'] === 'string',
       );
+      if (
+        nextStatus === 'SUCCEEDED' &&
+        sourceSnap &&
+        itemTransferMode(outputsByNodeKey, nodeByKey) === 'MOVE_TO_CLOUD'
+      ) {
+        await this.deleteMovedSource({
+          tenantId,
+          runId,
+          itemKey: item.itemKey,
+          source: sourceSnap,
+          receipts: [...receiptsByNodeKey.values()],
+        });
+      }
       const dedupKey = sourceSnap?.meta['dedupKey'];
       if (typeof dedupKey === 'string') {
         if (nextStatus === 'SUCCEEDED') {
@@ -713,7 +744,9 @@ export class RunExecutorService {
     origin: OriginContext;
     ctx: ElementContext;
     signal: AbortSignal;
-  }): Promise<{ ok: boolean; output?: PipelineDataPayload }> {
+    /** `MOVE_TO_CLOUD`: доставка без сверенной квитанции — сбой шага. */
+    requireReceipt?: boolean;
+  }): Promise<{ ok: boolean; output?: PipelineDataPayload; receipt?: TransferReceipt }> {
     const { tenantId, runId, routineId, item, stepId, node, nodeInput, origin, ctx, signal } =
       params;
     const delays = parseRetryDelaysMs();
@@ -749,6 +782,7 @@ export class RunExecutorService {
 
         let outputPayload: PipelineDataPayload | undefined;
         let outputSnapshotId: string | null = null;
+        let receipt: TransferReceipt | undefined;
 
         if (node.elementDefinition.kind === 'MANIPULATOR') {
           const adapter = PipelineManipulatorAdapter.wrap(
@@ -803,7 +837,10 @@ export class RunExecutorService {
               `Приёмник ${node.elementDefinition.key} не поддерживает вид ${nodeInput.current.kind}`,
             );
           }
-          await (handler as ReceiverHandler).deliver(nodeInput, ctx);
+          const delivery = await (handler as ReceiverHandler).deliver(nodeInput, ctx);
+          if (params.requireReceipt) {
+            receipt = requireVerifiedReceipt(delivery, node.elementDefinition.key);
+          }
           outputSnapshotId = nodeInput.current.payloadId;
         }
 
@@ -831,7 +868,11 @@ export class RunExecutorService {
           },
           { runId },
         );
-        return { ok: true, output: outputPayload };
+        return {
+          ok: true,
+          ...(outputPayload && { output: outputPayload }),
+          ...(receipt && { receipt }),
+        };
       } catch (error) {
         lastError = error;
         if (attempt < maxAttempts && !signal.aborted) {
@@ -920,6 +961,48 @@ export class RunExecutorService {
       channels: ['ui'],
     });
     return { ok: false };
+  }
+
+  /**
+   * Финал `MOVE_TO_CLOUD` (§5.4): все приёмники item уже сверили копии (иначе шаг упал бы),
+   * остаётся убедиться, что оригинал не менялся, удалить его и записать TransferReceipt в аудит.
+   * Отказ удалять — не ошибка запуска, но и не тишина: warn в лог и запись в аудит.
+   */
+  private async deleteMovedSource(params: {
+    tenantId: string;
+    runId: string;
+    itemKey: string;
+    source: PipelineDataPayload;
+    receipts: TransferReceipt[];
+  }): Promise<void> {
+    const { tenantId, runId, itemKey, source, receipts } = params;
+    const sourcePath = source.meta['sourcePath'];
+    const currentSha256 =
+      typeof sourcePath === 'string'
+        ? await readFile(sourcePath).then(sha256Hex, () => null)
+        : null;
+    const decision = decideLocalDelete({
+      sourcePath,
+      contentSha256: source.meta['contentSha256'],
+      currentSha256,
+    });
+    if (decision.action === 'delete') {
+      await unlink(decision.sourcePath);
+    } else {
+      this.logger.warn(`MOVE_TO_CLOUD: оригинал item ${itemKey} оставлен — ${decision.reason}`);
+    }
+    await this.audit.record({
+      tenantId,
+      actor: {},
+      action: decision.action === 'delete' ? 'transfer.move_to_cloud' : 'transfer.kept',
+      target: `run:${runId}`,
+      details: {
+        itemKey,
+        contentSha256: source.meta['contentSha256'],
+        receipts,
+        ...(decision.action === 'keep' && { reason: decision.reason }),
+      },
+    });
   }
 
   private async finalizePass(
@@ -1231,4 +1314,18 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+/** Режим передачи источника, породившего item (`producedBy` payload источника с `dedupKey`). */
+function itemTransferMode(
+  outputsByNodeKey: ReadonlyMap<string, PipelineDataPayload>,
+  nodeByKey: ReadonlyMap<string, { config: unknown; elementDefinition: { kind: string } }>,
+): TransferMode {
+  for (const [nodeKey, payload] of outputsByNodeKey) {
+    const node = nodeByKey.get(nodeKey);
+    if (node?.elementDefinition.kind === 'SOURCE' && typeof payload.meta['dedupKey'] === 'string') {
+      return readTransferMode(node.config);
+    }
+  }
+  return 'COPY';
 }

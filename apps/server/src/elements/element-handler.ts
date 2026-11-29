@@ -115,9 +115,23 @@ export interface ManipulatorHandler {
   ): Promise<PipelineDataPayload | PipelineDataPayload[]>;
 }
 
+/**
+ * Квитанция приёмника (§5.4, U03): что именно лежит в месте назначения. `verified = true` —
+ * приёмник перечитал копию (Drive `sha256Checksum` / скачивание, локально — повторное чтение)
+ * и её SHA-256 совпал с записанными байтами. Без квитанции `MOVE_TO_CLOUD` не удаляет оригинал.
+ */
+export interface TransferReceipt {
+  ref: string;
+  sha256: string;
+  verified: boolean;
+}
+
+export interface ReceiverDeliveryResult {
+  deliveredRef?: string;
+  meta?: Record<string, string>;
+  receipt?: TransferReceipt;
+}
+
 export interface ReceiverHandler {
-  deliver(
-    input: NodeInput,
-    ctx: ElementContext,
-  ): Promise<{ deliveredRef?: string; meta?: Record<string, string> }>;
+  deliver(input: NodeInput, ctx: ElementContext): Promise<ReceiverDeliveryResult>;
 }

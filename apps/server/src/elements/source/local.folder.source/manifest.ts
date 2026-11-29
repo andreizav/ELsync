@@ -18,5 +18,11 @@ export const localFolderSource = defineElement({
     path: ServerPathField,
     glob: z.string().min(1).optional().describe('Маска файлов, например **/*.jpg'),
     debounceMs: z.int().min(0).max(600_000).optional().describe('Окно накопления событий, мс'),
+    transferMode: z
+      .enum(['COPY', 'MOVE_TO_CLOUD'])
+      .optional()
+      .describe(
+        'COPY — оригинал остаётся; MOVE_TO_CLOUD — удаляется только после сверки SHA-256 копии во всех приёмниках',
+      ),
   }),
 });

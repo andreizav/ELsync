@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -69,6 +70,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     vi.stubEnv('ELSYNC_ARTIFACTS_DIR', path.join(fsRoot, '_artifacts'));
     vi.stubEnv('ELSYNC_CHOKIDAR_STABILITY_MS', '250');
     vi.stubEnv('ELSYNC_CHOKIDAR_POLL_MS', '40');
+    vi.stubEnv('ENGINE_RETRY_DELAYS_MS', '20,20');
 
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(MemoryService)
@@ -130,6 +132,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     dstPath: string;
     nameTemplate?: string;
     debounceMs?: number;
+    transferMode?: 'COPY' | 'MOVE_TO_CLOUD';
   }) {
     const created = RoutineDetailSchema.parse(
       (await api('POST', '/routines', { folderId: INBOX_FOLDER_ID, name: options.name })).json,
@@ -147,7 +150,11 @@ describe('Триггеры, анти-петля, дедуп, локальные 
           elementKey: 'local.folder.source',
           elementVersion: '1.0.0',
           label: 'Local source',
-          config: { path: options.srcPath, glob: '*.txt' },
+          config: {
+            path: options.srcPath,
+            glob: '*.txt',
+            ...(options.transferMode && { transferMode: options.transferMode }),
+          },
           contextMode: 'result_only',
           status: 'DRAFT',
           approved: true,
@@ -340,6 +347,57 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     expect(audit).not.toBeNull();
 
     await routines.archive(LOCAL_TENANT_ID, routineId, { userId: LOCAL_OWNER_USER_ID });
+  });
+
+  it('U03: MOVE_TO_CLOUD удаляет оригинал после сверки SHA-256 и не трогает его при сбое приёмника', async () => {
+    const inDir = path.join(fsRoot, 'move-in');
+    const outDir = path.join(fsRoot, 'move-out');
+    await mkdir(inDir, { recursive: true });
+    await mkdir(outDir, { recursive: true });
+    const { routineId } = await createAndPublishWatchRoutine({
+      name: 'Перенос в облако',
+      srcPath: inDir,
+      dstPath: outDir,
+      transferMode: 'MOVE_TO_CLOUD',
+    });
+    const okPath = path.join(inDir, 'move-ok.txt');
+    await writeFile(okPath, 'move me');
+    await waitUntil(async () => {
+      const runs = z
+        .array(RunViewSchema)
+        .parse((await api('GET', `/runs?routineId=${routineId}`)).json);
+      return runs.some((r) => r.status === 'SUCCEEDED' && r.itemsDone === 1);
+    });
+    await waitUntil(async () => !existsSync(okPath));
+    expect(await readFile(path.join(outDir, 'move-ok.txt'), 'utf8')).toBe('move me');
+    const receipt = await prisma.auditLog.findFirst({
+      where: { action: 'transfer.move_to_cloud', tenantId: LOCAL_TENANT_ID },
+      orderBy: { at: 'desc' },
+    });
+    expect(receipt?.details).toMatchObject({
+      receipts: [expect.objectContaining({ verified: true })],
+    });
+    await routines.archive(LOCAL_TENANT_ID, routineId, { userId: LOCAL_OWNER_USER_ID });
+
+    // Приёмник пишет за пределы ELSYNC_FS_ROOTS → шаг падает → PAUSED_ALERT, оригинал на месте.
+    const failIn = path.join(fsRoot, 'move-fail-in');
+    await mkdir(failIn, { recursive: true });
+    const broken = await createAndPublishWatchRoutine({
+      name: 'Перенос со сбоем',
+      srcPath: failIn,
+      dstPath: path.join(path.dirname(fsRoot), `outside-${randomUUID()}`),
+      transferMode: 'MOVE_TO_CLOUD',
+    });
+    const keepPath = path.join(failIn, 'keep-me.txt');
+    await writeFile(keepPath, 'do not delete');
+    await waitUntil(async () => {
+      const runs = z
+        .array(RunViewSchema)
+        .parse((await api('GET', `/runs?routineId=${broken.routineId}`)).json);
+      return runs.some((r) => r.status === 'PAUSED_ALERT');
+    });
+    expect(existsSync(keepPath)).toBe(true);
+    await routines.archive(LOCAL_TENANT_ID, broken.routineId, { userId: LOCAL_OWNER_USER_ID });
   });
 
   it('анти-петля: receiver пишет в ту же наблюдаемую папку → новых запусков нет', async () => {

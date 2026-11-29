@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { NodeInput } from '@elsync/shared';
 import { FsRootsService } from '../../../devices/fs-roots.service.js';
 import { sha256Hex } from '../../../triggers/dedup.service.js';
-import type { ElementContext, ReceiverHandler } from '../../element-handler.js';
+import type {
+  ElementContext,
+  ReceiverDeliveryResult,
+  ReceiverHandler,
+} from '../../element-handler.js';
 import { applyNameTemplate, readStreamToBuffer, sanitizeFileName } from '../../file-helpers.js';
 
 export interface LocalFolderReceiverConfig {
@@ -14,10 +18,7 @@ export interface LocalFolderReceiverConfig {
 
 export function createLocalFolderReceiverHandler(fsRoots: FsRootsService): ReceiverHandler {
   return {
-    async deliver(
-      input: NodeInput,
-      ctx: ElementContext,
-    ): Promise<{ deliveredRef?: string; meta?: Record<string, string> }> {
+    async deliver(input: NodeInput, ctx: ElementContext): Promise<ReceiverDeliveryResult> {
       const cfg = ctx.node.config as LocalFolderReceiverConfig;
       const destDir = await fsRoots.assertInsideRoots(cfg.path);
       await mkdir(destDir, { recursive: true });
@@ -47,8 +48,10 @@ export function createLocalFolderReceiverHandler(fsRoots: FsRootsService): Recei
       const tmpPath = path.join(destDir, `${fileName}.${randomUUID()}.elsync-tmp`);
       await writeFile(tmpPath, buf);
       await rename(tmpPath, destPath);
+      const writtenSha256 = sha256Hex(await readFile(destPath));
 
       return {
+        receipt: { ref: destPath, sha256: writtenSha256, verified: writtenSha256 === sha256 },
         deliveredRef: destPath,
         meta: { sha256, sizeBytes: String(buf.byteLength) },
       };
