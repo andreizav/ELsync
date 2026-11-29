@@ -128,7 +128,13 @@ export type SettingValueView = z.infer<typeof SettingValueViewSchema>;
 
 // ── ИИ-провайдеры и профили моделей (§11) ───────────────────────────
 
-export const ProviderTypeSchema = z.enum(['ANTHROPIC', 'GEMINI', 'OLLAMA', 'OPENAI_COMPAT']);
+export const ProviderTypeSchema = z.enum([
+  'ANTHROPIC',
+  'GEMINI',
+  'OLLAMA',
+  'OPENAI_COMPAT',
+  'LM_STUDIO',
+]);
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
 
 /** Что обязательно для провайдера: облачным — ключ, локальным/совместимым — адрес. */
@@ -137,7 +143,87 @@ export const PROVIDER_REQUIREMENTS = {
   GEMINI: { apiKey: true, baseUrl: false },
   OLLAMA: { apiKey: false, baseUrl: true },
   OPENAI_COMPAT: { apiKey: false, baseUrl: true },
+  LM_STUDIO: { apiKey: false, baseUrl: true },
 } as const satisfies Record<ProviderType, { apiKey: boolean; baseUrl: boolean }>;
+
+/** Нормализует Base URL для LM Studio (защита от дублей /v1, слэшей и дефолт http://localhost:1234/v1). */
+export function normalizeLmStudioBaseUrl(rawUrl?: string | null): string {
+  let url = (rawUrl ?? '').trim();
+  if (!url) return 'http://localhost:1234/v1';
+  if (!/^https?:\/\//i.test(url)) {
+    url = `http://${url}`;
+  }
+  url = url.replace(/\/+$/, '');
+  if (!url.endsWith('/v1')) {
+    url = `${url}/v1`;
+  }
+  return url;
+}
+
+export const LmStudioCapabilitiesSchema = z.strictObject({
+  streaming: z.boolean().default(true),
+  toolCalling: z.boolean().default(true),
+  structuredOutputs: z.boolean().default(true),
+});
+export type LmStudioCapabilities = z.infer<typeof LmStudioCapabilitiesSchema>;
+
+export const LmStudioRoleAssignmentsSchema = z.strictObject({
+  tier1Subagent: z.boolean().default(true),
+  alertResolver: z.boolean().default(true),
+  fallbackProvider: z.boolean().default(true),
+});
+export type LmStudioRoleAssignments = z.infer<typeof LmStudioRoleAssignmentsSchema>;
+
+export const LmStudioConfigSchema = z.strictObject({
+  defaultModelId: z.string().optional(),
+  contextLength: z.number().int().positive().default(32768).optional(),
+  temperature: z.number().min(0).max(2).default(0.7).optional(),
+  capabilities: LmStudioCapabilitiesSchema.default({
+    streaming: true,
+    toolCalling: true,
+    structuredOutputs: true,
+  }).optional(),
+  roleAssignments: LmStudioRoleAssignmentsSchema.default({
+    tier1Subagent: true,
+    alertResolver: true,
+    fallbackProvider: true,
+  }).optional(),
+});
+export type LmStudioConfig = z.infer<typeof LmStudioConfigSchema>;
+
+export const DiscoveredModelSchema = z.strictObject({
+  id: z.string(),
+  ownedBy: z.string().optional(),
+  displayName: z.string().optional(),
+});
+export type DiscoveredModel = z.infer<typeof DiscoveredModelSchema>;
+
+export const TestProviderConnectionResponseSchema = z.strictObject({
+  ok: z.boolean(),
+  latencyMs: z.number().int().nonnegative().optional(),
+  models: z.array(DiscoveredModelSchema),
+  error: z.string().optional(),
+});
+export type TestProviderConnectionResponse = z.infer<typeof TestProviderConnectionResponseSchema>;
+
+export const TestProviderRequestSchema = z.strictObject({
+  type: ProviderTypeSchema,
+  baseUrl: z.string().optional(),
+  apiKey: z.string().optional(),
+});
+export type TestProviderRequest = z.infer<typeof TestProviderRequestSchema>;
+
+export const AvailableModelOptionSchema = z.strictObject({
+  key: z.string(),
+  label: z.string(),
+  providerId: IdSchema,
+  providerType: ProviderTypeSchema,
+  providerName: z.string(),
+  modelId: z.string(),
+  isLocal: z.boolean(),
+  badge: z.string().optional(),
+});
+export type AvailableModelOption = z.infer<typeof AvailableModelOptionSchema>;
 
 /** Нарушения требований провайдера (для создания и для итогового состояния после PATCH). */
 export function providerConfigIssues(
@@ -176,6 +262,7 @@ export const AiProviderSchema = z.strictObject({
   apiKey: SecretMetaSchema.nullable(),
   lastCheckAt: IsoDateTimeSchema.nullable(),
   lastCheckOk: z.boolean().nullable(),
+  config: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 export type AiProvider = z.infer<typeof AiProviderSchema>;
 
@@ -186,6 +273,7 @@ export const CreateAiProviderRequestSchema = z
     baseUrl: ProviderBaseUrlSchema.optional(),
     apiKey: SecretInputSchema.optional(),
     enabled: z.boolean().default(true),
+    config: z.record(z.string(), z.unknown()).optional(),
   })
   .superRefine((request, ctx) => {
     const issues = providerConfigIssues(request.type, {
@@ -205,6 +293,7 @@ export const UpdateAiProviderRequestSchema = z
     baseUrl: ProviderBaseUrlSchema.nullable().optional(),
     apiKey: SecretInputSchema.nullable().optional(),
     enabled: z.boolean().optional(),
+    config: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
     message: 'нужно хотя бы одно поле',

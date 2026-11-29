@@ -30,6 +30,7 @@ import { VoiceButtonComponent } from '../../shared/voice-button/voice-button.com
 import { AgentJobSession } from '../agent-job/agent-job.session';
 import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.component';
 import { apiErrorMessage } from '../../core/api-error';
+import { providerBadge } from '../settings/tabs/provider-models';
 
 export interface ChatTargetOption {
   key: string;
@@ -395,6 +396,7 @@ export class ChatPanelComponent {
 
       for (const provider of providers.filter((p) => p.enabled)) {
         const models = await this.api.listProviderModels(provider.id).catch(() => []);
+        const badge = providerBadge(provider.type);
         for (const model of models) {
           const target: ChatTarget = {
             type: 'provider',
@@ -403,7 +405,7 @@ export class ChatPanelComponent {
           };
           options.push({
             key: serializeTarget(target),
-            label: `${provider.name}: ${model.displayName ?? model.id}`,
+            label: `${badge}${provider.name}: ${model.displayName ?? model.id}`,
             target,
           });
         }

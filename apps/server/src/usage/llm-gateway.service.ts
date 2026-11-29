@@ -16,6 +16,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_TENANT_ID } from '../database/seed-database.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { SECRET_META_SELECT, SecretsService, toSecretMeta } from '../secrets/secrets.service.js';
+import { LmStudioProviderService } from '../providers/lm-studio-provider.service.js';
 import type {
   LlmCompleteRequest,
   LlmCompleteResult,
@@ -23,8 +24,9 @@ import type {
   LlmMessage,
 } from '../elements/element-handler.js';
 
-export const LLM_HTTP_FETCH = Symbol('LLM_HTTP_FETCH');
-export type HttpFetchLike = typeof fetch;
+import { LLM_HTTP_FETCH, type HttpFetchLike } from './llm-http.js';
+
+export { LLM_HTTP_FETCH, type HttpFetchLike };
 
 class FallbackableLlmError extends Error {
   constructor(
@@ -50,6 +52,7 @@ const ANTHROPIC_VERSION = '2023-06-01';
 export class LlmGatewayService implements LlmGateway {
   private readonly logger = new Logger(LlmGatewayService.name);
   private readonly fetchImpl: HttpFetchLike;
+  private readonly lmStudioProvider: LmStudioProviderService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -57,8 +60,10 @@ export class LlmGatewayService implements LlmGateway {
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
     @Optional() @Inject(LLM_HTTP_FETCH) fetchImpl?: HttpFetchLike | null,
+    @Optional() @Inject(LmStudioProviderService) lmStudioProvider?: LmStudioProviderService | null,
   ) {
     this.fetchImpl = fetchImpl ?? fetch;
+    this.lmStudioProvider = lmStudioProvider ?? new LmStudioProviderService(this.fetchImpl);
   }
 
   async listProviderModels(tenantId: string, providerId: string): Promise<ProviderModelInfo[]> {
@@ -109,6 +114,10 @@ export class LlmGatewayService implements LlmGateway {
         .map((m) => m.name ?? m.model)
         .filter((id): id is string => typeof id === 'string' && id.length > 0)
         .map((id) => ({ id, displayName: id }));
+    }
+
+    if (provider.type === 'LM_STUDIO') {
+      return this.lmStudioProvider.listModels(provider.baseUrl, apiKey);
     }
 
     if (provider.type === 'OPENAI_COMPAT') {
@@ -285,7 +294,10 @@ export class LlmGatewayService implements LlmGateway {
             tenantId,
             provider: provider.type,
             modelId: ref.modelId,
-            source: provider.type === 'OLLAMA' && source === 'api' ? 'ollama' : source,
+            source:
+              (provider.type === 'OLLAMA' || provider.type === 'LM_STUDIO') && source === 'api'
+                ? provider.type.toLowerCase()
+                : source,
             routineId: request.routineId ?? null,
             runId: request.runId ?? null,
             nodeKey: request.nodeId ?? null,
@@ -486,6 +498,16 @@ export class LlmGatewayService implements LlmGateway {
       };
     }
 
+    if (params.providerType === 'LM_STUDIO') {
+      return this.lmStudioProvider.complete({
+        baseUrl: params.baseUrl,
+        apiKey: params.apiKey,
+        modelId: params.modelId,
+        messages: params.messages,
+        schema: params.schema,
+      });
+    }
+
     // GEMINI Interactions API adapter stub (Фаза 1 без реального SDK-вызова, §11.1)
     throw new ElsyncError(
       'GEMINI_ADAPTER_NOT_ENABLED',
@@ -500,7 +522,7 @@ export class LlmGatewayService implements LlmGateway {
     modelId: string,
     usage: LlmCompleteResult['usage'],
   ): Promise<{ costUsd: number | null; costSource: 'computed' | 'unknown' }> {
-    if (provider === 'OLLAMA') {
+    if (provider === 'OLLAMA' || provider === 'LM_STUDIO') {
       return { costUsd: 0, costSource: 'computed' };
     }
 

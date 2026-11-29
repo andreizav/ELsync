@@ -16,7 +16,14 @@ import {
   type ElementManifest,
 } from './element.js';
 import { ExperiencePayloadSchema } from './memory.js';
-import { ModelProfileSchema, SettingDefinitionSchema } from './settings.js';
+import {
+  LmStudioConfigSchema,
+  ModelProfileSchema,
+  ProviderTypeSchema,
+  SettingDefinitionSchema,
+  TestProviderConnectionResponseSchema,
+  normalizeLmStudioBaseUrl,
+} from './settings.js';
 
 const grayscale: ElementManifest = {
   key: 'image.grayscale',
@@ -356,5 +363,53 @@ describe('ExperiencePayloadSchema', () => {
     const { tenant_id: _tenant, ...withoutTenant } = point;
     expect(ExperiencePayloadSchema.safeParse(withoutTenant).success).toBe(false);
     expect(ExperiencePayloadSchema.safeParse({ ...point, kind: 'chat_log' }).success).toBe(false);
+  });
+});
+
+describe('LM Studio Provider contracts and normalization', () => {
+  it('ProviderTypeSchema включает LM_STUDIO', () => {
+    expect(ProviderTypeSchema.options).toContain('LM_STUDIO');
+  });
+
+  it('normalizeLmStudioBaseUrl корректно приводит адрес к /v1 и защищает от дублей', () => {
+    expect(normalizeLmStudioBaseUrl()).toBe('http://localhost:1234/v1');
+    expect(normalizeLmStudioBaseUrl('')).toBe('http://localhost:1234/v1');
+    expect(normalizeLmStudioBaseUrl('http://localhost:1234')).toBe('http://localhost:1234/v1');
+    expect(normalizeLmStudioBaseUrl('http://localhost:1234/')).toBe('http://localhost:1234/v1');
+    expect(normalizeLmStudioBaseUrl('http://localhost:1234/v1')).toBe('http://localhost:1234/v1');
+    expect(normalizeLmStudioBaseUrl('http://localhost:1234/v1/')).toBe('http://localhost:1234/v1');
+    expect(normalizeLmStudioBaseUrl('http://host.docker.internal:1234')).toBe(
+      'http://host.docker.internal:1234/v1',
+    );
+    expect(normalizeLmStudioBaseUrl('http://192.168.1.100:1234/v1')).toBe(
+      'http://192.168.1.100:1234/v1',
+    );
+    expect(normalizeLmStudioBaseUrl('localhost:1234')).toBe('http://localhost:1234/v1');
+  });
+
+  it('LmStudioConfigSchema валидирует конфигурацию и дефолты', () => {
+    const parsed = LmStudioConfigSchema.parse({});
+    expect(parsed.contextLength).toBe(32768);
+    expect(parsed.temperature).toBe(0.7);
+    expect(parsed.capabilities).toEqual({
+      streaming: true,
+      toolCalling: true,
+      structuredOutputs: true,
+    });
+    expect(parsed.roleAssignments).toEqual({
+      tier1Subagent: true,
+      alertResolver: true,
+      fallbackProvider: true,
+    });
+  });
+
+  it('TestProviderConnectionResponseSchema валидирует ответ проверки', () => {
+    const res = TestProviderConnectionResponseSchema.parse({
+      ok: true,
+      latencyMs: 42,
+      models: [{ id: 'qwen2.5-coder-7b', displayName: 'Qwen 2.5 Coder 7B' }],
+    });
+    expect(res.ok).toBe(true);
+    expect(res.models[0]?.id).toBe('qwen2.5-coder-7b');
   });
 });

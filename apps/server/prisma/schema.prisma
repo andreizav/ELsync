@@ -131,6 +131,7 @@ enum ProviderType {
   GEMINI
   OLLAMA
   OPENAI_COMPAT
+  LM_STUDIO
 
   @@map("provider_type")
 }
@@ -787,6 +788,7 @@ model AiProvider {
   baseUrl     String?      @map("base_url")
   secretId    String?      @map("secret_id")
   enabled     Boolean      @default(true)
+  config      Json?        @map("config")
   lastCheckAt DateTime?    @map("last_check_at")
   lastCheckOk Boolean?     @map("last_check_ok")
 

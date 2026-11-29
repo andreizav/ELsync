@@ -12,11 +12,15 @@ import {
 import {
   CreateAiProviderRequestSchema,
   IdSchema,
+  TestProviderRequestSchema,
   UpdateAiProviderRequestSchema,
   type AiProvider,
+  type AvailableModelOption,
   type CreateAiProviderRequest,
   type ProviderCheckResponse,
   type ProviderModelInfo,
+  type TestProviderConnectionResponse,
+  type TestProviderRequest,
   type UpdateAiProviderRequest,
 } from '@elsync/shared';
 import type { RequestOrigin } from '../auth/auth.types.js';
@@ -24,6 +28,7 @@ import { Origin, RequireAction } from '../auth/decorators.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { LlmGatewayService } from '../usage/llm-gateway.service.js';
 import { UsageModule } from '../usage/usage.module.js';
+import { ProviderConnectivityService } from './provider-connectivity.service.js';
 import { ProvidersService } from './providers.service.js';
 
 const idPipe = new ZodValidationPipe(IdSchema);
@@ -34,12 +39,29 @@ export class ProvidersController {
   constructor(
     private readonly providers: ProvidersService,
     private readonly llmGateway: LlmGatewayService,
+    private readonly connectivity: ProviderConnectivityService,
   ) {}
 
   @Get()
   @RequireAction('admin')
   list(@Origin() origin: RequestOrigin): Promise<AiProvider[]> {
     return this.providers.list(origin.tenantId);
+  }
+
+  @Get('available-models')
+  @RequireAction('view')
+  availableModels(@Origin() origin: RequestOrigin): Promise<AvailableModelOption[]> {
+    return this.connectivity.listAvailableModels(origin.tenantId);
+  }
+
+  /** Исходящий запрос по произвольному адресу — только admin (как создание провайдера). */
+  @Post('test')
+  @HttpCode(200)
+  @RequireAction('admin')
+  testUnsaved(
+    @Body(new ZodValidationPipe(TestProviderRequestSchema)) body: TestProviderRequest,
+  ): Promise<TestProviderConnectionResponse> {
+    return this.connectivity.testUnsaved(body);
   }
 
   @Post()
@@ -78,6 +100,16 @@ export class ProvidersController {
     return this.llmGateway.checkProvider(origin.tenantId, id, { userId: origin.userId });
   }
 
+  @Post(':id/test')
+  @HttpCode(200)
+  @RequireAction('admin')
+  testById(
+    @Origin() origin: RequestOrigin,
+    @Param('id', idPipe) id: string,
+  ): Promise<TestProviderConnectionResponse> {
+    return this.connectivity.testById(origin.tenantId, id, { userId: origin.userId });
+  }
+
   @Get(':id/models')
   @RequireAction('view')
   models(
@@ -91,6 +123,7 @@ export class ProvidersController {
 @Module({
   imports: [UsageModule],
   controllers: [ProvidersController],
-  providers: [ProvidersService],
+  providers: [ProvidersService, ProviderConnectivityService],
+  exports: [ProvidersService],
 })
 export class ProvidersModule {}

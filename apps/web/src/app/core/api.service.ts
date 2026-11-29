@@ -10,6 +10,7 @@ import type {
   AlertActionRequest,
   AlertReplyRequest,
   AnswerUserInputSecretResponse,
+  AvailableModelOption,
   ChatMessage,
   ChatThread,
   CliAgentCheckResult,
@@ -62,6 +63,8 @@ import type {
   SettingDefinition,
   SettingValueView,
   SttResponse,
+  TestProviderConnectionResponse,
+  TestProviderRequest,
   UpdateAiProviderRequest,
   UpdateChatThreadRequest,
   UpdateRoutineRequest,
@@ -368,6 +371,24 @@ export class ApiService {
   checkProvider(id: string): Promise<ProviderCheckResponse> {
     return firstValueFrom(
       this.http.post<ProviderCheckResponse>(`${BASE}/providers/${id}/check`, {}),
+    );
+  }
+
+  testProvider(body: TestProviderRequest): Promise<TestProviderConnectionResponse> {
+    return firstValueFrom(
+      this.http.post<TestProviderConnectionResponse>(`${BASE}/providers/test`, body),
+    );
+  }
+
+  testProviderById(id: string): Promise<TestProviderConnectionResponse> {
+    return firstValueFrom(
+      this.http.post<TestProviderConnectionResponse>(`${BASE}/providers/${id}/test`, {}),
+    );
+  }
+
+  listAvailableModels(): Promise<AvailableModelOption[]> {
+    return firstValueFrom(
+      this.http.get<AvailableModelOption[]>(`${BASE}/providers/available-models`),
     );
   }
 

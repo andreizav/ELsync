@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
+  LmStudioConfigSchema,
   providerConfigIssues,
   type AiProvider,
   type CreateAiProviderRequest,
@@ -10,7 +11,7 @@ import {
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { SECRET_META_SELECT, SecretsService, toSecretMeta } from '../secrets/secrets.service.js';
 
 const PROVIDER_SELECT = {
@@ -19,6 +20,7 @@ const PROVIDER_SELECT = {
   name: true,
   baseUrl: true,
   enabled: true,
+  config: true,
   secretId: true,
   lastCheckAt: true,
   lastCheckOk: true,
@@ -42,6 +44,7 @@ function toProvider(row: ProviderRow): AiProvider {
     apiKey: row.secret ? toSecretMeta(row.secret) : null,
     lastCheckAt: row.lastCheckAt?.toISOString() ?? null,
     lastCheckOk: row.lastCheckOk,
+    config: (row.config as Record<string, unknown> | null) ?? null,
   };
 }
 
@@ -67,6 +70,38 @@ function assertConfig(
       { status: 400 },
     );
   }
+}
+
+/** `config` провайдера: для LM_STUDIO — строго по `LmStudioConfigSchema`, остальным не нужен. */
+export function parseProviderConfig(
+  type: ProviderType,
+  config: Record<string, unknown> | null | undefined,
+): Prisma.InputJsonObject | typeof Prisma.DbNull | undefined {
+  if (config === undefined) return undefined;
+  if (config === null) return Prisma.DbNull;
+  if (type !== 'LM_STUDIO') {
+    throw new ElsyncError(
+      'PROVIDER_CONFIG_INVALID',
+      `Провайдер ${type} не поддерживает config`,
+      { issues: [{ path: 'config', message: 'config поддерживается только для LM_STUDIO' }] },
+      { status: 400 },
+    );
+  }
+  const parsed = LmStudioConfigSchema.safeParse(config);
+  if (!parsed.success) {
+    throw new ElsyncError(
+      'PROVIDER_CONFIG_INVALID',
+      'Некорректный config LM Studio',
+      {
+        issues: parsed.error.issues.map((issue) => ({
+          path: ['config', ...issue.path.map(String)].join('.'),
+          message: issue.message,
+        })),
+      },
+      { status: 400 },
+    );
+  }
+  return parsed.data as Prisma.InputJsonObject;
 }
 
 function referencesProvider(json: unknown, providerId: string): boolean {
@@ -99,6 +134,15 @@ export class ProvidersService {
     return rows.map(toProvider);
   }
 
+  async get(tenantId: string, id: string): Promise<AiProvider> {
+    const row = await this.prisma.aiProvider.findUnique({
+      where: { id, tenantId },
+      select: PROVIDER_SELECT,
+    });
+    if (!row) throw notFound(id);
+    return toProvider(row);
+  }
+
   async create(
     tenantId: string,
     request: CreateAiProviderRequest,
@@ -108,6 +152,7 @@ export class ProvidersService {
       hasApiKey: request.apiKey !== undefined,
       baseUrl: request.baseUrl ?? null,
     });
+    const config = parseProviderConfig(request.type, request.config) ?? Prisma.DbNull;
     return this.prisma.$transaction(async (tx) => {
       const id = randomUUID();
       const secret = request.apiKey
@@ -121,6 +166,7 @@ export class ProvidersService {
           name: request.name,
           baseUrl: request.baseUrl ?? null,
           enabled: request.enabled,
+          config,
           secretId: secret?.secretId ?? null,
         },
         select: PROVIDER_SELECT,
@@ -156,6 +202,7 @@ export class ProvidersService {
       const hasApiKey =
         patch.apiKey === undefined ? current.secretId !== null : patch.apiKey !== null;
       assertConfig(current.type, { hasApiKey, baseUrl });
+      const config = parseProviderConfig(current.type, patch.config);
 
       let secretId = current.secretId;
       if (typeof patch.apiKey === 'string') {
@@ -169,6 +216,7 @@ export class ProvidersService {
         data: {
           ...(patch.name !== undefined && { name: patch.name }),
           ...(patch.enabled !== undefined && { enabled: patch.enabled }),
+          ...(config !== undefined && { config }),
           baseUrl,
           secretId: patch.apiKey === null ? null : secretId,
           // Прошлая проверка ключа/адреса больше не говорит о новых значениях.

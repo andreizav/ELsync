@@ -1,4 +1,4 @@
-import type { AiProvider, ModelRef } from '@elsync/shared';
+import type { AiProvider, ModelRef, ProviderType } from '@elsync/shared';
 import type { ApiService } from '../../../core/api.service';
 
 export interface ModelOption {
@@ -10,6 +10,13 @@ export interface ModelOption {
 
 export function modelKey(ref: Pick<ModelRef, 'providerId' | 'modelId'>): string {
   return `${ref.providerId}::${ref.modelId}`;
+}
+
+/** Префикс подписи модели для локальных провайдеров (имена продуктов не переводятся). */
+export function providerBadge(type: ProviderType): string {
+  if (type === 'LM_STUDIO') return '[LM Studio] ';
+  if (type === 'OLLAMA') return '[Ollama] ';
+  return '';
 }
 
 /** Модели включённых провайдеров — только из списка провайдера (§11.2), без захардкоженных id. */
@@ -25,9 +32,10 @@ export async function loadModelOptions(api: ApiService): Promise<ModelOption[]> 
   );
   return lists.flat().map(({ provider, model }) => {
     const ref: ModelRef = { providerId: provider.id, modelId: model.id };
+    const badge = providerBadge(provider.type);
     return {
       key: modelKey(ref),
-      label: `${provider.name}: ${model.displayName ?? model.id}`,
+      label: `${badge}${provider.name}: ${model.displayName ?? model.id}`,
       ref,
       provider,
     };

@@ -5,7 +5,13 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { apiErrorMessage } from '../../../core/api-error';
 
-const PROVIDER_TYPES: readonly ProviderType[] = ['ANTHROPIC', 'GEMINI', 'OLLAMA', 'OPENAI_COMPAT'];
+const PROVIDER_TYPES: readonly ProviderType[] = [
+  'ANTHROPIC',
+  'GEMINI',
+  'OLLAMA',
+  'OPENAI_COMPAT',
+  'LM_STUDIO',
+];
 
 /** ИИ-провайдеры (§14.5): ключи — маскированные поля, значение уходит только в сервер; проверка ключа. */
 @Component({
@@ -96,7 +102,7 @@ const PROVIDER_TYPES: readonly ProviderType[] = ['ANTHROPIC', 'GEMINI', 'OLLAMA'
       <input
         name="baseUrl"
         class="els-input"
-        placeholder="https://… / http://127.0.0.1:11434"
+        placeholder="https://… / http://127.0.0.1:11434 / http://127.0.0.1:1234"
         [(ngModel)]="baseUrl"
       />
       <input

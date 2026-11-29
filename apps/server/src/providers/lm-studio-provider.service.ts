@@ -1,0 +1,378 @@
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  normalizeLmStudioBaseUrl,
+  type JsonSchema,
+  type ProviderModelInfo,
+  type TestProviderConnectionResponse,
+} from '@elsync/shared';
+import { ElsyncError } from '../common/elsync-error.js';
+import { describeError } from '../common/timeout.js';
+import type { LlmCompleteResult, LlmMessage } from '../elements/element-handler.js';
+import { LLM_HTTP_FETCH, type HttpFetchLike } from '../usage/llm-http.js';
+
+export interface LmStudioCompleteParams {
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  modelId: string;
+  messages: readonly LlmMessage[];
+  schema?: JsonSchema;
+  temperature?: number;
+  maxTokens?: number;
+}
+
+export interface LmStudioStreamChunk {
+  delta: string;
+  done: boolean;
+  usage?: LlmCompleteResult['usage'];
+}
+
+const DEFAULT_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 6_000;
+
+function tryParseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+    if (fenced?.[1]) {
+      try {
+        return JSON.parse(fenced[1].trim());
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+}
+
+/**
+ * Адаптер локального провайдера LM Studio (OpenAI-compatible server).
+ * По умолчанию: http://localhost:1234/v1.
+ * Поддерживает:
+ * - обнаружение загруженных моделей (/v1/models)
+ * - проверку связи с замером latencyMs
+ * - генерацию ответов (/v1/chat/completions) со Structured Outputs (json_schema) и graceful fallback
+ * - потоковую передачу токенов (SSE streaming)
+ * - нулевую стоимость (costUsd = 0) для token_usage
+ */
+@Injectable()
+export class LmStudioProviderService {
+  private readonly logger = new Logger(LmStudioProviderService.name);
+  private readonly fetchImpl: HttpFetchLike;
+
+  constructor(@Optional() @Inject(LLM_HTTP_FETCH) fetchImpl?: HttpFetchLike | null) {
+    this.fetchImpl = fetchImpl ?? fetch;
+  }
+
+  normalizeBaseUrl(url?: string | null): string {
+    return normalizeLmStudioBaseUrl(url);
+  }
+
+  async testConnection(
+    baseUrl?: string | null,
+    apiKey?: string | null,
+  ): Promise<TestProviderConnectionResponse> {
+    const normalizedUrl = this.normalizeBaseUrl(baseUrl);
+    const start = performance.now();
+
+    try {
+      const res = await this.fetchImpl(`${normalizedUrl}/models`, {
+        method: 'GET',
+        headers: this.buildHeaders(apiKey),
+        signal: AbortSignal.timeout(TEST_TIMEOUT_MS),
+      });
+
+      const latencyMs = Math.round(performance.now() - start);
+
+      if (!res.ok) {
+        const errorText = await res.text().catch(() => '');
+        return {
+          ok: false,
+          latencyMs,
+          models: [],
+          error: `LM Studio ответил ошибкой HTTP ${res.status}: ${errorText || res.statusText}`,
+        };
+      }
+
+      const body = (await res.json()) as {
+        data?: Array<{ id?: string; owned_by?: string }>;
+      };
+
+      const models = (body.data ?? [])
+        .filter((m): m is { id: string; owned_by?: string } => typeof m.id === 'string')
+        .map((m) => ({
+          id: m.id,
+          ownedBy: m.owned_by,
+          displayName: m.id,
+        }));
+
+      return {
+        ok: true,
+        latencyMs,
+        models,
+      };
+    } catch (error) {
+      const latencyMs = Math.round(performance.now() - start);
+      const errMsg = describeError(error);
+      this.logger.warn(`LM Studio connection test failed at ${normalizedUrl}: ${errMsg}`);
+      return {
+        ok: false,
+        latencyMs,
+        models: [],
+        error: `Не удалось связаться с LM Studio по адресу ${normalizedUrl}. Убедитесь, что сервер запущен: ${errMsg}`,
+      };
+    }
+  }
+
+  async listModels(baseUrl?: string | null, apiKey?: string | null): Promise<ProviderModelInfo[]> {
+    const normalizedUrl = this.normalizeBaseUrl(baseUrl);
+    try {
+      const res = await this.fetchImpl(`${normalizedUrl}/models`, {
+        method: 'GET',
+        headers: this.buildHeaders(apiKey),
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      });
+
+      if (!res.ok) {
+        const err = await res.text().catch(() => '');
+        throw new ElsyncError(
+          'LM_STUDIO_ERROR',
+          `LM Studio вернул статус ${res.status}: ${err || res.statusText}`,
+          { url: normalizedUrl, status: res.status },
+          { status: 502 },
+        );
+      }
+
+      const body = (await res.json()) as {
+        data?: Array<{ id?: string; owned_by?: string }>;
+      };
+
+      return (body.data ?? [])
+        .filter((m): m is { id: string; owned_by?: string } => typeof m.id === 'string')
+        .map((m) => ({
+          id: m.id,
+          displayName: m.id,
+        }));
+    } catch (error) {
+      if (error instanceof ElsyncError) throw error;
+      throw new ElsyncError(
+        'LM_STUDIO_UNREACHABLE',
+        `Не удалось получить список моделей LM Studio по адресу ${normalizedUrl}: ${describeError(error)}`,
+        { url: normalizedUrl },
+        { status: 503 },
+      );
+    }
+  }
+
+  async complete(params: LmStudioCompleteParams): Promise<{
+    text: string;
+    data?: unknown;
+    usage: LlmCompleteResult['usage'];
+  }> {
+    const normalizedUrl = this.normalizeBaseUrl(params.baseUrl);
+
+    // 1. Попытка вызова с response_format (если передан schema)
+    if (params.schema) {
+      try {
+        return await this.sendChatCompletion(normalizedUrl, params, true);
+      } catch (error) {
+        // Fallback — только когда сервер отверг сам запрос (response_format не поддержан);
+        // таймауты, 5xx и недоступность не повторяем, чтобы не удваивать ожидание.
+        const status =
+          error instanceof ElsyncError
+            ? (error.details as { status?: unknown } | undefined)?.status
+            : undefined;
+        if (status !== 400 && status !== 422) throw error;
+        this.logger.warn(
+          `LM Studio: strict json_schema не поддержан моделью ${params.modelId}, включаем fallback: ${describeError(error)}`,
+        );
+        // Fallback: запрос без response_format, схема в системном промпте
+        return await this.sendChatCompletion(normalizedUrl, params, false);
+      }
+    }
+
+    return await this.sendChatCompletion(normalizedUrl, params, false);
+  }
+
+  async *completeStream(params: LmStudioCompleteParams): AsyncIterable<LmStudioStreamChunk> {
+    const normalizedUrl = this.normalizeBaseUrl(params.baseUrl);
+    const body = {
+      model: params.modelId,
+      messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
+      temperature: params.temperature ?? 0.7,
+      stream: true,
+      ...(params.maxTokens && { max_tokens: params.maxTokens }),
+    };
+
+    const res = await this.fetchImpl(`${normalizedUrl}/chat/completions`, {
+      method: 'POST',
+      headers: this.buildHeaders(params.apiKey),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      const err = await res.text().catch(() => '');
+      throw new ElsyncError(
+        'LM_STUDIO_STREAM_FAILED',
+        `Ошибка при открытии SSE стрима LM Studio: ${res.status} ${err || res.statusText}`,
+        { status: res.status },
+        { status: 502 },
+      );
+    }
+
+    if (!res.body) {
+      throw new ElsyncError(
+        'LM_STUDIO_STREAM_FAILED',
+        'Ответ LM Studio не содержит тела потока (body is null)',
+        undefined,
+        { status: 502 },
+      );
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith(':')) continue;
+          if (trimmed === 'data: [DONE]') {
+            yield { delta: '', done: true };
+            return;
+          }
+          if (trimmed.startsWith('data: ')) {
+            const dataStr = trimmed.slice('data: '.length).trim();
+            try {
+              const parsed = JSON.parse(dataStr) as {
+                choices?: Array<{ delta?: { content?: string } }>;
+                usage?: { prompt_tokens?: number; completion_tokens?: number };
+              };
+              const content = parsed.choices?.[0]?.delta?.content ?? '';
+              if (content) {
+                yield { delta: content, done: false };
+              }
+              if (parsed.usage) {
+                yield {
+                  delta: '',
+                  done: false,
+                  usage: {
+                    inputTokens: parsed.usage.prompt_tokens ?? 0,
+                    outputTokens: parsed.usage.completion_tokens ?? 0,
+                    cacheReadTokens: 0,
+                    cacheWriteTokens: 0,
+                  },
+                };
+              }
+            } catch {
+              // Игнорируем невалидные фрагменты JSON внутри SSE
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    yield { delta: '', done: true };
+  }
+
+  private async sendChatCompletion(
+    normalizedUrl: string,
+    params: LmStudioCompleteParams,
+    useStructuredOutputs: boolean,
+  ): Promise<{
+    text: string;
+    data?: unknown;
+    usage: LlmCompleteResult['usage'];
+  }> {
+    let messages = params.messages.map((m) => ({ role: m.role, content: m.content }));
+
+    if (params.schema && !useStructuredOutputs) {
+      const schemaPrompt = `ВНИМАНИЕ: Верни результат СТРОГО в формате валидного JSON по схеме:\n${JSON.stringify(params.schema, null, 2)}\nОтвет должен содержать ТОЛЬКО JSON без markdown оформления.`;
+      messages = [{ role: 'system', content: schemaPrompt }, ...messages];
+    }
+
+    const body: Record<string, unknown> = {
+      model: params.modelId,
+      messages,
+      temperature: params.temperature ?? 0.7,
+      stream: false,
+      ...(params.maxTokens && { max_tokens: params.maxTokens }),
+      ...(useStructuredOutputs &&
+        params.schema && {
+          response_format: {
+            type: 'json_schema',
+            json_schema: {
+              name: 'output',
+              schema: params.schema,
+              strict: false,
+            },
+          },
+        }),
+    };
+
+    const res = await this.fetchImpl(`${normalizedUrl}/chat/completions`, {
+      method: 'POST',
+      headers: this.buildHeaders(params.apiKey),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      const err = await res.text().catch(() => '');
+      throw new ElsyncError(
+        'LM_STUDIO_ERROR',
+        `Ошибка LM Studio HTTP ${res.status}: ${err || res.statusText}`,
+        { status: res.status, url: normalizedUrl },
+        { status: 502 },
+      );
+    }
+
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string; refusal?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+
+    const choice = json.choices?.[0]?.message;
+    if (choice?.refusal) {
+      throw new ElsyncError('LLM_REFUSAL', choice.refusal, { modelId: params.modelId });
+    }
+
+    const text = choice?.content ?? '';
+    const data = params.schema ? tryParseJson(text) : undefined;
+
+    // Подсчёт токенов с fallback-оценкой (~4 символа на токен), если провайдер не вернул usage
+    const totalCharsInput = params.messages.reduce((acc, m) => acc + m.content.length, 0);
+    const inputTokens = json.usage?.prompt_tokens ?? Math.ceil(totalCharsInput / 4);
+    const outputTokens = json.usage?.completion_tokens ?? Math.ceil(text.length / 4);
+
+    return {
+      text,
+      ...(data !== undefined && { data }),
+      usage: {
+        inputTokens,
+        outputTokens,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+    };
+  }
+
+  private buildHeaders(apiKey?: string | null): Record<string, string> {
+    const key = apiKey && apiKey.trim().length > 0 ? apiKey.trim() : 'lm-studio';
+    return {
+      'content-type': 'application/json',
+      authorization: `Bearer ${key}`,
+    };
+  }
+}
