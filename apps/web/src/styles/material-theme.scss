@@ -1,0 +1,37 @@
+@use '@angular/material' as mat;
+
+/* Тёмная тема Angular Material MDC с плотностью -2 (§14.1). */
+html {
+  color-scheme: dark;
+
+  @include mat.theme(
+    (
+      color: (
+        theme-type: dark,
+        primary: mat.$azure-palette,
+      ),
+      typography: (
+        plain-family: "'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+      ),
+      density: -2,
+    )
+  );
+}
+
+:root {
+  --mat-sys-surface: var(--el-bg-surface, #161b22);
+  --mat-sys-surface-container: var(--el-bg-surface, #161b22);
+  --mat-sys-surface-container-low: var(--el-bg-canvas, #0d1117);
+  --mat-sys-surface-container-high: var(--el-bg-overlay, #1c2128);
+  --mat-sys-surface-container-highest: var(--el-bg-overlay, #1c2128);
+  --mat-sys-on-surface: var(--el-text, #e6edf3);
+  --mat-sys-on-surface-variant: var(--el-text-muted, #8b949e);
+  --mat-sys-outline: var(--el-border, #30363d);
+  --mat-sys-outline-variant: var(--el-border, #30363d);
+  --mat-sys-primary: var(--el-accent, #2f81f7);
+  --mat-sys-error: var(--el-danger, #f85149);
+
+  --mat-dialog-container-color: var(--el-bg-overlay, #1c2128);
+  --mat-menu-container-color: var(--el-bg-overlay, #1c2128);
+  --mat-select-panel-background-color: var(--el-bg-overlay, #1c2128);
+}

@@ -7,23 +7,35 @@
     "ng": "ng",
     "build": "ng build",
     "dev": "ng serve --host 127.0.0.1 --port 4200 --proxy-config proxy.conf.json",
-    "typecheck": "ngc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit",
-    "test": "ng test --watch=false"
+    "typecheck": "ngc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit && tsc -p tsconfig.e2e.json",
+    "test": "ng test --watch=false",
+    "e2e": "ng build && playwright test"
   },
   "dependencies": {
+    "@angular/cdk": "^22.3.0",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
+    "@angular/forms": "^22.3.0",
+    "@angular/material": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@elsync/shared": "workspace:*",
+    "@foblex/flow": "^19.4.0",
+    "@ngx-translate/core": "^18.1.0",
+    "@ngx-translate/http-loader": "^18.1.0",
     "rxjs": "^7.8.2",
+    "socket.io-client": "^4.8.4",
     "tslib": "^2.8.1"
   },
   "devDependencies": {
     "@angular/build": "^22.3.0",
     "@angular/cli": "^22.3.0",
     "@angular/compiler-cli": "^22.3.0",
+    "@playwright/test": "^1.65.1",
+    "@tailwindcss/postcss": "^4.3.5",
     "jsdom": "^31.0.1",
+    "tailwindcss": "^4.3.5",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

@@ -18,6 +18,7 @@ elsync — локальный серверный оркестратор рути
 | Типы | `pnpm typecheck` |
 | Тесты | `pnpm test` (vitest для TS, pytest для ai-worker через `pnpm --filter ai-worker test`) |
 | Интеграционные тесты | `pnpm test:int` — реальные PostgreSQL/Qdrant: `ELSYNC_TEST_DATABASE_URL`, `ELSYNC_TEST_QDRANT_URL`, `ELSYNC_TEST_QDRANT_API_KEY` (на Mac — стек `COMPOSE_PROJECT_NAME=elsync-dev`, порты 15432/16379/16333) |
+| E2E-смоук web | `pnpm test:e2e` — Playwright (Chromium) на собранном web без бэкенда: REST и Socket.IO мокаются в `apps/web/e2e` |
 | Линт | `pnpm lint` |
 | Инфраструктура dev | `docker compose --env-file .env -f docker/docker-compose.yml up -d postgres redis qdrant` (`.env` — `scripts/bootstrap.sh --only-env`) |
 | Миграции | `pnpm --filter server prisma:migrate` (dev), `prisma migrate deploy` (prod) |
