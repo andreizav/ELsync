@@ -8,6 +8,7 @@ import {
   DeviceSchema,
   FsBrowseResponseSchema,
   RoutineDetailSchema,
+  RoutineImportResponseSchema,
   RunViewSchema,
 } from '@elsync/shared';
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
@@ -255,6 +256,88 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     expect(
       RunViewSchema.parse((await api('GET', `/runs/${manualReprocess.id}`)).json).itemsDone,
     ).toBe(5);
+
+    await routines.archive(LOCAL_TENANT_ID, routineId, { userId: LOCAL_OWNER_USER_ID });
+  });
+
+  it('U03: enabled=false останавливает FILE_WATCH и запрещает запуск (409), enabled=true возвращает', async () => {
+    const inDir = path.join(fsRoot, 'watch-in-disabled');
+    const outDir = path.join(fsRoot, 'watch-out-disabled');
+    await mkdir(inDir, { recursive: true });
+    await mkdir(outDir, { recursive: true });
+    const { routineId } = await createAndPublishWatchRoutine({
+      name: 'Выключаемая рутина',
+      srcPath: inDir,
+      dstPath: outDir,
+    });
+    const runsOf = async () =>
+      z.array(RunViewSchema).parse((await api('GET', `/runs?routineId=${routineId}`)).json);
+
+    const off = await api('PATCH', `/routines/${routineId}`, { enabled: false });
+    expect(off.status).toBe(200);
+    expect((off.json as { enabled: boolean }).enabled).toBe(false);
+
+    await writeFile(path.join(inDir, 'ignored.txt'), 'disabled');
+    await new Promise((r) => setTimeout(r, 700));
+    expect(await runsOf()).toHaveLength(0);
+
+    const manual = await api('POST', `/routines/${routineId}/runs`, {});
+    expect(manual.status).toBe(409);
+    expect((manual.json as { error: { code: string } }).error.code).toBe('ROUTINE_DISABLED');
+    await expect(
+      triggers.createAndDispatchRun(LOCAL_TENANT_ID, routineId, randomUUID(), 'CRON'),
+    ).rejects.toMatchObject({ code: 'ROUTINE_DISABLED' });
+
+    expect((await api('PATCH', `/routines/${routineId}`, { enabled: true })).status).toBe(200);
+    await writeFile(path.join(inDir, 'picked.txt'), 'enabled');
+    await waitUntil(async () => (await runsOf()).some((r) => r.triggerType === 'FILE_WATCH'));
+
+    await routines.archive(LOCAL_TENANT_ID, routineId, { userId: LOCAL_OWNER_USER_ID });
+  });
+
+  it('U03: clone копирует граф в новую DRAFT-рутину с независимыми NodeInstance', async () => {
+    const inDir = path.join(fsRoot, 'watch-in-clone');
+    await mkdir(inDir, { recursive: true });
+    const { routineId, versionId } = await createAndPublishWatchRoutine({
+      name: 'Оригинал',
+      srcPath: inDir,
+      dstPath: path.join(fsRoot, 'watch-out-clone'),
+    });
+
+    const res = await api('POST', `/routines/${routineId}/clone`, {});
+    expect(res.status).toBe(201);
+    const clone = RoutineImportResponseSchema.parse(res.json);
+    expect(clone.routine.id).not.toBe(routineId);
+    expect(clone.routine.status).toBe('DRAFT');
+    expect(clone.routine.name).toBe('Оригинал (копия)');
+    expect(clone.draftVersion.graph.nodes.map((n) => n.elementKey)).toEqual([
+      'local.folder.source',
+      'local.folder.receiver',
+    ]);
+
+    const [originalNodes, clonedNodes] = await Promise.all([
+      prisma.nodeInstance.findMany({ where: { routineVersionId: versionId } }),
+      prisma.nodeInstance.findMany({ where: { routineVersionId: clone.draftVersion.id } }),
+    ]);
+    expect(clonedNodes).toHaveLength(2);
+    expect(clonedNodes.every((n) => n.routineId === clone.routine.id)).toBe(true);
+    const originalIds = new Set(originalNodes.map((n) => n.id));
+    expect(clonedNodes.some((n) => originalIds.has(n.id))).toBe(false);
+
+    // Правка клона не трогает оригинал.
+    await prisma.nodeInstance.updateMany({
+      where: { routineVersionId: clone.draftVersion.id },
+      data: { label: 'изменён в клоне' },
+    });
+    const untouched = await prisma.nodeInstance.findMany({
+      where: { routineVersionId: versionId },
+    });
+    expect(untouched.some((n) => n.label === 'изменён в клоне')).toBe(false);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: 'routine.clone', target: `routine:${clone.routine.id}` },
+    });
+    expect(audit).not.toBeNull();
 
     await routines.archive(LOCAL_TENANT_ID, routineId, { userId: LOCAL_OWNER_USER_ID });
   });

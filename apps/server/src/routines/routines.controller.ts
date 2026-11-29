@@ -10,11 +10,13 @@ import {
   Put,
 } from '@nestjs/common';
 import {
+  CloneRoutineRequestSchema,
   CreateRoutineRequestSchema,
   IdSchema,
   RoutineGraphSchema,
   RoutineImportRequestSchema,
   UpdateRoutineRequestSchema,
+  type CloneRoutineRequest,
   type CreateRoutineRequest,
   type Routine,
   type RoutineDetail,
@@ -107,6 +109,17 @@ export class RoutinesController {
     @Param('id', idPipe) id: string,
   ): Promise<RoutineExport> {
     return this.routines.exportRoutine(origin.tenantId, id);
+  }
+
+  /** Клон создаёт новую рутину — как `POST /routines`, нужно `edit` на весь тенант. */
+  @Post(':id/clone')
+  @RequireAction('edit')
+  clone(
+    @Origin() origin: RequestOrigin,
+    @Param('id', idPipe) id: string,
+    @Body(new ZodValidationPipe(CloneRoutineRequestSchema)) body: CloneRoutineRequest,
+  ): Promise<RoutineImportResponse> {
+    return this.routines.clone(origin.tenantId, id, body, { userId: origin.userId });
   }
 
   @Post(':id/archive')

@@ -314,6 +314,8 @@ export const UpdateRoutineRequestSchema = z
     executionMode: ExecutionModeSchema.optional(),
     concurrency: z.int().min(1).max(64).optional(),
     priority: z.int().min(-2).max(2).optional(),
+    /** Вкл/выкл (U03): `false` останавливает триггеры и запрещает запуск (`409 ROUTINE_DISABLED`). */
+    enabled: z.boolean().optional(),
   })
   .refine((patch) => Object.values(patch).some((v) => v !== undefined), {
     message: 'нужно хотя бы одно поле',
@@ -334,3 +336,10 @@ export const RoutineImportResponseSchema = z.strictObject({
   missingElements: z.array(z.strictObject({ key: ElementKeySchema, version: SemverSchema })),
 });
 export type RoutineImportResponse = z.infer<typeof RoutineImportResponseSchema>;
+
+/** `POST /routines/:id/clone` (U03): новая DRAFT-рутина с копией графа; секреты — только ссылками. */
+export const CloneRoutineRequestSchema = z.strictObject({
+  folderId: IdSchema.optional(),
+  name: z.string().trim().min(1).max(200).optional(),
+});
+export type CloneRoutineRequest = z.infer<typeof CloneRoutineRequestSchema>;

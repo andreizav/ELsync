@@ -8,6 +8,7 @@ import {
   type RoutineDetail,
   type RoutineExport,
   type RoutineGraph,
+  type CloneRoutineRequest,
   type RoutineImportRequest,
   type RoutineImportResponse,
   type RoutineVersionView,
@@ -222,6 +223,7 @@ export class RoutinesService {
           ...(body.executionMode !== undefined && { executionMode: body.executionMode }),
           ...(body.concurrency !== undefined && { concurrency: body.concurrency }),
           ...(body.priority !== undefined && { priority: body.priority }),
+          ...(body.enabled !== undefined && { enabled: body.enabled }),
         },
       });
       await this.audit.record(
@@ -609,10 +611,45 @@ export class RoutinesService {
     });
   }
 
+  /**
+   * Клон (U03): та же изоляция, что у импорта — новые `NodeInstance`/`Edge`/`Trigger` новой
+   * рутины в `DRAFT`; конфиги узлов копируются как есть (секреты в них — только `secret://<id>`).
+   */
+  async clone(
+    tenantId: string,
+    routineId: string,
+    body: CloneRoutineRequest,
+    actor: AuditActor,
+  ): Promise<RoutineImportResponse> {
+    const source = await this.prisma.routine.findFirst({ where: { id: routineId, tenantId } });
+    if (!source) {
+      throw new ElsyncError(
+        'ROUTINE_NOT_FOUND',
+        'Рутина не найдена',
+        { id: routineId },
+        { status: 404 },
+      );
+    }
+    const bundle = await this.exportRoutine(tenantId, routineId);
+    return this.importRoutine(
+      tenantId,
+      {
+        folderId: body.folderId ?? source.folderId,
+        bundle,
+        name: body.name ?? `${source.name} (копия)`.slice(0, 200),
+      },
+      actor,
+      { action: 'routine.clone', sourceRoutineId: routineId },
+    );
+  }
+
   async importRoutine(
     tenantId: string,
     body: RoutineImportRequest,
     actor: AuditActor,
+    auditAs: { action: 'routine.import' | 'routine.clone'; sourceRoutineId?: string } = {
+      action: 'routine.import',
+    },
   ): Promise<RoutineImportResponse> {
     const parsedGraph = RoutineGraphSchema.parse(body.bundle.graph);
     const missingElements: Array<{ key: string; version: string }> = [];
@@ -702,9 +739,13 @@ export class RoutinesService {
         {
           tenantId,
           actor,
-          action: 'routine.import',
+          action: auditAs.action,
           target: `routine:${routine.id}`,
-          details: { slug, missingElements },
+          details: {
+            slug,
+            missingElements,
+            ...(auditAs.sourceRoutineId && { sourceRoutineId: auditAs.sourceRoutineId }),
+          },
         },
         tx,
       );

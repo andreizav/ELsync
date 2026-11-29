@@ -20,6 +20,7 @@ import { LOCAL_SERVER_DEVICE_ID } from '../database/seed-database.js';
 import { Prisma, type Run as RunRow } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { GraphValidatorService } from '../routines/graph-validator.service.js';
+import { routineDisabledError } from '../routines/routine-errors.js';
 import { toPayloadSnapshotView } from './payload-snapshot-view.js';
 import { RunExecutorService } from './run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from './runs-queue.service.js';
@@ -57,6 +58,9 @@ export class RunsService {
         { routineId },
         { status: 409 },
       );
+    }
+    if (!routine.enabled) {
+      throw routineDisabledError(routineId);
     }
 
     const initialTarget = routine.status === 'DEMO' ? 'PREVIEW' : (body.target ?? 'MAIN');

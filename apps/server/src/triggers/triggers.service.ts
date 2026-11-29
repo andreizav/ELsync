@@ -32,6 +32,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { RoutinesService } from '../routines/routines.service.js';
+import { routineDisabledError } from '../routines/routine-errors.js';
 import { SecretsService } from '../secrets/secrets.service.js';
 import { DedupService } from './dedup.service.js';
 import { TriggerBatchService } from './trigger-batch.service.js';
@@ -195,7 +196,13 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
     const routine = await this.prisma.routine.findFirst({
       where: { id: routineId, tenantId },
     });
-    if (!routine || routine.status !== 'PUBLISHED' || !routine.publishedVersionId) {
+    // Выключенная рутина (U03): триггеры остановлены выше и заново не регистрируются.
+    if (
+      !routine ||
+      !routine.enabled ||
+      routine.status !== 'PUBLISHED' ||
+      !routine.publishedVersionId
+    ) {
       return;
     }
 
@@ -442,7 +449,14 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
       where: { id: triggerId },
       include: { routine: true, routineVersion: { include: { nodeInstances: true } } },
     });
-    if (!trigger || !trigger.enabled || trigger.routine.status !== 'PUBLISHED') return false;
+    if (
+      !trigger ||
+      !trigger.enabled ||
+      !trigger.routine.enabled ||
+      trigger.routine.status !== 'PUBLISHED'
+    ) {
+      return false;
+    }
     const srcNode = trigger.routineVersion.nodeInstances.find(
       (n) => n.nodeKey === trigger.sourceNodeKey,
     );
@@ -511,6 +525,9 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
     const routine = await this.prisma.routine.findFirstOrThrow({
       where: { id: routineId, tenantId },
     });
+    if (!routine.enabled) {
+      throw routineDisabledError(routineId);
+    }
     if (!routine.publishedVersionId) {
       throw new Error(`У рутины ${routineId} нет publishedVersionId`);
     }
