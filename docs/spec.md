@@ -739,6 +739,7 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 | `POST /routines/:id/runs` | run | T04 | `{ target?: 'MAIN'|'PREVIEW', reprocess?: boolean }` → `Run` (DEMO-рутина → PREVIEW автоматически) |
 | `GET /runs?routineId=&status=&limit=` · `GET /runs/:id` | view | T04 | Список/детали с прогрессом |
 | `GET /runs/:id/steps?status=` | view | T04 | Шаги (пагинация) |
+| `GET /runs/:id/snapshots/:snapshotId` | view | §18 | Снапшот входа/выхода шага для журнала: поля `PipelineDataPayload` без `origin`, `data` ≤ 16 КБ (`dataTruncated`, `dataBytes`), бинарь — ссылками `files` |
 | `POST /runs/:id/cancel` | run | T04 | Отмена |
 | `POST /runs/:id/steps/:stepId/confirm` | run | T04 | `{ decision: 'continue'|'skip'|'abort' }` (step_confirm) |
 | **Алерты** | | | |
@@ -1238,6 +1239,6 @@ Push локальных публикаций в GitHub — не выполняе
 
 **Принятое решение:** запуск в `PAUSED_ALERT` (как и `RUNNING`/`AWAITING_CONFIRM`) продолжает занимать слот `routine.concurrency` (`RunsQueueService`), пока алерт не разрешён (`retry | skip_step | abort_run`). Оставлено как есть: следующий запуск рутины не обгоняет упавший.
 
-- [ ] **Журнал шагов в UI** — просмотр по запуску: items → шаги, статусы, длительности, снапшоты входа/выхода и ошибки упавшего шага (данные уже есть в БД, нужен REST + экран/панель запуска).
+- [x] **Журнал шагов в UI** — просмотр по запуску: items → шаги, статусы, длительности, снапшоты входа/выхода и ошибки упавшего шага (данные уже есть в БД, нужен REST + экран/панель запуска). Сделано: `GET /runs/:id/snapshots/:snapshotId`, панель «Журнал шагов» под прогрессом запуска (`run-step-log.component.ts`), фильтр «Только ошибки», обновление по `run.step.updated`.
 - [ ] **Отставание ветки DEMO от `main` + похожий опыт из Qdrant** — индикатор «ветка отстаёт на N коммитов» у агентской задачи/worktree (с подсказкой rebase перед гейтами) и блок похожих рутин/решений из `elsync_experience_v1` в мастере рутины и «+ Добавить элемент».
 - [ ] **Ручной прогон Сценария 1 на реальных сервисах** — по чек-листу `docs/checklists/t10-scenario1-manual.md` (реальный Claude CLI и Google Drive, включая проверку `drive.file` на существующей папке — §17, риск 1); результат зафиксировать в чек-листе.

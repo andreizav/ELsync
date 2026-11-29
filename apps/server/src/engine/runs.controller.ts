@@ -7,6 +7,7 @@ import {
   RunsQuerySchema,
   type ConfirmStepRequest,
   type CreateRunRequest,
+  type PayloadSnapshotView,
   type RunStepView,
   type RunStepsQuery,
   type RunView,
@@ -57,6 +58,16 @@ export class RunsController {
     @Query(new ZodValidationPipe(RunStepsQuerySchema)) query: RunStepsQuery,
   ): Promise<RunStepView[]> {
     return this.runs.listSteps(origin.tenantId, runId, query);
+  }
+
+  @Get('runs/:id/snapshots/:snapshotId')
+  @RequireAction('view')
+  snapshot(
+    @Origin() origin: RequestOrigin,
+    @Param('id', idPipe) runId: string,
+    @Param('snapshotId', idPipe) snapshotId: string,
+  ): Promise<PayloadSnapshotView> {
+    return this.runs.getSnapshot(origin.tenantId, runId, snapshotId);
   }
 
   @Post('runs/:id/cancel')

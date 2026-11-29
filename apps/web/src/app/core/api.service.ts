@@ -51,6 +51,7 @@ import type {
   RoutineImportRequest,
   RoutineImportResponse,
   RoutineVersionView,
+  PayloadSnapshotView,
   RunStepView,
   RunStepsQuery,
   RunView,
@@ -138,6 +139,13 @@ export class ApiService {
     if (query.limit !== undefined) params = params.set('limit', String(query.limit));
     if (query.offset !== undefined) params = params.set('offset', String(query.offset));
     return firstValueFrom(this.http.get<RunStepView[]>(`${BASE}/runs/${runId}/steps`, { params }));
+  }
+
+  /** Снапшот входа/выхода шага для журнала (§18, журнал шагов). */
+  getRunSnapshot(runId: string, snapshotId: string): Promise<PayloadSnapshotView> {
+    return firstValueFrom(
+      this.http.get<PayloadSnapshotView>(`${BASE}/runs/${runId}/snapshots/${snapshotId}`),
+    );
   }
 
   cancelRun(runId: string): Promise<RunView> {
