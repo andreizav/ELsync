@@ -1,27 +1,38 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
+import { AlertsModule } from '../alerts/alerts.module.js';
 import { AuditModule } from '../audit/audit.service.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { ElsyncExceptionFilter } from '../common/exception.filter.js';
 import { DatabaseModule } from '../database/database.module.js';
+import { ElementsModule } from '../elements/elements.module.js';
+import { EngineModule } from '../engine/engine.module.js';
 import { MemoryModule } from '../memory/memory.module.js';
 import { ProvidersModule } from '../providers/providers.module.js';
+import { RealtimeModule } from '../realtime/realtime.module.js';
+import { RedisModule } from '../redis/redis.module.js';
+import { RoutinesModule } from '../routines/routines.module.js';
 import { SecretsModule } from '../secrets/secrets.module.js';
 import { SettingsModule } from '../settings/settings.module.js';
-import { HealthController } from './health.controller.js';
-import { HealthService } from './health.service.js';
+import { HealthModule } from './health.module.js';
 
 @Module({
   imports: [
     DatabaseModule,
+    RedisModule,
     AuditModule,
     SecretsModule,
     MemoryModule,
     AuthModule,
+    HealthModule,
+    RealtimeModule,
     SettingsModule,
     ProvidersModule,
+    ElementsModule,
+    RoutinesModule,
+    EngineModule,
+    AlertsModule,
   ],
-  controllers: [HealthController],
-  providers: [HealthService, { provide: APP_FILTER, useClass: ElsyncExceptionFilter }],
+  providers: [{ provide: APP_FILTER, useClass: ElsyncExceptionFilter }],
 })
 export class AppModule {}

@@ -1,0 +1,949 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import {
+  AlertSchema,
+  ElementInvokeResponseSchema,
+  REALTIME_NAMESPACE,
+  REALTIME_PATH,
+  RoutineDetailSchema,
+  RoutineExportSchema,
+  RoutineImportResponseSchema,
+  RunProgressSchema,
+  RunViewSchema,
+  type NodeInput,
+  type PipelineDataPayload,
+  type RunProgress,
+} from '@elsync/shared';
+import { io, type Socket } from 'socket.io-client';
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vitest';
+import { z } from 'zod';
+import { AppModule } from '../src/app/app.module.js';
+import { configureApp } from '../src/app/configure-app.js';
+import {
+  INBOX_FOLDER_ID,
+  LOCAL_OWNER_USER_ID,
+  LOCAL_TENANT_ID,
+} from '../src/database/seed-database.js';
+import { PrismaService } from '../src/database/prisma.service.js';
+import { defineElement } from '../src/elements/define-element.js';
+import type { ElementContext, LlmGateway } from '../src/elements/element-handler.js';
+import { LLM_GATEWAY } from '../src/elements/element-invoker.service.js';
+import { ElementRegistry } from '../src/elements/element-registry.service.js';
+import { ElementStateService } from '../src/elements/element-state.service.js';
+import { RunRecoveryService } from '../src/engine/run-recovery.service.js';
+import { RunsQueueService, computeRunPriority } from '../src/engine/runs-queue.service.js';
+import { Prisma } from '../src/generated/prisma/client.js';
+import { MemoryService, QDRANT_CLIENT } from '../src/memory/memory.service.js';
+import { RoutinesService } from '../src/routines/routines.service.js';
+
+function makePayload(
+  ctx: ElementContext,
+  itemKey: string,
+  text: string,
+  lineage: string[] = [],
+): PipelineDataPayload {
+  return {
+    payloadId: randomUUID(),
+    origin: ctx.origin,
+    kind: 'text',
+    itemKey,
+    data: text,
+    meta: {},
+    lineage,
+    producedBy: {
+      nodeId: ctx.node.id,
+      elementKey: 'test.element',
+      elementVersion: '1.0.0',
+    },
+    createdAt: new Date().toISOString(),
+  };
+}
+
+describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO и invoke (T04)', () => {
+  let app: INestApplication;
+  let baseHttp: string;
+  let baseApi: string;
+  let prisma: PrismaService;
+  let registry: ElementRegistry;
+  let routines: RoutinesService;
+  let elementState: ElementStateService;
+  let queue: RunsQueueService;
+  let recovery: RunRecoveryService;
+
+  // Счётчики и управление поведением фейковых элементов
+  let sourceEnumerateCalls = 0;
+  let sourceTotalItems = 100;
+  let failItem37Once = false;
+  let failItemKeyForever: string | null = null;
+  let gateForRun: { resolve: () => void } | null = null;
+  let gateEntered: (() => void) | null = null;
+  const manipExecutions: string[] = [];
+  const runOrder: string[] = [];
+  const deliveredItems: string[] = [];
+  const capturedHistories = new Map<string, PipelineDataPayload[]>();
+
+  const fakeSource = defineElement({
+    key: 'test.items.source',
+    version: '1.0.0',
+    kind: 'SOURCE',
+    name: { ru: 'Тест-источник', en: 'Test source' },
+    description: { ru: 'Генерирует N items', en: 'Generates N items' },
+    inputKinds: [],
+    outputKinds: ['text'],
+    config: z.strictObject({ count: z.int().min(1).max(500).default(100) }),
+  });
+
+  const fakeManip = defineElement({
+    key: 'test.work.manip',
+    version: '1.0.0',
+    kind: 'MANIPULATOR',
+    name: { ru: 'Тест-манипулятор', en: 'Test manipulator' },
+    description: { ru: 'Обрабатывает items', en: 'Processes items' },
+    inputKinds: ['text'],
+    outputKinds: ['text'],
+    config: z.strictObject({
+      suffix: z.string().default('-ok'),
+      useLlm: z.boolean().default(false),
+      holdGate: z.boolean().default(false),
+    }),
+  });
+
+  const fakeHistoryManip = defineElement({
+    key: 'test.history.manip',
+    version: '1.0.0',
+    kind: 'MANIPULATOR',
+    name: { ru: 'История-манипулятор', en: 'History manipulator' },
+    description: { ru: 'Фиксирует history', en: 'Captures history' },
+    inputKinds: ['text'],
+    outputKinds: ['text'],
+    config: z.strictObject({}),
+  });
+
+  const fakeNoApiManip = defineElement({
+    key: 'test.noapi.manip',
+    version: '1.0.0',
+    kind: 'MANIPULATOR',
+    name: { ru: 'Без API', en: 'No API' },
+    description: { ru: 'Закрыт для API', en: 'Disabled for API' },
+    inputKinds: ['text'],
+    outputKinds: ['text'],
+    exposure: { api: false, mcp: true },
+    config: z.strictObject({}),
+  });
+
+  const fakeReceiver = defineElement({
+    key: 'test.sink.receiver',
+    version: '1.0.0',
+    kind: 'RECEIVER',
+    name: { ru: 'Тест-приёмник', en: 'Test receiver' },
+    description: { ru: 'Принимает items', en: 'Receives items' },
+    inputKinds: ['text'],
+    outputKinds: [],
+    config: z.strictObject({}),
+  });
+
+  const fakeLlm: LlmGateway = {
+    async complete(req) {
+      return {
+        provider: 'ANTHROPIC',
+        modelId: 'fake-model-1',
+        text: `llm:${req.messages.map((m) => m.content).join('|')}`,
+        usage: { inputTokens: 12, outputTokens: 24, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      };
+    },
+  };
+
+  beforeAll(async () => {
+    const redisUrl = inject('redisUrl');
+    if (!redisUrl) {
+      throw new Error(
+        'redisUrl не задан: запустите тестовый Redis (COMPOSE_PROJECT_NAME=elsync-dev) или передайте ELSYNC_TEST_REDIS_URL',
+      );
+    }
+    vi.stubEnv('DATABASE_URL', inject('databaseUrl'));
+    vi.stubEnv('REDIS_URL', redisUrl);
+    vi.stubEnv('BULLMQ_PREFIX', `elsync_it_${randomBytes(3).toString('hex')}`);
+    vi.stubEnv('ELSYNC_MASTER_KEY', randomBytes(32).toString('base64'));
+    vi.stubEnv('ENGINE_RETRY_DELAYS_MS', '5,10');
+    vi.stubEnv('ENGINE_MAX_ATTEMPTS', '3');
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(MemoryService)
+      .useValue({ health: () => Promise.resolve({ status: 'ok' }) })
+      .overrideProvider(QDRANT_CLIENT)
+      .useValue({})
+      .overrideProvider(LLM_GATEWAY)
+      .useValue(fakeLlm)
+      .compile();
+
+    app = configureApp(moduleRef.createNestApplication({ logger: false }));
+    await app.listen(0, '127.0.0.1');
+    baseHttp = await app.getUrl();
+    baseApi = `${baseHttp}/api/v1`;
+
+    prisma = app.get(PrismaService);
+    registry = app.get(ElementRegistry);
+    routines = app.get(RoutinesService);
+    elementState = app.get(ElementStateService);
+    queue = app.get(RunsQueueService);
+    recovery = app.get(RunRecoveryService);
+
+    for (const def of [fakeSource, fakeManip, fakeHistoryManip, fakeNoApiManip, fakeReceiver]) {
+      await prisma.elementDefinition.upsert({
+        where: {
+          tenantId_key_version: {
+            tenantId: LOCAL_TENANT_ID,
+            key: def.manifest.key,
+            version: def.manifest.version,
+          },
+        },
+        create: {
+          tenantId: LOCAL_TENANT_ID,
+          key: def.manifest.key,
+          version: def.manifest.version,
+          kind: def.manifest.kind,
+          origin: 'BUILTIN',
+          status: 'PUBLISHED',
+          name: def.manifest.name,
+          description: def.manifest.description,
+          configSchema: def.manifest.configSchema as Prisma.InputJsonObject,
+          inputKinds: def.manifest.inputKinds,
+          outputKinds: def.manifest.outputKinds,
+          requiredSecrets: [],
+          exposeApi: def.manifest.exposure?.api ?? def.manifest.kind === 'MANIPULATOR',
+          exposeMcp: def.manifest.exposure?.mcp ?? def.manifest.kind === 'MANIPULATOR',
+          implementationPath: def.implementationPath,
+        },
+        update: {},
+      });
+    }
+
+    registry.register(fakeSource, {
+      async countHint(ctx) {
+        const cfg = ctx.node.config as { count?: number };
+        return cfg.count ?? sourceTotalItems;
+      },
+      async *enumerate(ctx) {
+        sourceEnumerateCalls++;
+        const cfg = ctx.node.config as { count?: number };
+        const count = cfg.count ?? sourceTotalItems;
+        for (let i = 1; i <= count; i++) {
+          yield makePayload(ctx, `item-${i}`, `raw-${i}`);
+        }
+      },
+    });
+
+    registry.register(fakeManip, {
+      async process(input: NodeInput, ctx: ElementContext) {
+        const cfg = ctx.node.config as { suffix: string; useLlm: boolean; holdGate: boolean };
+        manipExecutions.push(input.current.itemKey);
+        if (!runOrder.includes(ctx.origin.runId)) {
+          runOrder.push(ctx.origin.runId);
+        }
+
+        if (cfg.holdGate && gateForRun) {
+          gateEntered?.();
+          await new Promise<void>((resolve) => {
+            const check = setInterval(() => {
+              if (!gateForRun) {
+                clearInterval(check);
+                resolve();
+              }
+            }, 10);
+          });
+        }
+
+        if (failItem37Once && input.current.itemKey === 'item-37') {
+          failItem37Once = false;
+          throw new Error('Временный сбой на item-37');
+        }
+        if (failItemKeyForever && input.current.itemKey === failItemKeyForever) {
+          throw new Error(`Постоянный сбой на ${failItemKeyForever}`);
+        }
+
+        let text = `${String(input.current.data)}${cfg.suffix}`;
+        if (cfg.useLlm) {
+          const llmRes = await ctx.llm.complete({
+            purpose: 'element_runtime',
+            messages: [{ role: 'user', content: text }],
+          });
+          text = llmRes.text;
+        }
+        return makePayload(ctx, input.current.itemKey, text, [
+          ...input.current.lineage,
+          input.current.payloadId,
+        ]);
+      },
+    });
+
+    registry.register(fakeHistoryManip, {
+      async process(input: NodeInput, ctx: ElementContext) {
+        capturedHistories.set(input.current.itemKey, input.history ?? []);
+        return makePayload(
+          ctx,
+          input.current.itemKey,
+          `hist(${input.history?.length ?? 0}):${String(input.current.data)}`,
+          [...input.current.lineage, input.current.payloadId],
+        );
+      },
+    });
+
+    registry.register(fakeNoApiManip, {
+      async process(input: NodeInput, ctx: ElementContext) {
+        return makePayload(ctx, input.current.itemKey, String(input.current.data));
+      },
+    });
+
+    registry.register(fakeReceiver, {
+      async deliver(input: NodeInput) {
+        deliveredItems.push(input.current.itemKey);
+        return { deliveredRef: input.current.itemKey };
+      },
+    });
+  });
+
+  afterAll(async () => {
+    try {
+      await prisma?.run.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.trigger.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.routine.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.tokenUsage.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.elementDefinition.deleteMany({
+        where: { tenantId: LOCAL_TENANT_ID, key: { startsWith: 'test.' } },
+      });
+    } finally {
+      await app?.close();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  beforeEach(() => {
+    sourceEnumerateCalls = 0;
+    sourceTotalItems = 100;
+    failItem37Once = false;
+    failItemKeyForever = null;
+    gateForRun = null;
+    gateEntered = null;
+    manipExecutions.length = 0;
+    runOrder.length = 0;
+    deliveredItems.length = 0;
+    capturedHistories.clear();
+  });
+
+  async function api(method: string, path: string, body?: unknown) {
+    const res = await fetch(`${baseApi}${path}`, {
+      method,
+      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      body: body === undefined ? null : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, json: text ? (JSON.parse(text) as unknown) : undefined };
+  }
+
+  async function createThreeNodeRoutine(options: {
+    name: string;
+    count?: number;
+    executionMode?: 'auto' | 'step_confirm';
+    concurrency?: number;
+    manipConfig?: Record<string, unknown>;
+  }) {
+    const created = await api('POST', '/routines', {
+      folderId: INBOX_FOLDER_ID,
+      name: options.name,
+      executionMode: options.executionMode ?? 'auto',
+      concurrency: options.concurrency ?? 1,
+    });
+    expect(created.status).toBe(201);
+    const detail = RoutineDetailSchema.parse(created.json);
+    const srcId = randomUUID();
+    const manipId = randomUUID();
+    const dstId = randomUUID();
+
+    const saved = await api('PUT', `/routines/${detail.routine.id}/draft-graph`, {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: srcId,
+          elementKey: 'test.items.source',
+          elementVersion: '1.0.0',
+          label: 'Source',
+          config: { count: options.count ?? 100 },
+          contextMode: 'result_only',
+          status: 'DRAFT',
+          approved: true,
+          position: { x: 0, y: 0 },
+        },
+        {
+          id: manipId,
+          elementKey: 'test.work.manip',
+          elementVersion: '1.0.0',
+          label: 'Manip',
+          config: options.manipConfig ?? { suffix: '-bw' },
+          contextMode: 'result_only',
+          status: 'DRAFT',
+          approved: true,
+          position: { x: 200, y: 0 },
+        },
+        {
+          id: dstId,
+          elementKey: 'test.sink.receiver',
+          elementVersion: '1.0.0',
+          label: 'Receiver',
+          config: {},
+          contextMode: 'result_only',
+          preserveIncomingKind: true,
+          status: 'DRAFT',
+          approved: true,
+          position: { x: 400, y: 0 },
+        },
+      ],
+      edges: [
+        { id: randomUUID(), from: srcId, to: manipId },
+        { id: randomUUID(), from: manipId, to: dstId },
+      ],
+      triggers: [],
+    });
+    expect(saved.status).toBe(200);
+    return {
+      routineId: detail.routine.id,
+      srcId,
+      manipId,
+      dstId,
+      versionId: (saved.json as { id: string }).id,
+    };
+  }
+
+  async function waitUntil(predicate: () => Promise<boolean>, timeoutMs = 15_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await predicate()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`Таймаут ожидания условия (${timeoutMs} мс)`);
+  }
+
+  function connectSocket(): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+      const socket = io(`${baseHttp}${REALTIME_NAMESPACE}`, {
+        path: REALTIME_PATH,
+        transports: ['websocket'],
+      });
+      socket.on('connect', () => resolve(socket));
+      socket.on('connect_error', reject);
+    });
+  }
+
+  it('100 items → прогресс Socket.IO до 100/100 и итог SUCCEEDED', async () => {
+    const { routineId } = await createThreeNodeRoutine({ name: 'Сто элементов', count: 100 });
+    const socket = await connectSocket();
+    const progresses: RunProgress[] = [];
+
+    try {
+      await new Promise<void>((resolve) => {
+        socket.emit('subscribe', { room: `routine:${routineId}` }, () => resolve());
+      });
+      socket.on('run.progress', (env: { data: unknown }) => {
+        progresses.push(RunProgressSchema.parse(env.data));
+      });
+
+      const started = await api('POST', `/routines/${routineId}/runs`, {});
+      expect(started.status).toBe(201);
+      const run = RunViewSchema.parse(started.json);
+
+      await waitUntil(async () => {
+        const res = await api('GET', `/runs/${run.id}`);
+        return RunViewSchema.parse(res.json).status === 'SUCCEEDED';
+      });
+
+      const finalRun = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+      expect(finalRun.itemsTotal).toBe(100);
+      expect(finalRun.itemsDone).toBe(100);
+      expect(finalRun.itemsFailed).toBe(0);
+      expect(deliveredItems).toHaveLength(100);
+      expect(progresses.some((p) => p.itemsDone === 100 && p.itemsTotal === 100)).toBe(true);
+    } finally {
+      socket.disconnect();
+    }
+  });
+
+  it('падение на item 37 → PAUSED_ALERT со снапшотом, retry продолжает с упавшего шага без повтора предыдущих', async () => {
+    // 1 попытка без авторетраев ускоряет падение; хотя в тесте MAX_ATTEMPTS=3, item-37 падает только один раз?
+    // Нет! С MAX_ATTEMPTS=3 первый же сбой повторится и пройдёт! Чтобы упасть в PAUSED_ALERT, используем failItemKeyForever='item-37'
+    failItemKeyForever = 'item-37';
+    const { routineId } = await createThreeNodeRoutine({ name: 'Сбой 37', count: 50 });
+
+    const started = await api('POST', `/routines/${routineId}/runs`, {});
+    const run = RunViewSchema.parse(started.json);
+
+    await waitUntil(async () => {
+      const r = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+      return r.status === 'PAUSED_ALERT' && r.itemsDone === 49 && r.itemsFailed === 1;
+    });
+
+    const alertsRes = await api('GET', '/alerts?status=OPEN');
+    const alerts = z.array(AlertSchema).parse(alertsRes.json);
+    const alert = alerts.find((a) => a.runId === run.id);
+    if (!alert) throw new Error('Алерт для run не найден');
+    expect(alert.message).toContain(run.origin.deviceId ?? '—');
+
+    // Снимаем сбой, фиксируем счётчик до retry
+    failItemKeyForever = null;
+    const enumerateCountBeforeRetry = sourceEnumerateCalls;
+    const executionsBeforeRetry = manipExecutions.length;
+
+    const retried = await api('POST', `/alerts/${alert.id}/actions`, { action: 'retry' });
+    expect(retried.status).toBe(200);
+    expect(AlertSchema.parse(retried.json).status).toBe('RESOLVED');
+
+    await waitUntil(async () => {
+      const r = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+      return r.status === 'SUCCEEDED';
+    });
+
+    // Источник не перечислялся повторно, предыдущие 49 items не перезапускались — дообработан только item-37!
+    expect(sourceEnumerateCalls).toBe(enumerateCountBeforeRetry);
+    expect(manipExecutions.slice(executionsBeforeRetry)).toEqual(['item-37']);
+    const finalRun = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+    expect(finalRun.itemsDone).toBe(50);
+  });
+
+  it('skip_step → PARTIAL', async () => {
+    failItemKeyForever = 'item-5';
+    const { routineId } = await createThreeNodeRoutine({ name: 'Пропуск шага', count: 10 });
+    const run = RunViewSchema.parse((await api('POST', `/routines/${routineId}/runs`, {})).json);
+
+    await waitUntil(async () => {
+      return (
+        RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status === 'PAUSED_ALERT'
+      );
+    });
+
+    const alerts = z.array(AlertSchema).parse((await api('GET', '/alerts?status=OPEN')).json);
+    const alert = alerts.find((a) => a.runId === run.id);
+    if (!alert) throw new Error('Алерт для skip_step не найден');
+    const skipped = await api('POST', `/alerts/${alert.id}/actions`, { action: 'skip_step' });
+    expect(skipped.status).toBe(200);
+
+    await waitUntil(async () => {
+      return RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status === 'PARTIAL';
+    });
+
+    const finalRun = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+    expect(finalRun.itemsDone).toBe(9);
+    expect(finalRun.itemsSkipped).toBe(1);
+  });
+
+  it('concurrency=1: последовательное исполнение и manual обгоняет cron в очереди', async () => {
+    const { routineId, versionId } = await createThreeNodeRoutine({
+      name: 'Приоритет очереди',
+      count: 1,
+      concurrency: 1,
+      manipConfig: { holdGate: true },
+    });
+
+    let enteredGate = false;
+    gateForRun = { resolve: () => {} };
+    gateEntered = () => {
+      enteredGate = true;
+    };
+
+    const run1 = RunViewSchema.parse((await api('POST', `/routines/${routineId}/runs`, {})).json);
+    await waitUntil(async () => enteredGate);
+
+    // Пока run1 держит слот concurrency=1, ставим в очередь CRON (приоритет 10), затем MANUAL (приоритет 1)
+    const cronRunId = randomUUID();
+    await prisma.run.create({
+      data: {
+        id: cronRunId,
+        tenantId: LOCAL_TENANT_ID,
+        routineId,
+        routineVersionId: versionId,
+        status: 'QUEUED',
+        target: 'MAIN',
+        triggerType: 'CRON',
+        priority: computeRunPriority('CRON', 0),
+        origin: {
+          tenantId: LOCAL_TENANT_ID,
+          namespace: `routine:${routineId}`,
+          runId: cronRunId,
+          sourceType: 'cron',
+          triggeredAt: new Date().toISOString(),
+        },
+      },
+    });
+    await queue.dispatchRoutine(LOCAL_TENANT_ID, routineId);
+
+    const runManual = RunViewSchema.parse(
+      (await api('POST', `/routines/${routineId}/runs`, {})).json,
+    );
+
+    // Снимаем паузу с run1 (и отключаем gate для следующих)
+    await prisma.nodeInstance.updateMany({
+      where: { routineVersionId: versionId, elementDefinition: { key: 'test.work.manip' } },
+      data: { config: { suffix: '-ok', useLlm: false, holdGate: false } },
+    });
+    gateForRun = null;
+
+    await waitUntil(async () => {
+      const [r1, rm, rc] = await Promise.all([
+        api('GET', `/runs/${run1.id}`),
+        api('GET', `/runs/${runManual.id}`),
+        api('GET', `/runs/${cronRunId}`),
+      ]);
+      return (
+        RunViewSchema.parse(r1.json).status === 'SUCCEEDED' &&
+        RunViewSchema.parse(rm.json).status === 'SUCCEEDED' &&
+        RunViewSchema.parse(rc.json).status === 'SUCCEEDED'
+      );
+    });
+
+    // Порядок запуска: сначала run1, затем MANUAL, и только потом CRON
+    expect(runOrder).toEqual([run1.id, runManual.id, cronRunId]);
+  });
+
+  it('contextMode = full_history отдаёт цепочку предков в NodeInput.history', async () => {
+    const created = RoutineDetailSchema.parse(
+      (await api('POST', '/routines', { folderId: INBOX_FOLDER_ID, name: 'История' })).json,
+    );
+    const srcId = randomUUID();
+    const manip1Id = randomUUID();
+    const manip2Id = randomUUID();
+    const dstId = randomUUID();
+
+    await api('PUT', `/routines/${created.routine.id}/draft-graph`, {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: srcId,
+          elementKey: 'test.items.source',
+          elementVersion: '1.0.0',
+          label: 'Source',
+          config: { count: 2 },
+          contextMode: 'result_only',
+          status: 'DRAFT',
+          approved: true,
+          position: { x: 0, y: 0 },
+        },
+        {
+          id: manip1Id,
+          elementKey: 'test.work.manip',
+          elementVersion: '1.0.0',
+          label: 'Manip1',
+          config: { suffix: '-m1' },
+          contextMode: 'result_only',
+          status: 'DRAFT',
+          approved: true,
+          position: { x: 150, y: 0 },
+        },
+        {
+          id: manip2Id,
+          elementKey: 'test.history.manip',
+          elementVersion: '1.0.0',
+          label: 'Manip2',
+          config: {},
+          contextMode: 'full_history',
+          status: 'DRAFT',
+          approved: true,
+          position: { x: 300, y: 0 },
+        },
+        {
+          id: dstId,
+          elementKey: 'test.sink.receiver',
+          elementVersion: '1.0.0',
+          label: 'Receiver',
+          config: {},
+          contextMode: 'result_only',
+          status: 'DRAFT',
+          approved: true,
+          position: { x: 450, y: 0 },
+        },
+      ],
+      edges: [
+        { id: randomUUID(), from: srcId, to: manip1Id },
+        { id: randomUUID(), from: manip1Id, to: manip2Id },
+        { id: randomUUID(), from: manip2Id, to: dstId },
+      ],
+      triggers: [],
+    });
+
+    const run = RunViewSchema.parse(
+      (await api('POST', `/routines/${created.routine.id}/runs`, {})).json,
+    );
+    await waitUntil(async () => {
+      return RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status === 'SUCCEEDED';
+    });
+
+    const hist = capturedHistories.get('item-1');
+    // У manip2 `current` — выход manip1 ('raw-1-m1'), а в `history` — предки по lineage (['raw-1'])
+    expect(hist?.map((h) => h.data)).toEqual(['raw-1']);
+    const snapSteps = await api('GET', `/runs/${run.id}/steps?status=SUCCEEDED`);
+    const receiverStep = (
+      snapSteps.json as Array<{ nodeId: string; outputSnapshotId: string | null }>
+    ).find((s) => s.nodeId === dstId);
+    if (!receiverStep?.outputSnapshotId) throw new Error('Нет outputSnapshotId у приёмника');
+    const receiverSnap = await prisma.payloadSnapshot.findUniqueOrThrow({
+      where: { id: receiverStep.outputSnapshotId },
+    });
+    expect((receiverSnap.payload as { lineage: string[] }).lineage).toHaveLength(2);
+  });
+
+  it('step_confirm ставит шаг на AWAITING_CONFIRM и продолжает после подтверждения', async () => {
+    const { routineId } = await createThreeNodeRoutine({
+      name: 'Пошаговый режим',
+      count: 1,
+      executionMode: 'step_confirm',
+    });
+    const run = RunViewSchema.parse((await api('POST', `/routines/${routineId}/runs`, {})).json);
+
+    await waitUntil(async () => {
+      return (
+        RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status ===
+        'AWAITING_CONFIRM'
+      );
+    });
+
+    const steps1 = (await api('GET', `/runs/${run.id}/steps?status=AWAITING_CONFIRM`))
+      .json as Array<{ id: string }>;
+    expect(steps1).toHaveLength(1);
+    const step1 = steps1[0];
+    if (!step1) throw new Error('Шаг 1 не найден');
+    await api('POST', `/runs/${run.id}/steps/${step1.id}/confirm`, { decision: 'continue' });
+
+    // Второй узел (receiver) тоже ждёт подтверждения
+    await waitUntil(async () => {
+      const steps = (await api('GET', `/runs/${run.id}/steps?status=AWAITING_CONFIRM`))
+        .json as Array<{ id: string }>;
+      return steps.length === 1;
+    });
+    const steps2 = (await api('GET', `/runs/${run.id}/steps?status=AWAITING_CONFIRM`))
+      .json as Array<{ id: string }>;
+    const step2 = steps2[0];
+    if (!step2) throw new Error('Шаг 2 не найден');
+    await api('POST', `/runs/${run.id}/steps/${step2.id}/confirm`, { decision: 'continue' });
+
+    await waitUntil(async () => {
+      return RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status === 'SUCCEEDED';
+    });
+    expect(deliveredItems).toEqual(['item-1']);
+  });
+
+  it('рестарт процесса посреди запуска → RunRecoveryService продолжает с незавершённых шагов', async () => {
+    const { routineId, versionId, srcId, manipId, dstId } = await createThreeNodeRoutine({
+      name: 'Восстановление',
+      count: 10,
+    });
+    const version = await prisma.routineVersion.findUniqueOrThrow({
+      where: { id: versionId },
+      include: { nodeInstances: true },
+    });
+    const srcNode = version.nodeInstances.find((n) => n.nodeKey === srcId);
+    const manipNode = version.nodeInstances.find((n) => n.nodeKey === manipId);
+    const dstNode = version.nodeInstances.find((n) => n.nodeKey === dstId);
+    if (!srcNode || !manipNode || !dstNode) throw new Error('Узлы версии не найдены');
+
+    // Создаём в БД оборванный RUNNING-запуск: items 1..4 завершены, 5..10 — оборвались на манипуляторе
+    const crashedRunId = randomUUID();
+    const origin = {
+      tenantId: LOCAL_TENANT_ID,
+      namespace: `routine:${routineId}`,
+      runId: crashedRunId,
+      sourceType: 'manual' as const,
+      triggeredAt: new Date().toISOString(),
+    };
+    await prisma.run.create({
+      data: {
+        id: crashedRunId,
+        tenantId: LOCAL_TENANT_ID,
+        routineId,
+        routineVersionId: versionId,
+        status: 'RUNNING',
+        target: 'MAIN',
+        triggerType: 'MANUAL',
+        priority: 1,
+        origin,
+        itemsTotal: 10,
+      },
+    });
+
+    for (let i = 1; i <= 10; i++) {
+      const done = i <= 4;
+      const item = await prisma.runItem.create({
+        data: {
+          tenantId: LOCAL_TENANT_ID,
+          runId: crashedRunId,
+          itemKey: `item-${i}`,
+          label: `item-${i}`,
+          status: done ? 'SUCCEEDED' : i === 5 ? 'RUNNING' : 'PENDING',
+        },
+      });
+      const srcSnapId = randomUUID();
+      await prisma.payloadSnapshot.create({
+        data: {
+          id: srcSnapId,
+          tenantId: LOCAL_TENANT_ID,
+          runId: crashedRunId,
+          payload: {
+            payloadId: srcSnapId,
+            origin,
+            kind: 'text',
+            itemKey: `item-${i}`,
+            data: `raw-${i}`,
+            meta: {},
+            lineage: [],
+            producedBy: { nodeId: srcId, elementKey: 'test.items.source', elementVersion: '1.0.0' },
+            createdAt: new Date().toISOString(),
+          },
+        },
+      });
+      await prisma.runStep.create({
+        data: {
+          tenantId: LOCAL_TENANT_ID,
+          runId: crashedRunId,
+          runItemId: item.id,
+          nodeInstanceId: srcNode.id,
+          nodeKey: srcId,
+          status: 'SUCCEEDED',
+          attempt: 1,
+          outputSnapshotId: srcSnapId,
+        },
+      });
+      await prisma.runStep.create({
+        data: {
+          tenantId: LOCAL_TENANT_ID,
+          runId: crashedRunId,
+          runItemId: item.id,
+          nodeInstanceId: manipNode.id,
+          nodeKey: manipId,
+          status: done ? 'SUCCEEDED' : i === 5 ? 'RUNNING' : 'PENDING',
+          attempt: done ? 1 : 0,
+          inputSnapshotId: srcSnapId,
+        },
+      });
+      await prisma.runStep.create({
+        data: {
+          tenantId: LOCAL_TENANT_ID,
+          runId: crashedRunId,
+          runItemId: item.id,
+          nodeInstanceId: dstNode.id,
+          nodeKey: dstId,
+          status: done ? 'SUCCEEDED' : 'PENDING',
+          attempt: done ? 1 : 0,
+        },
+      });
+    }
+
+    const recovered = await recovery.recoverOrphanedRuns();
+    expect(recovered).toBeGreaterThanOrEqual(1);
+
+    await waitUntil(async () => {
+      return (
+        RunViewSchema.parse((await api('GET', `/runs/${crashedRunId}`)).json).status === 'SUCCEEDED'
+      );
+    });
+
+    // Повторно обработаны только items 5..10, items 1..4 не тронуты
+    expect(sourceEnumerateCalls).toBe(0);
+    expect(manipExecutions.sort()).toEqual([
+      'item-10',
+      'item-5',
+      'item-6',
+      'item-7',
+      'item-8',
+      'item-9',
+    ]);
+  });
+
+  it('экспорт → импорт даёт эквивалентный граф без секретов', async () => {
+    const { routineId } = await createThreeNodeRoutine({ name: 'Экспорт-тест', count: 3 });
+    const expRes = await api('GET', `/routines/${routineId}/export`);
+    expect(expRes.status).toBe(200);
+    const bundle = RoutineExportSchema.parse(expRes.json);
+
+    const impRes = await api('POST', '/routines/import', {
+      folderId: INBOX_FOLDER_ID,
+      bundle,
+      name: 'Импортированная',
+    });
+    expect(impRes.status).toBe(201);
+    const imported = RoutineImportResponseSchema.parse(impRes.json);
+    expect(imported.missingElements).toEqual([]);
+    expect(imported.draftVersion.graph.nodes.map((n) => n.elementKey)).toEqual(
+      bundle.graph.nodes.map((n) => n.elementKey),
+    );
+    expect(imported.draftVersion.graph.edges).toHaveLength(bundle.graph.edges.length);
+  });
+
+  it('публикация v2 с тем же nodeKey сохраняет ElementState узла', async () => {
+    const {
+      routineId,
+      manipId,
+      versionId: v1Id,
+    } = await createThreeNodeRoutine({
+      name: 'Версионирование состояния',
+      count: 1,
+    });
+    await routines.publishVersion(LOCAL_TENANT_ID, routineId, v1Id, {
+      userId: LOCAL_OWNER_USER_ID,
+    });
+    await elementState.set(LOCAL_TENANT_ID, routineId, manipId, 'cursor', { page: 7 });
+
+    // Сохраняем v2 с тем же manipId (nodeKey), меняя только suffix в config
+    const detail = RoutineDetailSchema.parse((await api('GET', `/routines/${routineId}`)).json);
+    const pubGraph = detail.publishedVersion?.graph;
+    if (!pubGraph) throw new Error('Опубликованная версия не найдена');
+    const v2Graph = {
+      ...pubGraph,
+      nodes: pubGraph.nodes.map((n) =>
+        n.id === manipId ? { ...n, config: { suffix: '-v2' } } : n,
+      ),
+    };
+    const v2Res = await api('PUT', `/routines/${routineId}/draft-graph`, v2Graph);
+    expect(v2Res.status).toBe(200);
+    const v2Id = (v2Res.json as { id: string }).id;
+    await routines.publishVersion(LOCAL_TENANT_ID, routineId, v2Id, {
+      userId: LOCAL_OWNER_USER_ID,
+    });
+
+    const persisted = await elementState.get(LOCAL_TENANT_ID, routineId, manipId, 'cursor');
+    expect(persisted).toEqual({ page: 7 });
+  });
+
+  it('POST /elements/:key/invoke: один манипулятор в графе и через API (TokenUsage, 403/404)', async () => {
+    const res = await api('POST', '/elements/test.work.manip/invoke', {
+      config: { suffix: '-api', useLlm: true },
+      input: { kind: 'text', data: 'ping' },
+    });
+    expect(res.status).toBe(200);
+    const body = ElementInvokeResponseSchema.parse(res.json);
+    expect(body.outputs[0]?.origin.sourceType).toBe('api');
+    expect(body.outputs[0]?.data).toBe('llm:ping-api');
+
+    const usage = await prisma.tokenUsage.findFirst({
+      where: { tenantId: LOCAL_TENANT_ID, runId: body.invocationId },
+    });
+    expect(usage).not.toBeNull();
+    expect(usage?.inputTokens).toBe(12);
+    expect(usage?.outputTokens).toBe(24);
+
+    // SOURCE / RECEIVER / exposure.api=false → 403; несуществующий → 404
+    const srcInvoke = await api('POST', '/elements/test.items.source/invoke', {
+      config: { count: 1 },
+      input: { kind: 'text', data: 'x' },
+    });
+    expect(srcInvoke.status).toBe(403);
+
+    const noApiInvoke = await api('POST', '/elements/test.noapi.manip/invoke', {
+      config: {},
+      input: { kind: 'text', data: 'x' },
+    });
+    expect(noApiInvoke.status).toBe(403);
+
+    const missingInvoke = await api('POST', '/elements/no.such.element/invoke', {
+      config: {},
+      input: { kind: 'text', data: 'x' },
+    });
+    expect(missingInvoke.status).toBe(404);
+  });
+});

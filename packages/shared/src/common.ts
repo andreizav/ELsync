@@ -49,3 +49,13 @@ export type LocalizedText = z.infer<typeof LocalizedTextSchema>;
 /** JSON Schema (генерируется из Zod через `z.toJSONSchema`) — по ней UI строит форму. */
 export const JsonSchemaSchema = z.record(z.string(), z.unknown());
 export type JsonSchema = z.infer<typeof JsonSchemaSchema>;
+
+export const TriggerTypeSchema = z.enum([
+  'MANUAL',
+  'CRON',
+  'CALENDAR',
+  'FILE_WATCH',
+  'DRIVE_CHANGES',
+  'EVENT',
+]);
+export type TriggerType = z.infer<typeof TriggerTypeSchema>;

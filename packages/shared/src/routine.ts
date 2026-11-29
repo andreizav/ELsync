@@ -5,22 +5,17 @@ import {
   IsoDateTimeSchema,
   SemverSchema,
   TenantIdSchema,
+  TriggerTypeSchema,
+  type TriggerType,
 } from './common.js';
-import { LifecycleStatusSchema } from './element.js';
+import { LifecycleStatusSchema, type LifecycleStatus } from './element.js';
 import { ContextModeSchema } from './payload.js';
+import { RunStatusSchema, type RunStatus } from './run.js';
+
+export { TriggerTypeSchema, type TriggerType };
 
 export const ExecutionModeSchema = z.enum(['auto', 'step_confirm']);
 export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
-
-export const TriggerTypeSchema = z.enum([
-  'MANUAL',
-  'CRON',
-  'CALENDAR',
-  'FILE_WATCH',
-  'DRIVE_CHANGES',
-  'EVENT',
-]);
-export type TriggerType = z.infer<typeof TriggerTypeSchema>;
 
 /**
  * Идентификаторы: во всех контрактах, REST и WS `nodeId` ≡ `GraphNode.id` ≡ `NodeInstance.nodeKey`
@@ -201,3 +196,139 @@ export const RoutineExportSchema = z.strictObject({
   elements: z.array(z.strictObject({ key: ElementKeySchema, version: SemverSchema })),
 });
 export type RoutineExport = z.infer<typeof RoutineExportSchema>;
+
+// ── Папки и REST DTO рутин (§8.2, T04) ────────────────────────────────
+
+export const FolderSchema = z.strictObject({
+  id: IdSchema,
+  tenantId: TenantIdSchema,
+  parentId: IdSchema.nullable(),
+  name: z.string().trim().min(1).max(120),
+  sortOrder: z.int(),
+});
+export type Folder = z.infer<typeof FolderSchema>;
+
+export const FolderRoutineSummarySchema = z.strictObject({
+  id: IdSchema,
+  name: z.string().min(1),
+  slug: RoutineSlugSchema,
+  status: LifecycleStatusSchema,
+  lastRun: z
+    .strictObject({
+      id: IdSchema,
+      status: RunStatusSchema,
+      queuedAt: IsoDateTimeSchema,
+      finishedAt: IsoDateTimeSchema.nullable(),
+    })
+    .nullable(),
+});
+export type FolderRoutineSummary = z.infer<typeof FolderRoutineSummarySchema>;
+
+export interface FolderTreeNode {
+  id: string;
+  parentId: string | null;
+  name: string;
+  sortOrder: number;
+  routines: {
+    id: string;
+    name: string;
+    slug: string;
+    status: LifecycleStatus;
+    lastRun: {
+      id: string;
+      status: RunStatus;
+      queuedAt: string;
+      finishedAt: string | null;
+    } | null;
+  }[];
+  children: FolderTreeNode[];
+}
+
+export const FolderTreeNodeSchema: z.ZodType<FolderTreeNode> = z.lazy(() =>
+  z.strictObject({
+    id: IdSchema,
+    parentId: IdSchema.nullable(),
+    name: z.string().min(1),
+    sortOrder: z.int(),
+    routines: z.array(FolderRoutineSummarySchema),
+    children: z.array(FolderTreeNodeSchema),
+  }),
+);
+
+export const CreateFolderRequestSchema = z.strictObject({
+  name: z.string().trim().min(1).max(120),
+  parentId: IdSchema.nullable().optional(),
+  sortOrder: z.int().optional(),
+});
+export type CreateFolderRequest = z.infer<typeof CreateFolderRequestSchema>;
+
+export const UpdateFolderRequestSchema = z
+  .strictObject({
+    name: z.string().trim().min(1).max(120).optional(),
+    parentId: IdSchema.nullable().optional(),
+    sortOrder: z.int().optional(),
+  })
+  .refine((patch) => Object.values(patch).some((v) => v !== undefined), {
+    message: 'нужно хотя бы одно поле',
+  });
+export type UpdateFolderRequest = z.infer<typeof UpdateFolderRequestSchema>;
+
+export const RoutineVersionViewSchema = z.strictObject({
+  id: IdSchema,
+  routineId: IdSchema,
+  version: z.int().positive(),
+  status: LifecycleStatusSchema,
+  graph: RoutineGraphSchema,
+  gitBranch: z.string().nullable(),
+  gitCommit: z.string().nullable(),
+  createdBy: z.string().min(1),
+  createdAt: IsoDateTimeSchema,
+});
+export type RoutineVersionView = z.infer<typeof RoutineVersionViewSchema>;
+
+export const RoutineDetailSchema = z.strictObject({
+  routine: RoutineSchema,
+  draftVersion: RoutineVersionViewSchema.nullable(),
+  publishedVersion: RoutineVersionViewSchema.nullable(),
+});
+export type RoutineDetail = z.infer<typeof RoutineDetailSchema>;
+
+export const CreateRoutineRequestSchema = z.strictObject({
+  folderId: IdSchema,
+  name: z.string().trim().min(1).max(200),
+  slug: RoutineSlugSchema.optional(),
+  description: z.string().max(4000).optional(),
+  executionMode: ExecutionModeSchema.default('auto'),
+  concurrency: z.int().min(1).max(64).default(1),
+  priority: z.int().min(-2).max(2).default(0),
+});
+export type CreateRoutineRequest = z.infer<typeof CreateRoutineRequestSchema>;
+
+export const UpdateRoutineRequestSchema = z
+  .strictObject({
+    folderId: IdSchema.optional(),
+    name: z.string().trim().min(1).max(200).optional(),
+    description: z.string().max(4000).nullable().optional(),
+    executionMode: ExecutionModeSchema.optional(),
+    concurrency: z.int().min(1).max(64).optional(),
+    priority: z.int().min(-2).max(2).optional(),
+  })
+  .refine((patch) => Object.values(patch).some((v) => v !== undefined), {
+    message: 'нужно хотя бы одно поле',
+  });
+export type UpdateRoutineRequest = z.infer<typeof UpdateRoutineRequestSchema>;
+
+export const RoutineImportRequestSchema = z.strictObject({
+  folderId: IdSchema,
+  bundle: RoutineExportSchema,
+  slug: RoutineSlugSchema.optional(),
+  name: z.string().trim().min(1).max(200).optional(),
+});
+export type RoutineImportRequest = z.infer<typeof RoutineImportRequestSchema>;
+
+export const RoutineImportResponseSchema = z.strictObject({
+  routine: RoutineSchema,
+  draftVersion: RoutineVersionViewSchema,
+  missingElements: z.array(z.strictObject({ key: ElementKeySchema, version: SemverSchema })),
+});
+export type RoutineImportResponse = z.infer<typeof RoutineImportResponseSchema>;

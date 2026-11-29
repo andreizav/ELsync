@@ -57,5 +57,6 @@ export class MeController {
     { provide: APP_GUARD, useClass: UserRoleGuard },
     { provide: APP_INTERCEPTOR, useClass: OriginContextInterceptor },
   ],
+  exports: [AUTH_IDENTITY_RESOLVER],
 })
 export class AuthModule {}

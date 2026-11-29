@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { IdSchema } from './common.js';
+import { ErrorBodySchema } from './api.js';
+import { IdSchema, IsoDateTimeSchema, TenantIdSchema, TriggerTypeSchema } from './common.js';
+import { OriginContextSchema } from './origin.js';
 
 export const RunStatusSchema = z.enum([
   'QUEUED',
@@ -40,3 +42,73 @@ export const RunProgressSchema = z.strictObject({
   perNode: z.record(z.string(), z.strictObject({ done: counterSchema, failed: counterSchema })),
 });
 export type RunProgress = z.infer<typeof RunProgressSchema>;
+
+export const CreateRunRequestSchema = z.strictObject({
+  target: RunTargetSchema.optional(),
+  reprocess: z.boolean().default(false),
+});
+export type CreateRunRequest = z.infer<typeof CreateRunRequestSchema>;
+
+export const RunsQuerySchema = z.strictObject({
+  routineId: IdSchema.optional(),
+  status: RunStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type RunsQuery = z.infer<typeof RunsQuerySchema>;
+
+export const RunStepsQuerySchema = z.strictObject({
+  status: StepStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+export type RunStepsQuery = z.infer<typeof RunStepsQuerySchema>;
+
+export const RunViewSchema = z.strictObject({
+  id: IdSchema,
+  tenantId: TenantIdSchema,
+  routineId: IdSchema,
+  routineVersionId: IdSchema,
+  status: RunStatusSchema,
+  target: RunTargetSchema,
+  previewJobId: IdSchema.nullable(),
+  triggerType: TriggerTypeSchema,
+  triggerId: IdSchema.nullable(),
+  priority: z.int(),
+  origin: OriginContextSchema,
+  itemsTotal: counterSchema.nullable(),
+  itemsDone: counterSchema,
+  itemsFailed: counterSchema,
+  itemsSkipped: counterSchema,
+  reprocess: z.boolean(),
+  queuedAt: IsoDateTimeSchema,
+  startedAt: IsoDateTimeSchema.nullable(),
+  finishedAt: IsoDateTimeSchema.nullable(),
+  error: ErrorBodySchema.nullable(),
+});
+export type RunView = z.infer<typeof RunViewSchema>;
+
+export const RunStepViewSchema = z.strictObject({
+  id: IdSchema,
+  runId: IdSchema,
+  runItemId: IdSchema,
+  itemKey: z.string().min(1),
+  itemLabel: z.string(),
+  nodeId: IdSchema,
+  status: StepStatusSchema,
+  attempt: counterSchema,
+  inputSnapshotId: IdSchema.nullable(),
+  outputSnapshotId: IdSchema.nullable(),
+  error: ErrorBodySchema.nullable(),
+  startedAt: IsoDateTimeSchema.nullable(),
+  finishedAt: IsoDateTimeSchema.nullable(),
+  durationMs: counterSchema.nullable(),
+});
+export type RunStepView = z.infer<typeof RunStepViewSchema>;
+
+export const ConfirmStepDecisionSchema = z.enum(['continue', 'skip', 'abort']);
+export type ConfirmStepDecision = z.infer<typeof ConfirmStepDecisionSchema>;
+
+export const ConfirmStepRequestSchema = z.strictObject({
+  decision: ConfirmStepDecisionSchema,
+});
+export type ConfirmStepRequest = z.infer<typeof ConfirmStepRequestSchema>;

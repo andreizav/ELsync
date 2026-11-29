@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CreateFolderRequestSchema,
+  CreateRoutineRequestSchema,
+  FolderTreeNodeSchema,
   RoutineExportSchema,
   RoutineGraphSchema,
+  RoutineImportRequestSchema,
   RoutineSchema,
   TriggerSpecSchema,
+  UpdateRoutineRequestSchema,
   type RoutineGraph,
 } from './routine.js';
 
@@ -195,5 +200,49 @@ describe('RoutineSchema / RoutineExportSchema', () => {
     ['executionMode неизвестный', { executionMode: 'manual' }],
   ])('отклоняет: %s', (_name, overrides) => {
     expect(RoutineSchema.safeParse({ ...routine, ...overrides }).success).toBe(false);
+  });
+
+  it('валидирует REST DTO папок, рутин, дерева и импорта (T04)', () => {
+    const folderId = '1b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
+    expect(CreateFolderRequestSchema.parse({ name: '  Фото  ' })).toEqual({ name: 'Фото' });
+    expect(CreateFolderRequestSchema.safeParse({ name: '   ' }).success).toBe(false);
+
+    const created = CreateRoutineRequestSchema.parse({ folderId, name: 'Новая рутина' });
+    expect(created).toMatchObject({ executionMode: 'auto', concurrency: 1, priority: 0 });
+    expect(UpdateRoutineRequestSchema.safeParse({}).success).toBe(false);
+
+    const tree = FolderTreeNodeSchema.parse({
+      id: folderId,
+      parentId: null,
+      name: 'Входящие',
+      sortOrder: 0,
+      routines: [
+        {
+          id: routine.id,
+          name: routine.name,
+          slug: routine.slug,
+          status: 'PUBLISHED',
+          lastRun: null,
+        },
+      ],
+      children: [],
+    });
+    expect(tree.routines).toHaveLength(1);
+
+    const exported = {
+      format: 'elsync.routine' as const,
+      formatVersion: 1 as const,
+      exportedAt: '2026-11-29T10:00:00Z',
+      routine: {
+        name: routine.name,
+        slug: routine.slug,
+        executionMode: 'auto' as const,
+        concurrency: 1,
+        priority: 0,
+      },
+      graph,
+      elements: [{ key: 'image.grayscale', version: '1.0.0' }],
+    };
+    expect(RoutineImportRequestSchema.safeParse({ folderId, bundle: exported }).success).toBe(true);
   });
 });
