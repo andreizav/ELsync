@@ -36,3 +36,7 @@ backups/
 .vscode/*
 !.vscode/extensions.json
 .claude/settings.local.json
+
+# Playwright (apps/web e2e)
+test-results/
+playwright-report/

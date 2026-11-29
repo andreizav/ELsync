@@ -1,8 +1,7 @@
 import { z } from 'zod';
+import { STT_MAX_BYTES, STT_MAX_DURATION_SEC } from './constants.js';
 
-/** Лимиты голосового ввода (§8.2, §12): ≤ 25 МБ, ≤ 10 мин (600 с). */
-export const STT_MAX_BYTES = 25 * 1024 * 1024;
-export const STT_MAX_DURATION_SEC = 600;
+export { STT_MAX_BYTES, STT_MAX_DURATION_SEC };
 
 export const SttSegmentSchema = z.strictObject({
   start: z.number().nonnegative(),

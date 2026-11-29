@@ -1,17 +1,158 @@
-/* Глобальные стили. Дизайн-токены, Tailwind и Material MDC подключаются в T09 (§14.1). */
-html,
-body {
-  height: 100%;
-  margin: 0;
+@import 'tailwindcss';
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    margin: 0;
+    background-color: var(--el-bg-canvas);
+    color: var(--el-text);
+    font-family: var(--el-font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--el-font-mono);
+  }
 }
 
-body {
-  background: #0f1115;
-  color: #e6e8ee;
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
+/* Доступность: визуально скрытый элемент, раскрывается при :focus-within (skip link). */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  z-index: 1000;
+  padding: 8px 14px;
+  background-color: var(--el-bg-overlay);
+  color: var(--el-text);
+  border: 2px solid var(--el-accent);
+  border-radius: var(--el-radius);
+  text-decoration: none;
+}
+
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--el-accent);
+  outline-offset: 2px;
+}
+
+/* Непрозрачные оверлеи Material MDC (§14.1). */
+.cdk-overlay-backdrop.cdk-overlay-dark-backdrop {
+  background-color: rgba(1, 4, 9, 0.8);
+  backdrop-filter: none;
+}
+
+.cdk-overlay-pane {
+  background-color: var(--el-bg-overlay, #1c2128);
+  color: var(--el-text, #e6edf3);
+  opacity: 1;
+  backdrop-filter: none;
+  border-radius: var(--el-radius, 8px);
+}
+
+.cdk-overlay-pane .mat-mdc-dialog-surface,
+.cdk-overlay-pane .mat-mdc-menu-panel,
+.cdk-overlay-pane .mat-mdc-select-panel {
+  background-color: var(--el-bg-overlay, #1c2128);
+  color: var(--el-text, #e6edf3);
+  opacity: 1;
+  backdrop-filter: none;
+  border: 1px solid var(--el-border, #30363d);
+  border-radius: var(--el-radius, 8px);
+}
+
+/* Нативные модальные диалоги (fallback / confirmation). */
+dialog:modal {
+  background-color: var(--el-bg-overlay);
+  color: var(--el-text);
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius);
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: var(--el-backdrop);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Выравнивание токенов @foblex/flow с тёмной темой elsync (§14.1). */
+:root {
+  --ff-flow-background-color: var(--el-bg-canvas);
+  --ff-flow-text-color: var(--el-text);
+  --ff-flow-font-family: var(--el-font-sans);
+  --ff-canvas-background-color: var(--el-bg-canvas);
+  --ff-node-background-color: var(--el-bg-surface);
+  --ff-node-border-color: var(--el-border);
+  --ff-node-border-color-selected: var(--el-accent);
+  --ff-node-color: var(--el-text);
+  --ff-node-border-radius: var(--el-radius);
+  --ff-connector-background-color: var(--el-bg-surface);
+  --ff-connector-border-color: var(--el-text-muted);
+  --ff-connector-connected-color: var(--el-accent);
+  --ff-connector-accent-color: var(--el-accent);
+  --ff-connection-color: #6e7681;
+  --ff-connection-selected-color: var(--el-accent);
+  --ff-connection-hover-color: rgba(47, 129, 247, 0.25);
+  --ff-marker-color: var(--ff-connection-color);
+  --ff-minimap-background-color: var(--el-bg-surface);
+  --ff-minimap-border-color: var(--el-border);
+  --ff-minimap-node-color: #6e7681;
+  --ff-minimap-node-selected-color: var(--el-accent);
+  --ff-minimap-view-color: rgba(47, 129, 247, 0.16);
+  --ff-minimap-view-border-color: var(--el-accent);
+  --ff-background-line-color: rgba(230, 237, 243, 0.06);
+  --ff-background-dot-color: rgba(230, 237, 243, 0.14);
+}
+
+/* Стилизация элементов @foblex/flow (глобальная, т.к. внутренний SVG/minimap). */
+.f-flow {
+  background-color: var(--el-bg-canvas);
+}
+
+.f-connection.is-selected .f-connection-path,
+.f-connection.f-selected .f-connection-path {
+  stroke: var(--el-accent);
+  stroke-width: 2.5px;
+}
+
+.f-minimap {
+  right: 12px;
+  bottom: 12px;
+}
+
+@supports not (scrollbar-color: auto) {
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: var(--el-scrollbar-thumb);
+  }
+
+  *::-webkit-scrollbar-track {
+    background: var(--el-scrollbar-track);
+  }
+}
+
+@media (forced-colors: active) {
+  .cdk-overlay-pane,
+  .els-panel,
+  .els-flow-node {
+    border: 1px solid CanvasText;
+  }
 }

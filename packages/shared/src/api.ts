@@ -1,7 +1,7 @@
 import { z } from 'zod';
+import { API_PREFIX } from './constants.js';
 
-/** Базовый префикс REST API (§8). */
-export const API_PREFIX = 'api/v1';
+export { API_PREFIX };
 
 /** Тело доменной ошибки (`ElsyncError`): код — машинный, message — для человека. */
 export const ErrorBodySchema = z.strictObject({

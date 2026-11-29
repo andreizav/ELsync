@@ -1,0 +1,161 @@
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
+import {
+  CATALOG,
+  FOLDER_TREE,
+  NODE_BW,
+  NODE_RECEIVER,
+  NODE_SOURCE,
+  ROUTINE_DETAIL,
+  ROUTINE_ID,
+  RUN_ID,
+} from '../src/app/testing/fixtures';
+
+/** Диагностики @foblex/flow имеют вид FF1011 и т.п. — их в консоли быть не должно. */
+const FOBLEX_DIAGNOSTIC = /FF\d{4}/;
+
+const HEALTH = {
+  status: 'ok',
+  version: '0.1.0',
+  gitCommit: null,
+  publishing: false,
+  components: { db: { status: 'ok' } },
+};
+
+/** REST без бэкенда: ответы по контрактам, всё прочее — пустой список. */
+async function mockApi(page: Page): Promise<void> {
+  await page.route('**/api/v1/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const path = pathname.replace(/^\/api\/v1/, '');
+    const body =
+      path === '/health'
+        ? HEALTH
+        : path === '/folders/tree'
+          ? FOLDER_TREE
+          : path === '/elements'
+            ? CATALOG
+            : path === `/routines/${ROUTINE_ID}`
+              ? ROUTINE_DETAIL
+              : [];
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  });
+}
+
+/**
+ * Минимальный сервер Engine.IO v4 / Socket.IO v5 для namespace /realtime: рукопожатие,
+ * подтверждение подключения к namespace и отправка событий в браузер.
+ */
+async function mockRealtime(page: Page): Promise<{ emit: (type: string, data: unknown) => void }> {
+  let socket: WebSocketRoute | null = null;
+  await page.routeWebSocket(/\/socket\.io\//, (ws) => {
+    socket = ws;
+    ws.send(
+      `0${JSON.stringify({ sid: 'e2e', upgrades: [], pingInterval: 25_000, pingTimeout: 20_000, maxPayload: 1_000_000 })}`,
+    );
+    ws.onMessage((message) => {
+      const text = String(message);
+      if (text.startsWith('40/realtime'))
+        ws.send(`40/realtime,${JSON.stringify({ sid: 'e2e-ns' })}`);
+      else if (text === '2') ws.send('3');
+    });
+  });
+  return {
+    emit(type, data) {
+      const envelope = { type, ts: new Date().toISOString(), tenantId: 'local', data };
+      socket?.send(`42/realtime,${JSON.stringify([type, envelope])}`);
+    },
+  };
+}
+
+test('холст рутины из 3 узлов без FFxxxx и console.error', async ({ page }) => {
+  const problems: string[] = [];
+  page.on('console', (message) => {
+    const text = message.text();
+    if (message.type() === 'error' || FOBLEX_DIAGNOSTIC.test(text)) {
+      problems.push(`[console.${message.type()}] ${text}`);
+    }
+  });
+  page.on('pageerror', (error) => problems.push(`[pageerror] ${error.message}`));
+
+  await mockApi(page);
+  const realtime = await mockRealtime(page);
+  await page.goto(`/routines/${ROUTINE_ID}`);
+
+  const nodes = page.locator('[data-node-id]');
+  await expect(nodes).toHaveCount(3);
+  await expect(page.locator(`[data-node-id="${NODE_BW}"]`)).toHaveClass(/els-flow-node--demo/);
+  await expect(page.locator('[data-testid="core-status-badge"]')).toBeVisible();
+
+  // Счётчики узлов — из события run.progress через Socket.IO.
+  await expect
+    .poll(() => page.evaluate(() => document.querySelectorAll('[data-node-id]').length))
+    .toBe(3);
+  realtime.emit('run.progress', {
+    runId: RUN_ID,
+    status: 'RUNNING',
+    itemsTotal: 100,
+    itemsDone: 42,
+    itemsFailed: 0,
+    perNode: {
+      [NODE_SOURCE]: { done: 43, failed: 0 },
+      [NODE_BW]: { done: 42, failed: 0 },
+      [NODE_RECEIVER]: { done: 42, failed: 0 },
+    },
+  });
+  await expect(
+    page.locator(`[data-node-id="${NODE_SOURCE}"] [data-testid="node-counter"]`),
+  ).toContainText('43 / 100');
+
+  // Даём @foblex/flow дорисовать соединения и мини-карту: поздние FFxxxx тоже ловим.
+  await page.waitForTimeout(500);
+  expect(problems).toEqual([]);
+});
+
+test('оверлеи Material непрозрачны (cdk-overlay-pane, панель меню)', async ({ page }) => {
+  await mockApi(page);
+  await mockRealtime(page);
+  await page.goto(`/routines/${ROUTINE_ID}`);
+  await page.locator('[data-testid="language-switcher"]').click();
+
+  const pane = page.locator('.cdk-overlay-pane').first();
+  await expect(pane).toBeVisible();
+  // Проверяем итоговое состояние после анимации открытия меню (opacity 0 → 1).
+  await expect
+    .poll(() => pane.evaluate((el) => el.getAnimations({ subtree: true }).length))
+    .toBe(0);
+  const styles = await pane.evaluate((el) => {
+    const pick = (node: Element) => {
+      const css = getComputedStyle(node);
+      return {
+        background: css.backgroundColor,
+        opacity: css.opacity,
+        backdrop: css.backdropFilter,
+      };
+    };
+    const panel = el.querySelector('.mat-mdc-menu-panel');
+    return { pane: pick(el), panel: panel ? pick(panel) : null };
+  });
+  // --el-bg-overlay = #1C2128 без прозрачности (§14.1).
+  for (const css of [styles.pane, styles.panel]) {
+    expect(css).toEqual({ background: 'rgb(28, 33, 40)', opacity: '1', backdrop: 'none' });
+  }
+});
+
+test('переключение языка RU → EN меняет интерфейс и lang документа', async ({ page }) => {
+  await mockApi(page);
+  await mockRealtime(page);
+  await page.goto(`/routines/${ROUTINE_ID}`);
+  await expect(page.getByRole('button', { name: /Источники/ })).toBeVisible();
+
+  await page.locator('[data-testid="language-switcher"]').click();
+  await page.getByRole('menuitem').nth(1).click();
+
+  await expect(page.getByRole('button', { name: /Sources/ })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(
+    page.locator(`[data-node-id="${NODE_SOURCE}"] [data-testid="node-status-badge"]`),
+  ).toHaveText('Published');
+});

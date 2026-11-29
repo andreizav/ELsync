@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test && vitest run",
     "test:int": "pnpm --filter server test:int",
+    "test:e2e": "pnpm --filter @elsync/shared build && pnpm --filter web e2e",
     "lint": "eslint . && pnpm -r --if-present lint",
     "lint:sh": "shellcheck scripts/*.sh",
     "format": "prettier --write .",

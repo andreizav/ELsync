@@ -1,0 +1,26 @@
+/* Дизайн-токены elsync (§14.1). */
+:root {
+  color-scheme: dark;
+
+  --el-bg-canvas: #0d1117;
+  --el-bg-surface: #161b22;
+  --el-bg-overlay: #1c2128;
+  --el-border: #30363d;
+  --el-text: #e6edf3;
+  --el-text-muted: #8b949e;
+  --el-accent: #2f81f7;
+  --el-success: #2ea043;
+  --el-demo: #d29922;
+  --el-danger: #f85149;
+  --el-radius: 8px;
+  --el-gap: 8px;
+  --el-backdrop: rgba(1, 4, 9, 0.8);
+
+  --el-font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --el-font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  --el-scrollbar-thumb: #484f58;
+  --el-scrollbar-track: #0d1117;
+  scrollbar-color: var(--el-scrollbar-thumb) var(--el-scrollbar-track);
+  accent-color: var(--el-accent);
+}

@@ -11,14 +11,14 @@ import { AlertSchema } from './alert.js';
 import { ErrorBodySchema, HealthComponentsSchema } from './api.js';
 import { ChatMessageSchema } from './chat.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
+import { REALTIME_NAMESPACE, REALTIME_PATH } from './constants.js';
 import { LifecycleStatusSchema } from './element.js';
 import { RoutineGraphSchema } from './routine.js';
 import { RunProgressSchema, RunStatusSchema, RunTargetSchema, StepStatusSchema } from './run.js';
 import { ProviderTypeSchema } from './settings.js';
 
 /** Socket.IO: namespace и путь (§9). */
-export const REALTIME_NAMESPACE = '/realtime';
-export const REALTIME_PATH = '/socket.io';
+export { REALTIME_NAMESPACE, REALTIME_PATH };
 
 export const CoreStatusSchema = z.enum(['active', 'degraded', 'restarting']);
 

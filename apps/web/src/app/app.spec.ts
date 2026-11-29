@@ -1,21 +1,23 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
 import { App } from './app';
+import { provideWebTest } from './testing/test-providers';
 
 describe('App', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [provideRouter([])],
+      providers: provideWebTest(),
     }).compileComponents();
   });
 
-  it('рендерит оболочку с router-outlet', async () => {
+  it('рендерит оболочку: верхняя панель, дерево и router-outlet', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const root = fixture.nativeElement as HTMLElement;
 
     expect(root.querySelector('.shell')).not.toBeNull();
+    expect(root.querySelector('.shell els-top-bar')).not.toBeNull();
+    expect(root.querySelector('.shell els-routine-tree')).not.toBeNull();
     expect(root.querySelector('.shell router-outlet')).not.toBeNull();
   });
 });

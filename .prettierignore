@@ -13,3 +13,5 @@ docs/
 .agents/
 .claude/
 CLAUDE.md
+test-results/
+playwright-report/
