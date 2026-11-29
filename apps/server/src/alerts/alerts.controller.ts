@@ -51,10 +51,10 @@ export class AlertsController {
   @HttpCode(200)
   @RequireAction('run')
   reply(
-    @Origin() origin: RequestOrigin,
+    @CurrentAuth() auth: AuthContext,
     @Param('id', idPipe) id: string,
     @Body(new ZodValidationPipe(AlertReplyRequestSchema)) body: AlertReplyRequest,
   ): Promise<Alert> {
-    return this.alerts.reply(origin.tenantId, id, body, { userId: origin.userId });
+    return this.alerts.reply(auth, id, body);
   }
 }

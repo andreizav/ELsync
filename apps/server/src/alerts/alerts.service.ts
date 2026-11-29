@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   AlertActionSchema,
   AlertChannelSchema,
   AlertResolutionSchema,
   AlertSchema,
   AlertSeveritySchema,
+  ModelRefSchema,
   OriginContextSchema,
   type Alert,
   type AlertActionRequest,
@@ -16,15 +17,32 @@ import { effectiveActions } from '../auth/access-policy.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
+import type { LlmGateway } from '../elements/element-handler.js';
+import { LLM_GATEWAY } from '../elements/element-invoker.service.js';
 import { ElementRegistry } from '../elements/element-registry.service.js';
+import { toPayloadSnapshotView } from '../engine/payload-snapshot-view.js';
 import { RunExecutorService } from '../engine/run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from '../engine/runs-queue.service.js';
 import { RunsService } from '../engine/runs.service.js';
 import { Prisma, type Alert as AlertRow } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import {
+  ALERT_DECISION_JSON_SCHEMA,
+  buildAlertResolverMessages,
+  parseAlertDecision,
+} from './alert-resolver.js';
+
+/** Кто принял решение по алерту: кнопка пользователя или ИИ-резолвер (`alert_resolver`). */
+interface ResolutionSource {
+  resolvedBy: 'user_button' | 'ai_resolver';
+  note?: string;
+  model?: string;
+}
 
 @Injectable()
 export class AlertsService {
+  private readonly logger = new Logger(AlertsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: ElementRegistry,
@@ -33,6 +51,7 @@ export class AlertsService {
     private readonly runs: RunsService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
+    @Optional() @Inject(LLM_GATEWAY) private readonly llm?: LlmGateway,
   ) {}
 
   async list(tenantId: string, query: AlertsQuery): Promise<Alert[]> {
@@ -58,7 +77,12 @@ export class AlertsService {
     return toAlertDto(row, row.run.origin);
   }
 
-  async applyAction(auth: AuthContext, alertId: string, body: AlertActionRequest): Promise<Alert> {
+  async applyAction(
+    auth: AuthContext,
+    alertId: string,
+    body: AlertActionRequest,
+    source: ResolutionSource = { resolvedBy: 'user_button' },
+  ): Promise<Alert> {
     const tenantId = auth.user.tenantId;
     const actor: AuditActor = { userId: auth.user.id };
 
@@ -117,7 +141,9 @@ export class AlertsService {
     const resolution = AlertResolutionSchema.parse({
       action: body.action,
       ...(body.patchConfig !== undefined && { patchConfig: body.patchConfig }),
-      resolvedBy: 'user_button',
+      resolvedBy: source.resolvedBy,
+      ...(source.note !== undefined && { note: source.note.slice(0, 4000) }),
+      ...(source.model !== undefined && { model: source.model }),
     });
 
     if (body.action === 'abort_run') {
@@ -290,12 +316,9 @@ export class AlertsService {
     return dto;
   }
 
-  async reply(
-    tenantId: string,
-    alertId: string,
-    body: AlertReplyRequest,
-    actor: AuditActor,
-  ): Promise<Alert> {
+  async reply(auth: AuthContext, alertId: string, body: AlertReplyRequest): Promise<Alert> {
+    const tenantId = auth.user.tenantId;
+    const actor: AuditActor = { userId: auth.user.id };
     const existing = await this.prisma.alert.findFirst({
       where: { id: alertId, tenantId },
       include: { run: { select: { origin: true } } },
@@ -316,7 +339,102 @@ export class AlertsService {
     });
     const dto = toAlertDto(updated, existing.run.origin);
     this.realtime.publish(tenantId, 'alert.updated', dto);
-    return dto;
+
+    if (updated.status !== 'OPEN') return dto;
+    return (await this.resolveWithAi(auth, alertId, body.text)) ?? dto;
+  }
+
+  /**
+   * ИИ-резолвер (§4.4, U03): при заданном профиле `alert_resolver` свободный текст и контекст
+   * алерта уходят в `LlmGateway.complete` со Structured Output; решение применяется как кнопка
+   * (`resolvedBy = 'ai_resolver'`) и возобновляет запуск ровно с упавшего шага.
+   * Профиль пуст — резолвер выключен (`null`). Сбой модели или невалидный ответ — алерт остаётся
+   * открытым для кнопок, причина — в аудите и логе (не молча).
+   */
+  private async resolveWithAi(
+    auth: AuthContext,
+    alertId: string,
+    replyText: string,
+  ): Promise<Alert | null> {
+    const tenantId = auth.user.tenantId;
+    if (!this.llm || !(await this.isResolverEnabled(tenantId))) return null;
+
+    const alertRow = await this.prisma.alert.findFirst({
+      where: { id: alertId, tenantId },
+      include: { step: { include: { nodeInstance: { include: { elementDefinition: true } } } } },
+    });
+    if (!alertRow) return null;
+    const snapshot = alertRow.step.inputSnapshotId
+      ? await this.prisma.payloadSnapshot.findFirst({
+          where: { id: alertRow.step.inputSnapshotId, tenantId, runId: alertRow.runId },
+        })
+      : null;
+
+    let failure: string;
+    try {
+      const result = await this.llm.complete({
+        tenantId,
+        purpose: 'alert_resolver',
+        messages: buildAlertResolverMessages({
+          alertId,
+          title: alertRow.title,
+          message: alertRow.message,
+          elementKey: alertRow.step.nodeInstance.elementDefinition.key,
+          deviceId: alertRow.deviceId,
+          accountId: alertRow.accountId,
+          nodeConfig: alertRow.step.nodeInstance.config,
+          error: alertRow.step.error,
+          inputSnapshot: snapshot ? toPayloadSnapshotView(snapshot) : null,
+          replyText,
+        }),
+        schema: ALERT_DECISION_JSON_SCHEMA,
+        routineId: alertRow.routineId,
+        runId: alertRow.runId,
+        nodeId: alertRow.step.nodeKey,
+      });
+      const decision = parseAlertDecision(result.data, result.text);
+      if (decision) {
+        // Правка config требует «edit»; без права ИИ может только повторить/пропустить/прервать.
+        const canEdit = effectiveActions(auth, [`routine:${alertRow.routineId}`]).has('edit');
+        const dropPatch = decision.patchConfig !== undefined && !canEdit;
+        const note = [decision.note, dropPatch ? 'patchConfig отброшен: нет права edit' : null]
+          .filter((part): part is string => Boolean(part))
+          .join(' · ');
+        return await this.applyAction(
+          auth,
+          alertId,
+          {
+            action: decision.action,
+            ...(decision.patchConfig !== undefined &&
+              !dropPatch && {
+                patchConfig: decision.patchConfig,
+              }),
+          },
+          { resolvedBy: 'ai_resolver', model: result.modelId, ...(note && { note }) },
+        );
+      }
+      failure = 'ответ модели не прошёл AlertAiDecisionSchema';
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    this.logger.warn(`ИИ-резолвер не решил алерт ${alertId}: ${failure}`);
+    await this.audit.record({
+      tenantId,
+      actor: { userId: auth.user.id },
+      action: 'alert.ai_resolver_failed',
+      target: `alert:${alertId}`,
+      details: { reason: failure.slice(0, 500) },
+    });
+    return null;
+  }
+
+  private async isResolverEnabled(tenantId: string): Promise<boolean> {
+    const profile = await this.prisma.modelProfile.findUnique({
+      where: { tenantId_purpose: { tenantId, purpose: 'alert_resolver' } },
+      select: { primary: true },
+    });
+    const primary = ModelRefSchema.nullable().safeParse(profile?.primary ?? null);
+    return primary.success && primary.data !== null;
   }
 }
 

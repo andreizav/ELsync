@@ -21,6 +21,17 @@ export const AlertResolutionSchema = z.strictObject({
 });
 export type AlertResolution = z.infer<typeof AlertResolutionSchema>;
 
+/**
+ * Structured Output ИИ-резолвера (`alert_resolver`, U03): решение по свободному тексту ответа.
+ * Применяется так же, как кнопка, — `resolvedBy = 'ai_resolver'`.
+ */
+export const AlertAiDecisionSchema = z.strictObject({
+  action: AlertActionSchema,
+  patchConfig: z.record(z.string(), z.unknown()).optional(),
+  note: z.string().max(4000).optional(),
+});
+export type AlertAiDecision = z.infer<typeof AlertAiDecisionSchema>;
+
 export const AlertSchema = z.strictObject({
   id: IdSchema,
   runId: IdSchema,
