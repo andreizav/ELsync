@@ -1,6 +1,6 @@
-# elsync — спецификация (v0.1, Фаза 1)
+# elsync — спецификация (v2, эволюция существующей базы)
 
-Статус: черновик для утверждения. Дата: 2026-11-29.
+Статус: рабочая база Phase 1 (T01–T10 + §18.1–18.2) развёрнута; ниже описана целевая архитектура V2 (см. также [docs/upgrade-plan.md](./upgrade-plan.md)). Дата: 2026-11-29.
 Правила и запреты — `.agents/rules/elsync-core.md`. Этот документ описывает **что** строим; правила — **как**.
 
 ## Содержание
@@ -164,12 +164,14 @@ export interface ElementManifest {
   inputKinds: PayloadKind[];    // для SOURCE — []
   outputKinds: PayloadKind[];   // для RECEIVER — []
   configSchema: JsonSchema;     // JSON Schema (генерируется из Zod) — UI строит форму
+  uiSchema?: JsonSchema;        // V2 (U01): декларативное описание контролов Уровня 1 (widgets, secret-refs, folder, customSlotSlug?)
+  executionModel?: 'sync' | 'async_job'; // V2 (U01): режим исполнения при внешнем вызове (по умолчанию 'sync')
   requiredSecrets?: string[];   // ключи SettingDefinition с secret=true
   supportsWatch?: boolean;      // SOURCE умеет реактивный триггер
   preserveIncomingKindDefault?: boolean; // RECEIVER
   inputSchema?: JsonSchema;     // только MANIPULATOR: JSON Schema аргумента `input` вызова через API/MCP (§3.2.1)
   outputSchema?: JsonSchema;    // только MANIPULATOR: JSON Schema `data` результата
-  exposure?: { api: boolean; mcp: boolean }; // вызов вне графа; для MANIPULATOR по умолчанию { api: true, mcp: true }, у остальных — false
+  exposure?: { api: boolean; mcp: boolean; mcpToolName?: string; scopes?: string[] }; // V2 (U01/U07): внешняя публикация opt-in (default false)
 }
 
 export type ElementInvocation = 'graph' | 'api' | 'mcp';
@@ -217,9 +219,10 @@ export interface ElementInvokeResponse { invocationId: string; element: { key: s
 - Вызов вне графа выполняется **внутри сервера** (`ElementInvoker`): `config` проверяется `configSchema`, `input` — `inputSchema` (если задана) и затем как `PipelineDataPayload`, результат — `outputSchema`. Секреты, `LlmGateway`, артефакты и учёт `TokenUsage` — те же, что у узла.
 - Сервер сам собирает конверт: `payloadId`, `itemKey`, `lineage: []`, `producedBy` и `OriginContext { tenantId, namespace: 'element:<key>', runId: invocationId, sourceType: 'api' | 'mcp', userId }`. `invocationId` пишется в `TokenUsage` и `AuditLog`.
 - Вне графа нет рутины и состояния узла: манипулятор не опирается на `ctx.node.routineId` и `ElementState`, `ctx.ledger` — no-op. Манипулятору, которому это нужно, автор ставит `exposure: { api: false, mcp: false }`.
-- Бинарные входы — только `files` со ссылками `file://` внутри `ELSYNC_ARTIFACTS_DIR` (загрузка артефакта через API решается в T04).
+- Вне графа (REST/MCP) для внешних клиентов (`U07`): **строго запрещена передача произвольных локальных `file://` путей**; бинарные и крупные входы принимаются только малыми встроенными данными или через `artifactId` (`POST /api/v1/artifacts/upload`) в песочнице `namespace` (старый `files?: FileRef[]` внутри графа сохраняется для внутренних узлов).
 - В Фазе 1 вне графа вызываются только `MANIPULATOR`; у SOURCE/RECEIVER `exposure` = `false`, `inputSchema`/`outputSchema` запрещены (побочные эффекты и watch-режим).
-- `elsync-mcp --element <key>` — тонкий stdio-клиент: публикует один инструмент `element__<key>` (схема аргументов = `{ config: configSchema, input: inputSchema }`) и вызывает `invoke` локального сервера по токену доступа; сам ничего не исполняет и секретов не видит. В список попадают только `PUBLISHED` элементы с `exposure.mcp = true`.
+- `elsync-mcp --element <key>` / `elsync-mcp --manipulator <slug>`, а также Streamable HTTP MCP-эндпоинты `/api/mcp/streamable-http` и `/api/mcp/manipulators/:slug` (`U07`) публикуют инструменты с scoped Bearer-токеном (привязка к `tenant_id`, `namespace`, `slug`); в список попадают только `PUBLISHED` манипуляторы с включённым opt-in `exposure.mcp = true`.
+- Для режима `executionModel: 'async_job'` REST `POST /api/v1/manipulators/:slug/invoke` мгновенно возвращает `{ jobId }` + статус по `GET /api/v1/jobs/:jobId` и прогресс-нотификации в MCP.
 
 ### 3.3 Рутина, граф, запуск
 ```ts
@@ -302,7 +305,8 @@ export interface SettingDefinition { key: string; group: string; label: { ru: st
 ### 3.7 Чат проекта (`packages/shared/src/chat.ts`)
 Сквозной чат для обсуждения архитектуры, помощи с промптами и создания скиллов/документов. Модель переключается прямо в чате, голосовой ввод — 🎙 через `POST /stt`, каждый вызов модели учитывается в `TokenUsage`.
 ```ts
-export type ChatMode = 'CHAT_ONLY' | 'FILE_WRITE';   // по умолчанию CHAT_ONLY
+export type ChatMode = 'CHAT_ONLY' | 'FILE_WRITE';   // по умолчанию CHAT_ONLY (главный чат строго Read-Only; правки кода — через agent_instructions)
+export type ChatScopeType = 'PROJECT' | 'ROUTINE' | 'ELEMENT';
 export type ChatRole = 'user' | 'assistant' | 'system';
 export type ChatTarget =
   | { type: 'provider'; providerId: string; modelId: string }              // ИИ-провайдер через LlmGateway (Claude API, Gemini Interactions, Ollama, …); modelId — из списка провайдера
@@ -313,13 +317,24 @@ export interface DraftPrompt {                       // структуриров
   folderId?: string; executionMode?: ExecutionMode;  // только ROUTINE
   toggles?: Record<string, boolean>;                 // только ELEMENT
 }
-export interface ChatThread { id: string; tenantId: string; title: string; mode: ChatMode; target: ChatTarget; routineId?: string; folderId?: string; worktreeJobId?: string; createdAt: string; updatedAt: string }
-export interface ChatMessage { id: string; tenantId: string; threadId: string; role: ChatRole; content: string /* markdown */; draftPrompt?: DraftPrompt; fileDiff?: WorktreeDiff; tokenUsageId?: string; createdAt: string } // draftPrompt/fileDiff/tokenUsageId — только у assistant
+export interface ChatThread {
+  id: string; tenantId: string; title: string; mode: ChatMode; target: ChatTarget;
+  scopeType?: ChatScopeType; scopeId?: string;       // V2 (U02/U05): PROJECT | ROUTINE | ELEMENT
+  rollingSummary?: string;                           // V2 (U05): сжатая память для Sliding Window
+  routineId?: string; folderId?: string; worktreeJobId?: string; createdAt: string; updatedAt: string;
+}
+export interface ChatMessage {
+  id: string; tenantId: string; threadId: string; role: ChatRole; content: string /* markdown */;
+  status?: 'QUEUED' | 'COMPLETED' | 'FAILED';        // V2 (U05): DB-First, ровно 2 записи в БД
+  modelUsed?: string; inputTokens?: number; outputTokens?: number;
+  draftPrompt?: DraftPrompt; fileDiff?: WorktreeDiff; tokenUsageId?: string; createdAt: string;
+}
 ```
-Режимы:
-- **`CHAT_ONLY`** (по умолчанию, строго read-only): ответы на вопросы о проекте с доступом к контексту — дерево папок и рутин, графы, каталог элементов, определения настроек (без значений секретов), поиск опыта в Qdrant (tenant-фильтр принудительно). Ничего не пишет ни в БД (кроме сообщений и `TokenUsage`), ни в репозиторий. Поддерживает как `target.type = 'provider'` (`LlmGateway`, синхронно), так и `target.type = 'cli'` (синхронный запуск CLI с `--permission-mode plan`, `--allowedTools Read,Glob,Grep`, без `Edit`/`Write`/`Bash`/`--mcp-config`; `cwd = ELSYNC_REPO_DIR` допустим исключительно в этом read-only режиме, `TokenUsage` пишется с `costSource = 'reported'` и `agentJobId = null`). Генерирует выверенные промпты: `draftPrompt` в UI даёт две кнопки в 1 клик — «Протестировать в создании рутины» (мастер «+ Создать рутину», `CREATE_ROUTINE`, поля переносятся в `AgentPrompt`) и «Создать элемент по промпту» («+ Добавить элемент», `CREATE_ELEMENT`).
-- **`FILE_WRITE`** (создание файлов): скиллы `.claude/skills/**`, `README.md`, документация `docs/**`, отчёты `reports/**`. Только через CLI-агента (`target.type = 'cli'`) в worktree: сообщение ставит или продолжает (`--resume`) задачу `AgentJob { kind: 'CHAT_FILE_WRITE' }` (`Worktree.kind = CHAT`, ветка `feat/chat-<slug>`). Path-allowlist задачи — ровно эти четыре пути (`CHAT_FILE_WRITE_PATH_ALLOWLIST`), код не меняется никогда; `.claude/skills/routines/**` сервер перегенерирует при публикации рутины, поэтому правки там недолговечны. Изменения приходят в чат сообщением с `fileDiff`; публикация в `main` — кнопкой в чате через `POST /agent-jobs/:id/publish` (гейты §10.6, подтверждение OWNER).
-- Внешний текст (содержимое файлов, сообщений) попадает в промпт только через `wrapExternalData()` (§13.4).
+Режимы и архитектура V2 (`U05`–`U06`):
+- **Разделение «Мозг» vs «Руки»:** центральный чат (`CHAT_ONLY`, `scopeType = PROJECT | ROUTINE | ELEMENT`) видит контекст проекта и выбранного объекта, позволяет переключать модель на лету посреди одного диалога (история едина), **ничего не меняет на `main` напрямую** и пробрасывает готовые инструкции одной кнопкой в таблицу `agent_instructions` → изолированный `git worktree` (Вариант А: полный автомат внутри worktree → `DEMO` → ручной `Done` + «Опубликовать»).
+- **DB-First + Transactional Outbox + строго 2 записи в БД на сообщение/инструкцию:** `INSERT (status = 'QUEUED')` + постановка в BullMQ (`chat_realtime` с высоким приоритетом для живого чата; `agent_worktree` для фоновых задач worktree) → живые токены и прогресс стримятся по Socket.IO **только в RAM** (события `chat.stream.delta`, `agent.stream.delta`) → один финальный `UPDATE (COMPLETED | FAILED)`.
+- **Sliding Window:** системный контракт под Prompt Caching + `rollingSummary` (поддерживается Уровнем 1/2) + последние 6–10 реплик + топ-3 фрагмента Qdrant.
+- **Тяжёлые логи/диффы worktree:** пишутся на диск в `file://` с авторотацией (TTL 7–14 дней); перечень выполненных `agent_instructions` и чат-сессий элемента отображается в инспекторе элемента (§14.3a).
 
 ---
 
@@ -593,33 +608,57 @@ model AgentJob {
 }
 model AgentMessage { id String @id @default(uuid()) ; tenantId String ; jobId String ; nodeKey String? ; role String /* user|agent|system|tool */ ; kind String /* text|progress|diff|gate_result */ ; content Json ; createdAt DateTime @default(now()) }
 model UserInputRequest { id String @id @default(uuid()) ; tenantId String ; jobId String ; kind InputKind ; title String ; body String ; options Json? /* Array<{id,label}> */ ; settingKey String? ; qrPayload String? ; status InputStatus @default(PENDING) ; answer Json? ; expiresAt DateTime? ; createdAt DateTime @default(now()) ; answeredAt DateTime? } // allowlist CONFIRM хранит кнопки в options и пути в body (DTO вычисляет details)
-// ── Токены доступа MCP (§10.3, аддитивная миграция T08b) ───────────────
+// ── Токены доступа MCP (§10.3, аддитивная миграция T08b + V2 U02) ─────
 model McpAccessToken {
   id String @id @default(uuid()) ; tenantId String ; kind McpTokenKind /* JOB | ELEMENT */
   tokenHash String @unique ; last4 String? ; jobId String? ; elementKeys String[] @default([])
+  namespace String? ; scopes String[] @default([]) // V2 (U02/U07): scoped Bearer для внешнего шлюза
   label String? ; createdByUserId String?
   createdAt DateTime @default(now()) ; expiresAt DateTime? ; revokedAt DateTime? ; lastUsedAt DateTime?
   @@index([tenantId]) @@index([jobId])
 }
 
-// ── Чат проекта (§3.7, аддитивная миграция T03) ───────────────────────
+// ── Чат проекта (§3.7, T03 + V2 U02) ─────────────────────────────────
 model ChatThread {
   id String @id @default(uuid()) ; tenantId String ; title String
   mode ChatMode @default(CHAT_ONLY)
-  target Json                               // ChatTarget: { type: 'provider', providerId, modelId } | { type: 'cli', agent, modelId? }
-  routineId String? ; folderId String?      // фокус контекста (FK, SetNull)
-  worktreeJobId String?                     // FILE_WRITE: AgentJob CHAT_FILE_WRITE (FK, SetNull)
+  scopeType ChatScopeType @default(PROJECT)         // V2: PROJECT | ROUTINE | ELEMENT
+  scopeId String?                                   // V2: routineId или elementKey
+  rollingSummary String?                            // V2: сжатая память для Sliding Window
+  delegationPolicy Json?                            // V2: правила делегирования субагентам
+  target Json                                       // ChatTarget: { type: 'provider', providerId, modelId } | { type: 'cli', agent, modelId? }
+  routineId String? ; folderId String?              // фокус контекста (FK, SetNull)
+  worktreeJobId String?                             // FILE_WRITE: AgentJob CHAT_FILE_WRITE (FK, SetNull)
   createdAt DateTime @default(now()) ; updatedAt DateTime @updatedAt
   @@index([tenantId, updatedAt])
 }
 model ChatMessage {
   id String @id @default(uuid()) ; tenantId String ; threadId String   // FK Cascade
-  role ChatRole ; content String            // markdown
-  draftPrompt Json?                         // DraftPrompt { goal: ROUTINE|ELEMENT, … }
-  fileDiff Json?                            // WorktreeDiff (FILE_WRITE)
-  tokenUsageId String?                      // FK → TokenUsage, SetNull
+  role ChatRole ; content String                    // markdown
+  status OutboxStatus @default(COMPLETED)           // V2 (U02/U05): QUEUED | COMPLETED | FAILED (ровно 2 записи)
+  modelUsed String? ; inputTokens Int? ; outputTokens Int?
+  draftPrompt Json?                                 // DraftPrompt { goal: ROUTINE|ELEMENT, … }
+  fileDiff Json?                                    // WorktreeDiff (FILE_WRITE)
+  tokenUsageId String?                              // FK → TokenUsage, SetNull
   createdAt DateTime @default(now())
   @@index([threadId, createdAt])
+}
+// Отдельная таблица проброшенных инструкций из чата / промпт-окон (V2 U02):
+model AgentInstruction {
+  id String @id @default(uuid()) ; tenantId String
+  chatSessionId String? ; sourceMessageId String?
+  scopeType ChatScopeType ; scopeId String? ; promptText String ; targetOrchestrator String
+  status String                                     // QUEUED | RUNNING | DEMO_READY | PUBLISHED | FAILED
+  gitBranch String? ; worktreePath String? ; previewUrl String?
+  subagentRunsJson Json? ; logFileUri String? ; testSummaryJson Json? ; resultSummary String?
+  agentJobId String? ; createdAt DateTime @default(now()) ; finishedAt DateTime?
+  @@index([tenantId, createdAt]) @@index([scopeType, scopeId])
+}
+// Настраиваемые бюджеты токенов на задачу/сессию/сутки (V2 U02/U04):
+model TokenBudget {
+  id String @id @default(uuid()) ; tenantId String ; scope String /* job | session | daily */ ; scopeId String?
+  maxTokens Int? ; maxCostUsd Decimal? ; warnRatio Float @default(0.8) ; onLimitAction String @default("pause")
+  createdAt DateTime @default(now()) ; updatedAt DateTime @updatedAt
 }
 
 // ── Устройства и аудит ──────────────────────────────────────────────
@@ -734,6 +773,7 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 | `GET /routines/:id/versions` · `GET /routines/:id/versions/:v` | view | T04 | История версий |
 | `GET /routines/:id/export` | view | T04 | `RoutineExport` JSON (без секретов) |
 | `POST /routines/import` | edit | T04 | Импорт → новая DRAFT-рутина; отсутствующие элементы — в ответе `missingElements` |
+| `POST /routines/:id/clone` | edit | U03 | Клонировать рутину с графом в новую `DRAFT`-рутину (без секретов) |
 | `POST /routines/:id/archive` | edit | T04 | Архивировать (триггеры выключаются) |
 | **Запуски** | | | |
 | `POST /routines/:id/runs` | run | T04 | `{ target?: 'MAIN'|'PREVIEW', reprocess?: boolean }` → `Run` (DEMO-рутина → PREVIEW автоматически) |
@@ -749,7 +789,12 @@ Seed (Фаза 1): tenant `local`; `User{ role: OWNER, isLocalOwner: true }`; `D
 | **Элементы** | | | |
 | `GET /elements?kind=&status=` | view | T04 | Каталог (`ElementManifest` + статус) |
 | `GET /elements/:key/versions/:version` | view | T04 | Детали + configSchema, inputSchema/outputSchema, exposure |
-| `POST /elements/:key/invoke` | run | T04 | `ElementInvokeRequest { version?, config, input }` → `ElementInvokeResponse` (только MANIPULATOR с `exposure.api`, §3.2.1) |
+| `POST /elements/:key/invoke` · `POST /manipulators/:slug/invoke` | run | T04 / U07 | `ElementInvokeRequest` → `ElementInvokeResponse` (для `async_job` возвращает `jobId`, статус — `GET /jobs/:jobId`) |
+| `POST /artifacts/upload` | run / mcp | U07 | Безопасная загрузка бинарных данных внешним MCP/API в песочницу `namespace` → `artifactId` (без доступа к произвольным `file://`) |
+| `POST /api/mcp/streamable-http` · `POST /api/mcp/manipulators/:slug` | mcp | U07 | Динамический Streamable HTTP MCP-шлюз (общий и изолированный на один манипулятор; scoped Bearer-токен) |
+| **Инструкции и бюджеты (V2)** | | | |
+| `GET /agent-instructions` · `POST /agent-instructions` | view / edit | U05–U06 | Проброс инструкций из чата / промпт-окон в `git worktree` (DB-First → BullMQ `agent_worktree`) |
+| `GET /token-budgets` · `PUT /token-budgets` | view / admin | U04 | Лимиты токенов/бюджета на задачу, сессию и сутки (80% warning, 100% пауза/переключение на локальную модель) |
 | **Агентские задачи** | | | |
 | `POST /agent-jobs` | edit | T08b | `AgentPrompt` → `AgentJob` (создаёт worktree; для CREATE_ROUTINE — ещё и DRAFT-рутину) |
 | `GET /agent-jobs/:id` · `GET /agent-jobs/:id/messages` | view | T08b | Статус, лента сообщений |
@@ -970,9 +1015,10 @@ description: <одна строка: что делает рутина и ког�
 
 ### 11.1 LlmGateway
 Единый интерфейс `complete({ purpose, messages, schema?, routineId?, runId?, nodeId? })` → маршрутизация по `ModelProfile(purpose)`: primary → fallbacks по ошибкам 429/5xx/timeout/refusal. Адаптеры:
-- **Anthropic** — официальный `@anthropic-ai/sdk`, Messages API; структурированный вывод через `output_config.format`; допустимые параметры (thinking, effort, sampling) определяются по `capabilities` модели из Models API, а не по захардкоженному списку; проверка `stop_reason === 'refusal'`. Учёт: `usage.input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`.
-- **Gemini** — Interactions API через адаптер `GeminiInteractionsAdapter` (официальный SDK `@google/genai`); `generateContent` не используется. Точная форма запросов и полей usage сверяется с документацией в момент реализации адаптера (тикет вне Фазы 1 MVP, если не нужен для Сценария 1).
-- **Ollama** — `POST /api/chat` с `format: <JSON Schema>` (Structured Outputs), `stream: false`; usage из `prompt_eval_count`/`eval_count`, стоимость 0.
+- **Anthropic** — Messages API (`/v1/messages`) + Token Counting (`/v1/messages/count_tokens`) + Prompt Caching системной базы (`CLAUDE.md`, контракты `@elsync/shared`). Допустимые параметры (thinking, effort, sampling) определяются по `capabilities` модели, а не по захардкоженному списку; проверка `stop_reason === 'refusal'`. Учёт: `usage.input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`.
+- **Gemini** — Interactions API (`GeminiInteractionsAdapter`, `@google/genai`); `generateContent` не используется. Линейки Flash/Hydrogen применяются также в Уровне 2 делегирования (черновики, тесты, документация).
+- **Ollama** — `POST /api/chat` с `format: <JSON Schema>` (Structured Outputs), `stream: false`, и `POST /api/embed` для локальных эмбеддингов (Уровень 1, стоимость 0).
+- **Бюджеты и 3-уровневое делегирование (`U04`–`U06`):** настраиваемые лимиты в `token_budgets` (80% → WS `budget.warning`, 100% → мягкая пауза или автопереключение на Ollama); маршрутизация субагентов Tier 1 (Ollama) → Tier 2 (Gemini Flash / Haiku) → Tier 3 (Claude CLI / флагманы) с автоматической эскалацией.
 
 ### 11.2 Профили моделей (без захардкоженных modelId)
 Seed создаёт профили `routine_build`, `element_runtime`, `alert_resolver` с пустыми `primary` и `fallbacks`. Конкретные modelId не захардкожены ни в коде, ни в seed, ни в конфиге.
@@ -1245,3 +1291,8 @@ Push локальных публикаций в GitHub — не выполняе
 - [x] **Журнал шагов в UI** — просмотр по запуску: items → шаги, статусы, длительности, снапшоты входа/выхода и ошибки упавшего шага (данные уже есть в БД, нужен REST + экран/панель запуска). Сделано: `GET /runs/:id/snapshots/:snapshotId`, панель «Журнал шагов» под прогрессом запуска (`run-step-log.component.ts`), фильтр «Только ошибки», обновление по `run.step.updated`.
 - [x] **Отставание ветки DEMO от `main` + похожий опыт из Qdrant** — индикатор «ветка отстаёт на N коммитов» у агентской задачи/worktree (`behindMainCount` в `GET /agent-jobs/:id/diff`, кнопка «Обновить из main» → `POST /agent-jobs/:id/rebase`) и блок «Похожий опыт» из `elsync_experience_v1` (`GET /memory/experience`, `els-similar-experience` в мастере рутины и «+ Добавить элемент»).
 - [ ] **Ручной прогон Сценария 1 на реальных сервисах** — по чек-листу `docs/checklists/t10-scenario1-manual.md` (реальный Claude CLI и Google Drive, включая проверку `drive.file` на существующей папке — §17, риск 1); результат зафиксировать в чек-листе.
+
+---
+
+## 19. Эволюция V2 (план тикетов)
+Полный отчёт аудита текущей кодовой базы (Gap Analysis) и пофазный план модернизации (`U01`–`U09` для Upgrade MVP + Фазы 2–4) см. в [docs/upgrade-plan.md](./upgrade-plan.md).
