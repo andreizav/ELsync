@@ -80,6 +80,8 @@ describe('Контракты агентских задач, CLI-агентов �
       authMode: 'subscription_login',
       secretId: null,
       secret: null,
+      localProviderId: null,
+      localModelId: null,
       lastCheckAt: TS,
       lastCheckOk: true,
       lastCheckOutput: '2.1.330 (Claude Code)',
@@ -103,6 +105,18 @@ describe('Контракты агентских задач, CLI-агентов �
       }),
     ).toEqual({ authMode: 'api_key', secretId: UUID_2, isDefault: true });
     expect(PatchCliAgentRequestSchema.safeParse({ binPath: '   ' }).success).toBe(false);
+    expect(
+      PatchCliAgentRequestSchema.parse({
+        authMode: 'local_provider',
+        localProviderId: UUID_2,
+        localModelId: ' qwen2.5-coder ',
+      }),
+    ).toEqual({
+      authMode: 'local_provider',
+      localProviderId: UUID_2,
+      localModelId: 'qwen2.5-coder',
+    });
+    expect(PatchCliAgentRequestSchema.safeParse({ localModelId: '' }).success).toBe(false);
   });
 
   it('PreviewStatus валидирует порт и статус', () => {

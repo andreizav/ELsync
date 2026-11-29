@@ -12,6 +12,7 @@ import {
   CliAgentRunner,
   buildCliChildEnv,
   parseStreamJsonLine,
+  toAnthropicBaseUrl,
   type CliSpawnFn,
 } from './cli-agent-runner.service.js';
 
@@ -144,6 +145,8 @@ describe('CliAgentRunner', () => {
     isDefault: true,
     authMode: 'api_key',
     secretId: 'sec-1',
+    localProviderId: null,
+    localModelId: null,
     lastCheckAt: null,
     lastCheckOk: null,
     lastCheckOutput: null,
@@ -387,5 +390,183 @@ describe('CliAgentRunner', () => {
         costUsd: 0.0011,
       }),
     );
+  });
+
+  describe('authMode = local_provider', () => {
+    const localAgent: CliAgent = {
+      ...baseAgent,
+      authMode: 'local_provider',
+      secretId: null,
+      localProviderId: 'prov-lm',
+      localModelId: 'qwen2.5-coder-32b',
+    };
+
+    function successSpawn(capture: { env?: NodeJS.ProcessEnv; args?: readonly string[] }) {
+      const fakeSpawn: CliSpawnFn = (_cmd, args, options) => {
+        capture.env = options.env;
+        capture.args = args;
+        const ee = new EventEmitter() as ChildProcess;
+        const stdout = new PassThrough();
+        const stderr = new PassThrough();
+        ee.stdout = stdout;
+        ee.stderr = stderr;
+        ee.kill = vi.fn(() => true);
+        queueMicrotask(() => {
+          stdout.write(
+            `${JSON.stringify({
+              type: 'result',
+              is_error: false,
+              result: 'ok',
+              total_cost_usd: 0.42,
+              usage: { input_tokens: 7, output_tokens: 3 },
+            })}\n`,
+          );
+          stdout.end();
+          stderr.end();
+          ee.emit('close', 0, null);
+        });
+        return ee;
+      };
+      return fakeSpawn;
+    }
+
+    function withProvider(
+      mocks: ReturnType<typeof makeMocks>,
+      provider: Record<string, unknown> | null,
+    ): void {
+      (mocks.prisma as unknown as Record<string, unknown>)['aiProvider'] = {
+        findFirst: vi.fn(async () => provider),
+      };
+    }
+
+    it('направляет Claude CLI в LM Studio: ANTHROPIC_BASE_URL, --model, без ключа Anthropic, $0', async () => {
+      const mocks = makeMocks();
+      withProvider(mocks, {
+        type: 'LM_STUDIO',
+        baseUrl: 'http://127.0.0.1:1234/v1/',
+        enabled: true,
+        secretId: null,
+      });
+      const capture: { env?: NodeJS.ProcessEnv; args?: readonly string[] } = {};
+      const runner = new CliAgentRunner(
+        mocks.prisma,
+        mocks.secrets,
+        mocks.usage,
+        mocks.realtime,
+        successSpawn(capture),
+      );
+
+      const out = await runner.run({
+        tenantId: 'local',
+        jobId: 'job-local',
+        cliAgent: localAgent,
+        cwd: '/tmp/wt',
+        args: [
+          '-p',
+          'build',
+          '--output-format',
+          'stream-json',
+          '--verbose',
+          '--model',
+          'claude-sonnet-5-5',
+        ],
+        apiUrl: 'http://127.0.0.1:3000',
+        jobToken: 'job-tok',
+        explicitModelId: 'claude-sonnet-5-5',
+      });
+
+      expect(out.ok).toBe(true);
+      expect(capture.env?.['ANTHROPIC_BASE_URL']).toBe('http://127.0.0.1:1234');
+      expect(capture.env?.['ANTHROPIC_AUTH_TOKEN']).toBe('local');
+      expect(capture.env?.['ANTHROPIC_SMALL_FAST_MODEL']).toBe('qwen2.5-coder-32b');
+      expect(capture.env?.['ANTHROPIC_API_KEY']).toBeUndefined();
+      expect(capture.args).toEqual([
+        '-p',
+        'build',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+        '--model',
+        'qwen2.5-coder-32b',
+      ]);
+      expect(mocks.secrets.reveal).not.toHaveBeenCalled();
+      expect(mocks.usage.recordReportedUsage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'LM_STUDIO',
+          modelId: 'qwen2.5-coder-32b',
+          costUsd: 0,
+          costSource: 'reported',
+        }),
+      );
+    });
+
+    it('явно выбранная локальная модель (чат) важнее модели агента; ключ провайдера — из секрета', async () => {
+      const mocks = makeMocks();
+      withProvider(mocks, {
+        type: 'OLLAMA',
+        baseUrl: 'http://127.0.0.1:11434',
+        enabled: true,
+        secretId: 'sec-ollama',
+      });
+      const capture: { env?: NodeJS.ProcessEnv; args?: readonly string[] } = {};
+      const runner = new CliAgentRunner(
+        mocks.prisma,
+        mocks.secrets,
+        mocks.usage,
+        mocks.realtime,
+        successSpawn(capture),
+      );
+
+      await runner.runReadOnlyChat({
+        tenantId: 'local',
+        cliAgent: localAgent,
+        cwd: '/tmp/repo',
+        args: ['-p', 'hi', '--output-format', 'stream-json', '--verbose'],
+        explicitModelId: 'hermes-4-70b',
+        routineId: null,
+      });
+
+      expect(capture.args).toContain('hermes-4-70b');
+      expect(capture.env?.['ANTHROPIC_MODEL']).toBe('hermes-4-70b');
+      expect(capture.env?.['ANTHROPIC_AUTH_TOKEN']).toBe('sk-ant-decrypted-api-key');
+    });
+
+    it('выключенный или отсутствующий провайдер — ошибка без запуска процесса', async () => {
+      for (const provider of [
+        null,
+        { type: 'LM_STUDIO', baseUrl: 'http://127.0.0.1:1234', enabled: false, secretId: null },
+        { type: 'OPENAI_COMPAT', baseUrl: 'http://x', enabled: true, secretId: null },
+      ]) {
+        const mocks = makeMocks();
+        withProvider(mocks, provider);
+        const spawnFn = vi.fn<CliSpawnFn>();
+        const runner = new CliAgentRunner(
+          mocks.prisma,
+          mocks.secrets,
+          mocks.usage,
+          mocks.realtime,
+          spawnFn,
+        );
+        const out = await runner.run({
+          tenantId: 'local',
+          jobId: 'job-x',
+          cliAgent: localAgent,
+          cwd: '/tmp/wt',
+          args: ['-p', 'x'],
+          apiUrl: 'http://127.0.0.1:3000',
+          jobToken: 'job-tok',
+        });
+        expect(out.ok).toBe(false);
+        expect(out.errorMessage).toMatch(/Локальный провайдер/);
+        expect(spawnFn).not.toHaveBeenCalled();
+      }
+    });
+  });
+});
+
+describe('toAnthropicBaseUrl', () => {
+  it('срезает хвостовые / и /v1', () => {
+    expect(toAnthropicBaseUrl('http://127.0.0.1:1234/v1/')).toBe('http://127.0.0.1:1234');
+    expect(toAnthropicBaseUrl(' http://127.0.0.1:11434 ')).toBe('http://127.0.0.1:11434');
   });
 });

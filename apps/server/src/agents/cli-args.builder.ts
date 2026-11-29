@@ -218,3 +218,39 @@ export function buildAgentSystemPrompt(input: AgentSystemPromptInput): string {
 
   return lines.join('\n');
 }
+
+/** Алиасы и id моделей Anthropic — локальному серверу их передавать бессмысленно. */
+export function isAnthropicModelId(modelId: string | null | undefined): boolean {
+  const id = modelId?.trim().toLowerCase();
+  if (!id) return false;
+  return id.startsWith('claude') || ['opus', 'sonnet', 'haiku', 'opusplan'].includes(id);
+}
+
+/**
+ * Модель Claude CLI в режиме `local_provider`: явный выбор (чат / профиль `routine_build`),
+ * если это не модель Anthropic, иначе — модель, закреплённая за CLI-агентом.
+ */
+export function resolveLocalCliModel(
+  explicitModelId: string | null | undefined,
+  agentModelId: string,
+): string {
+  const explicit = explicitModelId?.trim();
+  return explicit && !isAnthropicModelId(explicit) ? explicit : agentModelId;
+}
+
+/** Ставит `--model <id>` (заменяет существующий), не трогая промпт и хвост после `--`. */
+export function withCliModelArg(args: readonly string[], modelId: string): string[] {
+  const out = [...args];
+  const terminator = out.indexOf('--');
+  const end = terminator === -1 ? out.length : terminator;
+  const verbose = out.indexOf('--verbose');
+  const start = verbose === -1 ? 0 : verbose + 1;
+  for (let i = start; i < end - 1; i += 1) {
+    if (out[i] === '--model') {
+      out[i + 1] = modelId;
+      return out;
+    }
+  }
+  out.splice(start, 0, '--model', modelId);
+  return out;
+}

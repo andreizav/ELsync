@@ -201,10 +201,12 @@
     "CLI": {
       "AUTH": "Аутентификация",
       "AUTH_API_KEY": "API-ключ",
+      "AUTH_LOCAL": "Локальная модель (LM Studio / Ollama)",
       "AUTH_SUBSCRIPTION": "Подписка (логин)",
       "BIN": "Бинарь",
       "EMPTY": "CLI-агенты не обнаружены",
       "MAKE_DEFAULT": "По умолчанию",
+      "NO_LOCAL_MODELS": "Нет подключённых локальных моделей — подключите LM Studio или Ollama во вкладке «ИИ-провайдеры»",
       "TYPE": "Агент",
       "VERSION": "Версия"
     },
@@ -310,7 +312,8 @@
       "TEST_ROUTINE": "Протестировать в создании рутины",
       "CREATE_ELEMENT": "Создать элемент по промпту"
     },
-    "FILE_DIFF_PATCH": "Показать патч"
+    "FILE_DIFF_PATCH": "Показать патч",
+    "TARGET_CLI_LOCAL": "{{agent}} → {{model}}"
   },
   "VOICE": {
     "START": "Голосовой ввод",

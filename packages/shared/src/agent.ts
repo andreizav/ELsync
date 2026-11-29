@@ -326,8 +326,15 @@ export type PostAgentMessageRequest = z.infer<typeof PostAgentMessageRequestSche
 export const CliAgentTypeSchema = z.enum(['CLAUDE_CLI', 'GEMINI_CLI']);
 export type CliAgentType = z.infer<typeof CliAgentTypeSchema>;
 
-export const CliAuthModeSchema = z.enum(['api_key', 'subscription_login']);
+/**
+ * `local_provider` — Claude CLI ходит в локальный LM Studio / Ollama по Anthropic-совместимому
+ * API (`ANTHROPIC_BASE_URL`) с моделью `localModelId` — оркестратор для агентских задач и чата.
+ */
+export const CliAuthModeSchema = z.enum(['api_key', 'subscription_login', 'local_provider']);
 export type CliAuthMode = z.infer<typeof CliAuthModeSchema>;
+
+/** Типы провайдеров, на которые можно направить Claude CLI (`authMode = local_provider`). */
+export const CLI_LOCAL_PROVIDER_TYPES = ['LM_STUDIO', 'OLLAMA'] as const;
 
 export const CliAgentViewSchema = z.strictObject({
   id: IdSchema,
@@ -339,6 +346,8 @@ export const CliAgentViewSchema = z.strictObject({
   authMode: CliAuthModeSchema,
   secretId: IdSchema.nullable(),
   secret: SecretMetaSchema.nullable().optional(),
+  localProviderId: IdSchema.nullable(),
+  localModelId: z.string().nullable(),
   lastCheckAt: IsoDateTimeSchema.nullable(),
   lastCheckOk: z.boolean().nullable(),
   lastCheckOutput: z.string().nullable(),
@@ -360,6 +369,8 @@ export const PatchCliAgentRequestSchema = z
     binPath: z.string().trim().min(1).max(1024).optional(),
     authMode: CliAuthModeSchema.optional(),
     secretId: IdSchema.nullable().optional(),
+    localProviderId: IdSchema.nullable().optional(),
+    localModelId: z.string().trim().min(1).max(256).nullable().optional(),
   })
   .refine((patch) => Object.values(patch).some((v) => v !== undefined), {
     message: 'нужно хотя бы одно поле',

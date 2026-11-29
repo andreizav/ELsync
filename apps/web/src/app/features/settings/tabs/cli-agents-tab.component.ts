@@ -1,8 +1,11 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import type { CliAgentView } from '@elsync/shared';
-import { TranslatePipe } from '@ngx-translate/core';
+import { CLI_LOCAL_PROVIDER_TYPES, type CliAgentView } from '@elsync/shared';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { apiErrorMessage } from '../../../core/api-error';
+import { loadModelOptions, modelKey, type ModelOption } from './provider-models';
+
+const LOCAL_TYPES: readonly string[] = CLI_LOCAL_PROVIDER_TYPES;
 
 /** CLI-агенты (§10.2): обнаруженные бинарии, версия, проверка тестовым запросом, выбор по умолчанию. */
 @Component({
@@ -41,7 +44,28 @@ import { apiErrorMessage } from '../../../core/api-error';
                   {{ 'SETTINGS.CLI.AUTH_SUBSCRIPTION' | translate }}
                 </option>
                 <option value="api_key">{{ 'SETTINGS.CLI.AUTH_API_KEY' | translate }}</option>
+                @if (agent.type === 'CLAUDE_CLI') {
+                  <option value="local_provider" [disabled]="localModels().length === 0">
+                    {{ 'SETTINGS.CLI.AUTH_LOCAL' | translate }}
+                  </option>
+                }
               </select>
+              @if (agent.authMode === 'local_provider') {
+                <select
+                  class="els-input mt-1 block"
+                  data-testid="cli-local-model"
+                  [value]="agentModelKey(agent)"
+                  (change)="setLocalModel(agent, $any($event.target).value)"
+                >
+                  @for (option of localModels(); track option.key) {
+                    <option [value]="option.key">{{ option.label }}</option>
+                  } @empty {
+                    <option value="" disabled>
+                      {{ 'SETTINGS.CLI.NO_LOCAL_MODELS' | translate }}
+                    </option>
+                  }
+                </select>
+              }
             </td>
             <td class="text-right">
               <button type="button" class="els-btn" (click)="check(agent)">
@@ -79,15 +103,42 @@ import { apiErrorMessage } from '../../../core/api-error';
 })
 export class CliAgentsTabComponent {
   private readonly api = inject(ApiService);
+  private readonly translate = inject(TranslateService);
   readonly agents = signal<CliAgentView[]>([]);
+  /** Модели подключённых LM Studio / Ollama — кандидаты в оркестратор Claude CLI. */
+  readonly localModels = signal<ModelOption[]>([]);
   readonly message = signal<string | null>(null);
 
   constructor() {
     void this.reload();
+    void this.loadLocalModels();
   }
 
   async reload(): Promise<void> {
     this.agents.set(await this.api.listCliAgents().catch(() => []));
+  }
+
+  async loadLocalModels(): Promise<void> {
+    const options = await loadModelOptions(this.api).catch(() => []);
+    this.localModels.set(options.filter((o) => LOCAL_TYPES.includes(o.provider.type)));
+  }
+
+  agentModelKey(agent: CliAgentView): string {
+    return agent.localProviderId && agent.localModelId
+      ? modelKey({ providerId: agent.localProviderId, modelId: agent.localModelId })
+      : '';
+  }
+
+  setLocalModel(agent: CliAgentView, key: string): Promise<void> {
+    const option = this.localModels().find((o) => o.key === key);
+    if (!option) return Promise.resolve();
+    return this.act(() =>
+      this.api.updateCliAgent(agent.id, {
+        authMode: 'local_provider',
+        localProviderId: option.ref.providerId,
+        localModelId: option.ref.modelId,
+      }),
+    );
   }
 
   check(agent: CliAgentView): Promise<void> {
@@ -99,6 +150,15 @@ export class CliAgentsTabComponent {
   }
 
   setAuth(agent: CliAgentView, authMode: CliAgentView['authMode']): Promise<void> {
+    if (authMode === 'local_provider') {
+      // Режим без модели бессмысленен: сразу берём сохранённую или первую доступную.
+      const key = this.agentModelKey(agent) || this.localModels()[0]?.key;
+      if (!key) {
+        this.message.set(this.translate.instant('SETTINGS.CLI.NO_LOCAL_MODELS'));
+        return Promise.resolve();
+      }
+      return this.setLocalModel(agent, key);
+    }
     return this.act(() => this.api.updateCliAgent(agent.id, { authMode }));
   }
 

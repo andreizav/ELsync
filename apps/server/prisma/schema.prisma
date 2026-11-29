@@ -842,8 +842,9 @@ model AiProvider {
   lastCheckAt DateTime?    @map("last_check_at")
   lastCheckOk Boolean?     @map("last_check_ok")
 
-  tenant Tenant  @relation(fields: [tenantId], references: [id])
-  secret Secret? @relation(fields: [secretId], references: [id], onDelete: SetNull)
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  secret    Secret?    @relation(fields: [secretId], references: [id], onDelete: SetNull)
+  cliAgents CliAgent[]
 
   @@index([tenantId])
   @@index([secretId])
@@ -924,19 +925,24 @@ model CliAgent {
   binPath         String       @map("bin_path")
   version         String?
   isDefault       Boolean      @default(false) @map("is_default")
-  /// 'api_key' | 'subscription_login'
+  /// 'api_key' | 'subscription_login' | 'local_provider'
   authMode        String       @map("auth_mode")
   secretId        String?      @map("secret_id")
+  /// authMode = local_provider: LM Studio / Ollama, куда Claude CLI ходит по Anthropic API
+  localProviderId String?      @map("local_provider_id")
+  localModelId    String?      @map("local_model_id")
   lastCheckAt     DateTime?    @map("last_check_at")
   lastCheckOk     Boolean?     @map("last_check_ok")
   lastCheckOutput String?      @map("last_check_output")
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id])
-  secret    Secret?    @relation(fields: [secretId], references: [id], onDelete: SetNull)
-  agentJobs AgentJob[]
+  tenant        Tenant      @relation(fields: [tenantId], references: [id])
+  secret        Secret?     @relation(fields: [secretId], references: [id], onDelete: SetNull)
+  localProvider AiProvider? @relation(fields: [localProviderId], references: [id], onDelete: SetNull)
+  agentJobs     AgentJob[]
 
   @@index([tenantId])
   @@index([secretId])
+  @@index([localProviderId])
   @@map("cli_agents")
 }
 

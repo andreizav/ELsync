@@ -7,6 +7,9 @@ import {
   buildAgentSystemPrompt,
   buildClaudeCliArgs,
   buildClaudeReadOnlyChatArgs,
+  isAnthropicModelId,
+  resolveLocalCliModel,
+  withCliModelArg,
 } from './cli-args.builder.js';
 
 describe('CliArgsBuilder (§10.2)', () => {
@@ -115,5 +118,43 @@ describe('CliArgsBuilder (§10.2)', () => {
     });
     expect(withModel).toContain('--model');
     expect(withModel.slice(-2)).toEqual(['--', '--starts-with-dash']);
+  });
+});
+
+describe('локальная модель для Claude CLI', () => {
+  it('isAnthropicModelId распознаёт id и алиасы Anthropic', () => {
+    expect(isAnthropicModelId('claude-sonnet-5-5')).toBe(true);
+    expect(isAnthropicModelId('opus')).toBe(true);
+    expect(isAnthropicModelId('qwen2.5-coder-32b-instruct-mlx')).toBe(false);
+    expect(isAnthropicModelId(null)).toBe(false);
+  });
+
+  it('resolveLocalCliModel: явная локальная модель, иначе модель агента', () => {
+    expect(resolveLocalCliModel('hermes-4-70b-mlx', 'qwen')).toBe('hermes-4-70b-mlx');
+    expect(resolveLocalCliModel('claude-opus-5-5', 'qwen')).toBe('qwen');
+    expect(resolveLocalCliModel(null, 'qwen')).toBe('qwen');
+    expect(resolveLocalCliModel('  ', 'qwen')).toBe('qwen');
+  });
+
+  it('withCliModelArg заменяет --model или вставляет после --verbose, не трогая хвост после --', () => {
+    const plain = buildClaudeReadOnlyChatArgs({ prompt: 'hi', systemPrompt: 's' });
+    const inserted = withCliModelArg(plain, 'qwen');
+    expect(inserted.slice(0, 7)).toEqual([
+      '-p',
+      'hi',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--model',
+      'qwen',
+    ]);
+
+    const replaced = withCliModelArg(
+      buildClaudeReadOnlyChatArgs({ prompt: '--model', systemPrompt: 's', modelId: 'opus' }),
+      'qwen',
+    );
+    expect(replaced.filter((a) => a === 'qwen')).toHaveLength(1);
+    expect(replaced).not.toContain('opus');
+    expect(replaced.slice(-2)).toEqual(['--', '--model']);
   });
 });

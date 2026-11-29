@@ -1,14 +1,15 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { homedir, userInfo } from 'node:os';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import type { AgentMessage } from '@elsync/shared';
+import { CLI_LOCAL_PROVIDER_TYPES, type AgentMessage } from '@elsync/shared';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
-import type { CliAgent, Prisma } from '../generated/prisma/client.js';
+import type { CliAgent, Prisma, ProviderType } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { SecretsService } from '../secrets/secrets.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { UsageService } from '../usage/usage.service.js';
+import { resolveLocalCliModel, withCliModelArg } from './cli-args.builder.js';
 
 export const CLI_SPAWN_FN = Symbol('CLI_SPAWN_FN');
 
@@ -113,10 +114,23 @@ function resolveOsUsername(): string {
  * `ELSYNC_MASTER_KEY`, `DATABASE_URL`, `REDIS_URL`, `QDRANT_API_KEY` сюда никогда не попадают.
  * `USER` / `LOGNAME` / `TMPDIR` / `LANG` нужны Claude CLI для чтения macOS Keychain при `subscription_login`.
  */
+export interface CliLocalEndpoint {
+  /** Корень Anthropic-совместимого API (без `/v1`): Claude CLI сам добавляет `/v1/messages`. */
+  baseUrl: string;
+  authToken: string;
+  modelId: string;
+}
+
+/** `http://127.0.0.1:1234/v1/` → `http://127.0.0.1:1234`. */
+export function toAnthropicBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
 export function buildCliChildEnv(params: {
   apiUrl?: string | null | undefined;
   jobToken?: string | null | undefined;
   anthropicApiKey?: string | null | undefined;
+  localEndpoint?: CliLocalEndpoint | null | undefined;
 }): NodeJS.ProcessEnv {
   const username = resolveOsUsername();
   const env: NodeJS.ProcessEnv = {
@@ -137,7 +151,18 @@ export function buildCliChildEnv(params: {
   if (params.apiUrl) {
     env['ELSYNC_API_URL'] = params.apiUrl;
   }
-  if (params.anthropicApiKey) {
+  if (params.localEndpoint) {
+    const { baseUrl, authToken, modelId } = params.localEndpoint;
+    env['ANTHROPIC_BASE_URL'] = baseUrl;
+    env['ANTHROPIC_AUTH_TOKEN'] = authToken;
+    // Фоновые вызовы CLI (заголовки, сжатие контекста) тоже идут в локальную модель.
+    env['ANTHROPIC_MODEL'] = modelId;
+    env['ANTHROPIC_SMALL_FAST_MODEL'] = modelId;
+    env['ANTHROPIC_DEFAULT_OPUS_MODEL'] = modelId;
+    env['ANTHROPIC_DEFAULT_SONNET_MODEL'] = modelId;
+    env['ANTHROPIC_DEFAULT_HAIKU_MODEL'] = modelId;
+    env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1';
+  } else if (params.anthropicApiKey) {
     env['ANTHROPIC_API_KEY'] = params.anthropicApiKey;
   }
   return env;
@@ -390,6 +415,39 @@ export class CliAgentRunner {
     };
   }
 
+  /** Адрес, токен и модель локального LM Studio / Ollama для `authMode = local_provider`. */
+  private async resolveLocalEndpoint(
+    tenantId: string,
+    cliAgent: CliAgent,
+    explicitModelId: string | null,
+  ): Promise<{ endpoint: CliLocalEndpoint; providerType: ProviderType } | { error: string }> {
+    if (!cliAgent.localProviderId || !cliAgent.localModelId) {
+      return { error: 'Для режима «Локальная модель» у CLI-агента не выбраны провайдер и модель' };
+    }
+    const provider = await this.prisma.aiProvider.findFirst({
+      where: { id: cliAgent.localProviderId, tenantId },
+      select: { type: true, baseUrl: true, enabled: true, secretId: true },
+    });
+    const allowed: readonly ProviderType[] = CLI_LOCAL_PROVIDER_TYPES;
+    if (!provider || !allowed.includes(provider.type) || !provider.baseUrl) {
+      return { error: 'Локальный провайдер CLI-агента не найден или без адреса' };
+    }
+    if (!provider.enabled) {
+      return { error: 'Локальный провайдер CLI-агента выключен' };
+    }
+    const authToken = provider.secretId
+      ? (await this.secrets.reveal(tenantId, provider.secretId)).reveal()
+      : 'local';
+    return {
+      providerType: provider.type,
+      endpoint: {
+        baseUrl: toAnthropicBaseUrl(provider.baseUrl),
+        authToken,
+        modelId: resolveLocalCliModel(explicitModelId, cliAgent.localModelId),
+      },
+    };
+  }
+
   private async executeCliProcess(params: {
     tenantId: string;
     logLabel: string;
@@ -427,16 +485,47 @@ export class CliAgentRunner {
       anthropicApiKey = revealed.reveal();
     }
 
+    let args = params.args;
+    let explicitModelId = params.explicitModelId;
+    let localEndpoint: CliLocalEndpoint | null = null;
+    let usageProvider: ProviderType =
+      params.cliAgent.type === 'GEMINI_CLI' ? 'GEMINI' : 'ANTHROPIC';
+    if (params.cliAgent.authMode === 'local_provider') {
+      const local = await this.resolveLocalEndpoint(
+        params.tenantId,
+        params.cliAgent,
+        explicitModelId,
+      );
+      if ('error' in local) {
+        return {
+          ok: false,
+          exitCode: null,
+          signal: null,
+          timedOut: false,
+          cliSessionId: null,
+          summary: null,
+          lastAssistantText: null,
+          errorMessage: local.error,
+          tokenUsageId: null,
+        };
+      }
+      localEndpoint = local.endpoint;
+      usageProvider = local.providerType;
+      explicitModelId = local.endpoint.modelId;
+      args = withCliModelArg(args, local.endpoint.modelId);
+    }
+
     const childEnv = buildCliChildEnv({
       apiUrl: params.apiUrl,
       jobToken: params.jobToken,
       anthropicApiKey,
+      localEndpoint,
     });
 
     const timeoutMs = resolveAgentTimeoutMs(params.timeoutMs);
     const killGraceMs = resolveKillGraceMs(params.killGraceMs);
 
-    const child = this.spawnImpl(params.cliAgent.binPath, params.args, {
+    const child = this.spawnImpl(params.cliAgent.binPath, args, {
       cwd: params.cwd,
       env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -508,11 +597,12 @@ export class CliAgentRunner {
             resultIsError = true;
           }
 
-          const provider = params.cliAgent.type === 'GEMINI_CLI' ? 'GEMINI' : 'ANTHROPIC';
+          const provider = usageProvider;
           const source = params.cliAgent.type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli';
-          const modelId =
-            event.modelId ?? params.explicitModelId ?? initModel ?? 'claude-cli-default';
-          const costSource = event.totalCostUsd !== null ? 'reported' : 'unknown';
+          const modelId = event.modelId ?? explicitModelId ?? initModel ?? 'claude-cli-default';
+          // Локальная модель бесплатна: «стоимость» из прайса Claude CLI к ней не относится.
+          const costUsd = localEndpoint ? 0 : event.totalCostUsd;
+          const costSource = costUsd !== null ? 'reported' : 'unknown';
 
           const usageRow = await this.usage.recordReportedUsage({
             tenantId: params.tenantId,
@@ -526,7 +616,7 @@ export class CliAgentRunner {
             outputTokens: event.outputTokens,
             cacheReadTokens: event.cacheReadTokens,
             cacheWriteTokens: event.cacheWriteTokens,
-            costUsd: event.totalCostUsd,
+            costUsd,
             costSource,
           });
           tokenUsageId = usageRow.id;

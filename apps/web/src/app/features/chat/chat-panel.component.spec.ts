@@ -6,6 +6,7 @@ import { provideWebTest } from '../../testing/test-providers';
 import { ChatPanelComponent } from './chat-panel.component';
 
 const PROVIDER_ID = '01937a5e-00aa-7000-8000-0000000000aa';
+const LOCAL_PROVIDER_ID = '01937a5e-00ee-7000-8000-0000000000ee';
 const THREAD_ID = '01937a5e-00bb-7000-8000-0000000000bb';
 const TS = '2026-11-29T10:00:00.000Z';
 
@@ -29,6 +30,8 @@ const cliAgent = {
   isDefault: true,
   authMode: 'subscription_login',
   secretId: null,
+  localProviderId: null,
+  localModelId: null,
   lastCheckAt: null,
   lastCheckOk: null,
   lastCheckOutput: null,
@@ -63,7 +66,14 @@ const draftReply: ChatMessage = {
 describe('ChatPanelComponent (§14.8)', () => {
   const dialogs = { openCreateRoutine: vi.fn(), openAddElement: vi.fn() };
 
-  async function render(withThread: boolean) {
+  async function render(
+    withThread: boolean,
+    setup: { providers: AiProvider[]; agents: CliAgentView[]; optionCount: number } = {
+      providers: [provider],
+      agents: [cliAgent],
+      optionCount: 2,
+    },
+  ) {
     dialogs.openCreateRoutine.mockReset();
     dialogs.openAddElement.mockReset();
     await TestBed.configureTestingModule({
@@ -71,9 +81,9 @@ describe('ChatPanelComponent (§14.8)', () => {
       providers: [
         ...provideWebTest({
           api: {
-            listProviders: () => Promise.resolve([provider]),
+            listProviders: () => Promise.resolve(setup.providers),
             listProviderModels: () => Promise.resolve([{ id: 'model-from-list' }]),
-            listCliAgents: () => Promise.resolve([cliAgent]),
+            listCliAgents: () => Promise.resolve(setup.agents),
             listChatMessages: () => Promise.resolve([draftReply]),
           },
         }),
@@ -85,7 +95,9 @@ describe('ChatPanelComponent (§14.8)', () => {
     const root = fixture.nativeElement as HTMLElement;
     await vi.waitFor(async () => {
       await fixture.whenStable();
-      expect(root.querySelectorAll('[data-testid="chat-target-select"] option')).toHaveLength(2);
+      expect(root.querySelectorAll('[data-testid="chat-target-select"] option')).toHaveLength(
+        setup.optionCount,
+      );
     });
     return { fixture, root };
   }
@@ -118,6 +130,40 @@ describe('ChatPanelComponent (§14.8)', () => {
     await fixture.whenStable();
     expect(fixture.componentInstance.mode()).toBe('CHAT_ONLY');
     expect(fileWriteButton(root).disabled).toBe(true);
+  });
+
+  it('Claude CLI на локальной модели: пункт «CLI → [LM Studio] модель» с «Созданием файлов»', async () => {
+    const lmStudio = {
+      ...provider,
+      id: LOCAL_PROVIDER_ID,
+      type: 'LM_STUDIO',
+      name: 'LM Studio',
+    } as AiProvider;
+    const localAgent = {
+      ...cliAgent,
+      authMode: 'local_provider',
+      localProviderId: LOCAL_PROVIDER_ID,
+      localModelId: 'model-from-list',
+    } as CliAgentView;
+    const { fixture, root } = await render(false, {
+      providers: [lmStudio],
+      agents: [localAgent],
+      optionCount: 3,
+    });
+    const select = root.querySelector<HTMLSelectElement>('[data-testid="chat-target-select"]');
+    if (!select) throw new Error('нет выбора модели');
+    const local = select.options[2];
+    expect(local?.textContent).toContain('claude_cli → [LM Studio] model-from-list');
+
+    select.value = local?.value ?? '';
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    expect(fixture.componentInstance.selectedTarget()).toEqual({
+      type: 'cli',
+      agent: 'claude_cli',
+      modelId: 'model-from-list',
+    });
+    expect(fileWriteButton(root).disabled).toBe(false);
   });
 
   it('карточка draftPrompt показывает обе кнопки и передаёт промпт в мастера в 1 клик', async () => {

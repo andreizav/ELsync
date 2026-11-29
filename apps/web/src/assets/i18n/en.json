@@ -201,10 +201,12 @@
     "CLI": {
       "AUTH": "Authentication",
       "AUTH_API_KEY": "API key",
+      "AUTH_LOCAL": "Local model (LM Studio / Ollama)",
       "AUTH_SUBSCRIPTION": "Subscription login",
       "BIN": "Binary",
       "EMPTY": "No CLI agents found",
       "MAKE_DEFAULT": "Make default",
+      "NO_LOCAL_MODELS": "No local models connected — connect LM Studio or Ollama in the AI providers tab",
       "TYPE": "Agent",
       "VERSION": "Version"
     },
@@ -310,7 +312,8 @@
       "TEST_ROUTINE": "Test in routine creation",
       "CREATE_ELEMENT": "Create element from prompt"
     },
-    "FILE_DIFF_PATCH": "Show patch"
+    "FILE_DIFF_PATCH": "Show patch",
+    "TARGET_CLI_LOCAL": "{{agent}} → {{model}}"
   },
   "VOICE": {
     "START": "Voice input",

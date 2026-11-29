@@ -19,6 +19,7 @@ import type {
   ChatThread,
   CliAgentType,
   DraftPrompt,
+  ProviderModelInfo,
   RealtimeRoom,
 } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
@@ -397,8 +398,10 @@ export class ChatPanelComponent {
         this.api.listCliAgents().catch(() => []),
       ]);
 
+      const modelsByProvider = new Map<string, ProviderModelInfo[]>();
       for (const provider of providers.filter((p) => p.enabled)) {
         const models = await this.api.listProviderModels(provider.id).catch(() => []);
+        modelsByProvider.set(provider.id, models);
         const badge = providerBadge(provider.type);
         for (const model of models) {
           const target: ChatTarget = {
@@ -422,6 +425,26 @@ export class ChatPanelComponent {
           label: this.translate.instant('CHAT.TARGET_CLI_DEFAULT', { agent }),
           target,
         });
+
+        // Claude CLI поверх LM Studio / Ollama: «руки» (worktree, FILE_WRITE) на локальной модели.
+        const localProvider =
+          cli.authMode === 'local_provider'
+            ? providers.find((p) => p.id === cli.localProviderId && p.enabled)
+            : undefined;
+        if (localProvider) {
+          const badge = providerBadge(localProvider.type);
+          for (const model of modelsByProvider.get(localProvider.id) ?? []) {
+            const localTarget: ChatTarget = { type: 'cli', agent, modelId: model.id };
+            options.push({
+              key: serializeTarget(localTarget),
+              label: this.translate.instant('CHAT.TARGET_CLI_LOCAL', {
+                agent,
+                model: `${badge}${model.displayName ?? model.id}`,
+              }),
+              target: localTarget,
+            });
+          }
+        }
       }
     } finally {
       this.targetOptions.set(options);

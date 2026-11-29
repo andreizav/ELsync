@@ -4,11 +4,12 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type {
-  CliAgentCheckResult,
-  CliAgentView,
-  CliAuthMode,
-  PatchCliAgentRequest,
+import {
+  CLI_LOCAL_PROVIDER_TYPES,
+  type CliAgentCheckResult,
+  type CliAgentView,
+  type CliAuthMode,
+  type PatchCliAgentRequest,
 } from '@elsync/shared';
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -72,6 +73,10 @@ export function extractCliVersion(output: string): string | null {
   return firstLine || null;
 }
 
+export function toCliAuthMode(raw: string): CliAuthMode {
+  return raw === 'api_key' || raw === 'local_provider' ? raw : 'subscription_login';
+}
+
 export function toCliAgentView(row: CliAgentWithSecret): CliAgentView {
   return {
     id: row.id,
@@ -80,9 +85,11 @@ export function toCliAgentView(row: CliAgentWithSecret): CliAgentView {
     binPath: row.binPath,
     version: row.version,
     isDefault: row.isDefault,
-    authMode: row.authMode === 'api_key' ? 'api_key' : 'subscription_login',
+    authMode: toCliAuthMode(row.authMode),
     secretId: row.secretId,
     secret: row.secret ? toSecretMeta(row.secret) : null,
+    localProviderId: row.localProviderId,
+    localModelId: row.localModelId,
     lastCheckAt: row.lastCheckAt?.toISOString() ?? null,
     lastCheckOk: row.lastCheckOk,
     lastCheckOutput: row.lastCheckOutput,
@@ -241,6 +248,15 @@ export class CliAgentsService {
       }
     }
 
+    const nextAuthMode: CliAuthMode = body.authMode ?? toCliAuthMode(existing.authMode);
+    const nextLocalProviderId =
+      body.localProviderId !== undefined ? body.localProviderId : existing.localProviderId;
+    const nextLocalModelId =
+      body.localModelId !== undefined ? body.localModelId : existing.localModelId;
+    if (nextAuthMode === 'local_provider') {
+      await this.assertLocalTarget(tenantId, existing.type, nextLocalProviderId, nextLocalModelId);
+    }
+
     const binPathChanged = body.binPath !== undefined && body.binPath !== existing.binPath;
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -251,9 +267,6 @@ export class CliAgentsService {
         });
       }
 
-      const nextAuthMode: CliAuthMode =
-        body.authMode ?? (existing.authMode === 'api_key' ? 'api_key' : 'subscription_login');
-
       const row = await tx.cliAgent.update({
         where: { id },
         data: {
@@ -261,6 +274,8 @@ export class CliAgentsService {
           ...(body.binPath !== undefined && { binPath: body.binPath }),
           ...(body.authMode !== undefined && { authMode: nextAuthMode }),
           ...(body.secretId !== undefined && { secretId: body.secretId }),
+          ...(body.localProviderId !== undefined && { localProviderId: body.localProviderId }),
+          ...(body.localModelId !== undefined && { localModelId: body.localModelId }),
           ...(binPathChanged && {
             version: null,
             lastCheckAt: null,
@@ -290,6 +305,44 @@ export class CliAgentsService {
     });
 
     return toCliAgentView(updated);
+  }
+
+  /** `local_provider`: только Claude CLI и только включённый LM Studio / Ollama этого тенанта. */
+  private async assertLocalTarget(
+    tenantId: string,
+    agentType: CliAgentType,
+    providerId: string | null,
+    modelId: string | null,
+  ): Promise<void> {
+    if (agentType !== 'CLAUDE_CLI') {
+      throw new ElsyncError(
+        'CLI_LOCAL_PROVIDER_UNSUPPORTED',
+        'Локальная модель поддерживается только для Claude CLI',
+        { agentType },
+        { status: 400 },
+      );
+    }
+    if (!providerId || !modelId) {
+      throw new ElsyncError(
+        'CLI_LOCAL_MODEL_REQUIRED',
+        'Для режима «Локальная модель» выберите провайдер и модель',
+        {},
+        { status: 400 },
+      );
+    }
+    const provider = await this.prisma.aiProvider.findFirst({
+      where: { id: providerId, tenantId },
+      select: { type: true },
+    });
+    const allowed: readonly string[] = CLI_LOCAL_PROVIDER_TYPES;
+    if (!provider || !allowed.includes(provider.type)) {
+      throw new ElsyncError(
+        'CLI_LOCAL_PROVIDER_NOT_FOUND',
+        'Локальный провайдер (LM Studio / Ollama) не найден',
+        { providerId },
+        { status: 404 },
+      );
+    }
   }
 
   async resolveForJob(tenantId: string, agentKind: 'claude_cli' | 'gemini_cli'): Promise<CliAgent> {

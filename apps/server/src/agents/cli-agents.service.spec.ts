@@ -56,6 +56,8 @@ describe('CliAgentsService', () => {
       authMode: 'subscription_login',
       secretId: null,
       secret: null,
+      localProviderId: null,
+      localModelId: null,
       lastCheckAt: null,
       lastCheckOk: null,
       lastCheckOutput: null,
@@ -94,5 +96,104 @@ describe('CliAgentsService', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  describe('patch authMode = local_provider', () => {
+    const PROVIDER_ID = '01937a5e-0001-7000-8000-0000000000aa';
+    const agentRow = {
+      id: '01937a5e-0001-7000-8000-000000000002',
+      tenantId: 'local',
+      type: 'CLAUDE_CLI',
+      binPath: '/usr/local/bin/claude',
+      version: null,
+      isDefault: true,
+      authMode: 'subscription_login',
+      secretId: null,
+      secret: null,
+      localProviderId: null,
+      localModelId: null,
+      lastCheckAt: null,
+      lastCheckOk: null,
+      lastCheckOutput: null,
+    };
+
+    function makeSvc(provider: { type: string } | null, row: Record<string, unknown> = agentRow) {
+      const prisma = {
+        cliAgent: {
+          findFirst: vi.fn(async () => row),
+          updateMany: vi.fn(async () => ({ count: 0 })),
+          update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+            ...row,
+            ...data,
+          })),
+        },
+        aiProvider: { findFirst: vi.fn(async () => provider) },
+        $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+      } as unknown as PrismaService;
+      const audit = { record: vi.fn(async () => {}) } as unknown as AuditService;
+      return {
+        svc: new CliAgentsService(prisma, audit, async () => ({ stdout: '', stderr: '' })),
+        prisma,
+      };
+    }
+
+    it('сохраняет провайдер LM Studio и модель', async () => {
+      const { svc } = makeSvc({ type: 'LM_STUDIO' });
+      const view = await svc.patch(
+        'local',
+        agentRow.id,
+        { authMode: 'local_provider', localProviderId: PROVIDER_ID, localModelId: 'qwen' },
+        { userId: 'u1' },
+      );
+      expect(view).toMatchObject({
+        authMode: 'local_provider',
+        localProviderId: PROVIDER_ID,
+        localModelId: 'qwen',
+      });
+    });
+
+    it('без модели, с нелокальным провайдером или для Gemini CLI — ошибка', async () => {
+      await expect(
+        makeSvc({ type: 'LM_STUDIO' }).svc.patch(
+          'local',
+          agentRow.id,
+          { authMode: 'local_provider', localProviderId: PROVIDER_ID },
+          {},
+        ),
+      ).rejects.toMatchObject({ code: 'CLI_LOCAL_MODEL_REQUIRED' });
+      await expect(
+        makeSvc({ type: 'ANTHROPIC' }).svc.patch(
+          'local',
+          agentRow.id,
+          { authMode: 'local_provider', localProviderId: PROVIDER_ID, localModelId: 'm' },
+          {},
+        ),
+      ).rejects.toMatchObject({ code: 'CLI_LOCAL_PROVIDER_NOT_FOUND' });
+      await expect(
+        makeSvc({ type: 'LM_STUDIO' }, { ...agentRow, type: 'GEMINI_CLI' }).svc.patch(
+          'local',
+          agentRow.id,
+          { authMode: 'local_provider', localProviderId: PROVIDER_ID, localModelId: 'm' },
+          {},
+        ),
+      ).rejects.toMatchObject({ code: 'CLI_LOCAL_PROVIDER_UNSUPPORTED' });
+    });
+
+    it('смена только модели проверяется против уже сохранённого провайдера', async () => {
+      const { svc, prisma } = makeSvc(
+        { type: 'OLLAMA' },
+        {
+          ...agentRow,
+          authMode: 'local_provider',
+          localProviderId: PROVIDER_ID,
+          localModelId: 'a',
+        },
+      );
+      const view = await svc.patch('local', agentRow.id, { localModelId: 'b' }, {});
+      expect(view.localModelId).toBe('b');
+      expect(prisma.aiProvider.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: PROVIDER_ID, tenantId: 'local' } }),
+      );
+    });
   });
 });
