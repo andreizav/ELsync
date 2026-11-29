@@ -8,6 +8,7 @@ import { DatabaseModule } from '../database/database.module.js';
 import { DevicesModule } from '../devices/devices.module.js';
 import { ElementsModule } from '../elements/elements.module.js';
 import { EngineModule } from '../engine/engine.module.js';
+import { GoogleIntegrationModule } from '../integrations/google/google.module.js';
 import { MemoryModule } from '../memory/memory.module.js';
 import { ProvidersModule } from '../providers/providers.module.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
@@ -37,6 +38,7 @@ import { HealthModule } from './health.module.js';
     RoutinesModule,
     EngineModule,
     AlertsModule,
+    GoogleIntegrationModule,
     TriggersModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ElsyncExceptionFilter }],

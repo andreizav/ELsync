@@ -5,33 +5,11 @@ import type { NodeInput } from '@elsync/shared';
 import { FsRootsService } from '../../../devices/fs-roots.service.js';
 import { sha256Hex } from '../../../triggers/dedup.service.js';
 import type { ElementContext, ReceiverHandler } from '../../element-handler.js';
+import { applyNameTemplate, readStreamToBuffer, sanitizeFileName } from '../../file-helpers.js';
 
 export interface LocalFolderReceiverConfig {
   path: string;
   nameTemplate?: string;
-}
-
-async function readStreamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks);
-}
-
-function sanitizeFileName(raw: string): string {
-  const base = path.basename(raw).replace(/[\0/\\]/g, '_');
-  if (base === '' || base === '.' || base === '..') return `item-${randomUUID()}`;
-  return base;
-}
-
-function applyNameTemplate(origName: string, template: string | undefined): string {
-  const clean = sanitizeFileName(origName);
-  if (!template) return clean;
-  const ext = path.extname(clean);
-  const name = ext.length > 0 ? clean.slice(0, -ext.length) : clean;
-  const rendered = template.replaceAll('{name}', name).replaceAll('{ext}', ext);
-  return sanitizeFileName(rendered);
 }
 
 export function createLocalFolderReceiverHandler(fsRoots: FsRootsService): ReceiverHandler {
