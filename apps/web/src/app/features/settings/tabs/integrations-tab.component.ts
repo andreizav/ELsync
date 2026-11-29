@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import type { GoogleAccountView } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
-import { apiErrorMessage } from '../settings-errors';
+import { apiErrorMessage } from '../../../core/api-error';
 
 /**
  * Интеграции Google (§13.5): аккаунты, скоупы, подключение (OAuth loopback) и дозапрос

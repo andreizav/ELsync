@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { RouterTestingHarness } from '@angular/router/testing';
-import type { RealtimeEnvelope } from '@elsync/shared';
+import type { RealtimeEnvelope, RunStepView, RunView } from '@elsync/shared';
 import { RealtimeService } from '../../core/realtime.service';
 import {
   CATALOG,
@@ -96,5 +96,57 @@ describe('RoutineWorkspaceComponent: прогресс из realtime', () => {
     socket.serverEmit('run.progress', { ...progressEnvelope(5), data: { itemsTotal: -1 } });
     socket.serverEmit('run.progress', progressEnvelope(6));
     await vi.waitFor(() => expect(received).toEqual([6]));
+  });
+});
+
+describe('RoutineWorkspaceComponent: step_confirm', () => {
+  const STEP_ID = '01937a5e-0010-7000-8000-000000000010';
+  const run = {
+    id: RUN_ID,
+    status: 'AWAITING_CONFIRM',
+    itemsTotal: 5,
+    itemsDone: 0,
+    itemsFailed: 0,
+  } as RunView;
+  const step = {
+    id: STEP_ID,
+    runId: RUN_ID,
+    nodeId: NODE_BW,
+    itemLabel: 'photo-1.jpg',
+    status: 'AWAITING_CONFIRM',
+  } as RunStepView;
+
+  it('показывает карточку ожидающего шага и отправляет решение', async () => {
+    const confirm = vi.fn(() => Promise.resolve({ ...run, status: 'QUEUED' } as RunView));
+    TestBed.configureTestingModule({
+      providers: provideWebTest({
+        routes: [{ path: 'routines/:id', component: RoutineWorkspaceComponent }],
+        api: {
+          getRoutine: () => Promise.resolve(ROUTINE_DETAIL),
+          listElements: () => Promise.resolve(CATALOG),
+          listRuns: () => Promise.resolve([run]),
+          listRunSteps: () => Promise.resolve([step]),
+          confirmRunStep: confirm,
+        },
+      }),
+    });
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(`/routines/${ROUTINE_ID}`, RoutineWorkspaceComponent);
+    const root = harness.routeNativeElement as HTMLElement;
+
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      const card = root.querySelector('[data-testid="step-confirm-card"]');
+      expect(card?.textContent).toContain('photo-1.jpg');
+      expect(card?.textContent).toContain('Ч/б (sharp)');
+    });
+    expect(root.querySelector('[data-testid="run-cancel"]')).not.toBeNull();
+
+    (root.querySelector('[data-testid="step-confirm-continue"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(root.querySelector('[data-testid="step-confirm-card"]')).toBeNull();
+    });
+    expect(confirm).toHaveBeenCalledWith(RUN_ID, STEP_ID, 'continue');
   });
 });

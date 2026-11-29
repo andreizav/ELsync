@@ -347,7 +347,7 @@ QUEUED → RUNNING → (AWAITING_CONFIRM ⇄ RUNNING)* → SUCCEEDED | PARTIAL |
 8. Итог: все items успешны → `SUCCEEDED`; часть упала и пропущена (`skip_step`) → `PARTIAL`; неустранимая ошибка конфигурации → `FAILED`.
 
 ### 4.3 step_confirm
-Перед каждым шагом (для первого item — каждого узла; далее — по настройке `confirmScope: 'first_item' | 'every_item'`, default `first_item`) шаг переходит в `AWAITING_CONFIRM`, публикуется `run.step.awaiting_confirm`; продолжение — `POST /runs/:id/steps/:stepId/confirm {decision: 'continue'|'skip'|'abort'}`.
+Перед каждым шагом (для первого item — каждого узла; далее — по настройке `confirmScope: 'first_item' | 'every_item'`, default `first_item`) шаг переходит в `AWAITING_CONFIRM`, публикуется `run.step.awaiting_confirm`; продолжение — `POST /runs/:id/steps/:stepId/confirm {decision: 'continue'|'skip'|'abort'}`. В `first_item` узел подтверждается один раз за запуск (`continue` по любому его шагу открывает узел для остальных items); пока подтверждения узла ждёт один item, остальные items ждут на этом узле без собственной карточки. UI: карточка подтверждения в рабочей области рутины.
 
 ### 4.4 Alert & Resume
 - Исключение в шаге после `maxAttempts` (default 3, экспоненциальный backoff 2/8/30 с) → `RunStep.FAILED`, `Run.PAUSED_ALERT`, создаётся `Alert` со ссылкой на снапшот входа. Остальные items, не зависящие от упавшего шага, продолжают обрабатываться; запуск остаётся в `PAUSED_ALERT`, пока есть открытые алерты.
@@ -508,6 +508,7 @@ model Run {
   origin Json                               // OriginContext без runId-рекурсии
   itemsTotal Int? ; itemsDone Int @default(0) ; itemsFailed Int @default(0) ; itemsSkipped Int @default(0)
   reprocess Boolean @default(false)
+  enumeratedAt DateTime?                 // источники перечислены полностью; null → при восстановлении перечисление идемпотентно досоздаёт items
   queuedAt DateTime @default(now()) ; startedAt DateTime? ; finishedAt DateTime? ; error Json?
   @@index([routineId, queuedAt])
 }
@@ -1230,3 +1231,13 @@ Push локальных публикаций в GitHub — не выполняе
 2. Доступ к UI: локально `127.0.0.1` + удалённо через Tailscale (`tailscale serve`); SSH-туннель — резерв.
 3. Авто-пуш публикаций рутин в GitHub: нет, выключен по умолчанию (только локальный merge в `main`).
 4. Claude CLI на сервере: поддерживаются оба режима — `subscription_login` (том `claude-home`) и `api_key` (зашифрованный `Secret`), переключение в Настройках (`CliAgent.authMode`).
+
+---
+
+## 18. Бэклог Фазы 2 (по итогам ревью Фазы 1, 2026-11-29)
+
+**Принятое решение:** запуск в `PAUSED_ALERT` (как и `RUNNING`/`AWAITING_CONFIRM`) продолжает занимать слот `routine.concurrency` (`RunsQueueService`), пока алерт не разрешён (`retry | skip_step | abort_run`). Оставлено как есть: следующий запуск рутины не обгоняет упавший.
+
+- [ ] **Журнал шагов в UI** — просмотр по запуску: items → шаги, статусы, длительности, снапшоты входа/выхода и ошибки упавшего шага (данные уже есть в БД, нужен REST + экран/панель запуска).
+- [ ] **Отставание ветки DEMO от `main` + похожий опыт из Qdrant** — индикатор «ветка отстаёт на N коммитов» у агентской задачи/worktree (с подсказкой rebase перед гейтами) и блок похожих рутин/решений из `elsync_experience_v1` в мастере рутины и «+ Добавить элемент».
+- [ ] **Ручной прогон Сценария 1 на реальных сервисах** — по чек-листу `docs/checklists/t10-scenario1-manual.md` (реальный Claude CLI и Google Drive, включая проверку `drive.file` на существующей папке — §17, риск 1); результат зафиксировать в чек-листе.

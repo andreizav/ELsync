@@ -94,8 +94,17 @@
     "INSPECTOR_STATUS": "Статус",
     "INSPECTOR_CONTEXT_MODE": "Контекст",
     "INSPECTOR_CONFIG": "Конфигурация",
-    "INSPECTOR_T10_HINT": "Редактирование формы configSchema, чат элемента и кнопка Done появятся в T10.",
-    "READONLY_NOTICE": "Опубликованная рутина открыта только для чтения."
+    "READONLY_NOTICE": "Опубликованная рутина открыта только для чтения.",
+    "RUN_CANCEL": "Остановить",
+    "CONFIRM_TITLE": "Подтвердите шаг",
+    "CONFIRM_STEP": "«{{node}}» для «{{item}}»",
+    "CONFIRM_CONTINUE": "Продолжить",
+    "CONFIRM_SKIP": "Пропустить",
+    "CONFIRM_ABORT": "Прервать запуск",
+    "CONFIG_SAVE": "Сохранить настройки",
+    "CONFIG_SAVED": "Настройки узла сохранены",
+    "CONFIG_INVALID": "Некорректное значение",
+    "CONFIG_READONLY_HINT": "Настройки меняются в черновике; у DEMO-рутины — через чат узла."
   },
   "DIALOGS": {
     "CANCEL": "Отмена",

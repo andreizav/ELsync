@@ -2,9 +2,10 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
-import { TranslatePipe } from '@ngx-translate/core';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { ShellStoreService } from '../core/shell-store.service';
+import { apiErrorMessage } from '../core/api-error';
 
 export interface RenameRoutineDialogData {
   id: string;
@@ -60,6 +61,7 @@ export class RenameRoutineDialogComponent {
   readonly data = inject<RenameRoutineDialogData>(MAT_DIALOG_DATA);
   private readonly api = inject(ApiService);
   private readonly store = inject(ShellStoreService);
+  private readonly translate = inject(TranslateService);
 
   name = this.data.name;
   readonly submitting = signal(false);
@@ -78,7 +80,7 @@ export class RenameRoutineDialogComponent {
       }
       this.dialogRef.close(true);
     } catch (error) {
-      this.errorText.set(error instanceof Error ? error.message : 'Error');
+      this.errorText.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
     } finally {
       this.submitting.set(false);
     }

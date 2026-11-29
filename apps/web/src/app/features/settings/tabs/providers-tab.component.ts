@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import type { AiProvider, ProviderType } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
-import { apiErrorMessage } from '../settings-errors';
+import { apiErrorMessage } from '../../../core/api-error';
 
 const PROVIDER_TYPES: readonly ProviderType[] = ['ANTHROPIC', 'GEMINI', 'OLLAMA', 'OPENAI_COMPAT'];
 

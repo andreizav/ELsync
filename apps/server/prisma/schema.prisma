@@ -580,6 +580,8 @@ model Run {
   itemsFailed      Int         @default(0) @map("items_failed")
   itemsSkipped     Int         @default(0) @map("items_skipped")
   reprocess        Boolean     @default(false)
+  /// Источники полностью перечислены (items созданы); null — перечисление не начато или оборвано рестартом
+  enumeratedAt     DateTime?   @map("enumerated_at")
   queuedAt         DateTime    @default(now()) @map("queued_at")
   startedAt        DateTime?   @map("started_at")
   finishedAt       DateTime?   @map("finished_at")

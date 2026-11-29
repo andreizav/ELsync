@@ -14,6 +14,7 @@ import { ApiService } from '../../core/api.service';
 import { RealtimeService } from '../../core/realtime.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { VoiceButtonComponent } from '../../shared/voice-button/voice-button.component';
+import { apiErrorMessage } from '../../core/api-error';
 
 type AlertFilter = 'ALL' | Alert['status'];
 
@@ -231,7 +232,7 @@ export class AlertsPageComponent {
       this.alerts.set(list);
     } catch (error) {
       this.store.notify(
-        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
         'error',
       );
     }
@@ -245,7 +246,7 @@ export class AlertsPageComponent {
       await this.store.refreshOpenAlerts();
     } catch (error) {
       this.store.notify(
-        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
         'error',
       );
     } finally {
@@ -263,7 +264,7 @@ export class AlertsPageComponent {
       this.setReplyDraft(alertId, '');
     } catch (error) {
       this.store.notify(
-        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
         'error',
       );
     } finally {

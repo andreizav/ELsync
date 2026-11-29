@@ -29,6 +29,7 @@ import { DialogsService } from '../../dialogs/dialogs.service';
 import { VoiceButtonComponent } from '../../shared/voice-button/voice-button.component';
 import { AgentJobSession } from '../agent-job/agent-job.session';
 import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.component';
+import { apiErrorMessage } from '../../core/api-error';
 
 export interface ChatTargetOption {
   key: string;
@@ -413,7 +414,7 @@ export class ChatPanelComponent {
       } catch (error) {
         this.mode.set(active.mode);
         this.store.notify(
-          error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+          apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
           'error',
         );
       }
@@ -440,7 +441,7 @@ export class ChatPanelComponent {
         this.threadUpdated.emit(updated);
       } catch (error) {
         this.store.notify(
-          error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+          apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
           'error',
         );
       }
@@ -508,7 +509,7 @@ export class ChatPanelComponent {
       this.inputMode = 'text';
     } catch (error) {
       this.store.notify(
-        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
         'error',
       );
     } finally {

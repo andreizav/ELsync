@@ -4,7 +4,7 @@ import type { SettingDefinition, SettingValueView } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { I18nService } from '../../../core/i18n.service';
-import { apiErrorMessage } from '../settings-errors';
+import { apiErrorMessage } from '../../../core/api-error';
 
 interface Row {
   definition: SettingDefinition;
