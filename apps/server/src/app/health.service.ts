@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import type { HealthComponents, HealthResponse } from '@elsync/shared';
 import { PrismaService } from '../database/prisma.service.js';
 import { MemoryService } from '../memory/memory.service.js';
+import { RedisService } from '../redis/redis.service.js';
 
 // src/app → dist/app: в обоих случаях package.json сервера на два уровня выше.
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
@@ -19,6 +20,7 @@ export class HealthService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
     private readonly memory: MemoryService,
   ) {}
 
@@ -27,11 +29,12 @@ export class HealthService {
    * (healthcheck контейнера не должен перезапускать сервер из-за упавшего Qdrant).
    */
   async check(): Promise<HealthResponse> {
-    const [db, qdrant] = await Promise.all([
+    const [db, redis, qdrant] = await Promise.all([
       this.prisma.health(HEALTH_CHECK_TIMEOUT_MS),
+      this.redis.health(HEALTH_CHECK_TIMEOUT_MS),
       this.memory.health(HEALTH_CHECK_TIMEOUT_MS),
     ]);
-    const components: HealthComponents = { db, qdrant };
+    const components: HealthComponents = { db, redis, qdrant };
     const allOk = Object.values(components).every((component) => component?.status === 'ok');
     return {
       status: allOk ? 'ok' : 'degraded',

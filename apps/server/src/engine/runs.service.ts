@@ -1,0 +1,324 @@
+import { randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import {
+  OriginContextSchema,
+  type ConfirmStepDecision,
+  type CreateRunRequest,
+  type ErrorBody,
+  type OriginContext,
+  type RunStepView,
+  type RunStepsQuery,
+  type RunView,
+  type RunsQuery,
+} from '@elsync/shared';
+import type { RequestOrigin } from '../auth/auth.types.js';
+import { AuditService, type AuditActor } from '../audit/audit.service.js';
+import { ElsyncError } from '../common/elsync-error.js';
+import { PrismaService } from '../database/prisma.service.js';
+import { LOCAL_SERVER_DEVICE_ID } from '../database/seed-database.js';
+import { Prisma, type Run as RunRow } from '../generated/prisma/client.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
+import { RunExecutorService } from './run-executor.service.js';
+import { RunsQueueService, computeRunPriority } from './runs-queue.service.js';
+
+@Injectable()
+export class RunsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly queue: RunsQueueService,
+    private readonly executor: RunExecutorService,
+    private readonly audit: AuditService,
+    private readonly realtime: RealtimeService,
+  ) {}
+
+  async startManualRun(
+    origin: RequestOrigin,
+    routineId: string,
+    body: CreateRunRequest,
+  ): Promise<RunView> {
+    const { tenantId, userId } = origin;
+    const routine = await this.prisma.routine.findFirst({ where: { id: routineId, tenantId } });
+    if (!routine) {
+      throw new ElsyncError(
+        'ROUTINE_NOT_FOUND',
+        'Рутина не найдена',
+        { routineId },
+        { status: 404 },
+      );
+    }
+    if (routine.status === 'ARCHIVED') {
+      throw new ElsyncError(
+        'ROUTINE_ARCHIVED_CONFLICT',
+        'Архивную рутину нельзя запустить',
+        { routineId },
+        { status: 409 },
+      );
+    }
+
+    const target = routine.status === 'DEMO' ? 'PREVIEW' : (body.target ?? 'MAIN');
+    const versionId =
+      target === 'PREVIEW'
+        ? (routine.draftVersionId ?? routine.publishedVersionId)
+        : (routine.publishedVersionId ?? routine.draftVersionId);
+    if (!versionId) {
+      throw new ElsyncError(
+        'ROUTINE_VERSION_NOT_FOUND',
+        'У рутины нет версии графа',
+        { routineId },
+        { status: 400 },
+      );
+    }
+
+    const runId = randomUUID();
+    const runOrigin: OriginContext = {
+      tenantId,
+      namespace: `routine:${routineId}`,
+      runId,
+      sourceType: 'manual',
+      triggeredAt: new Date().toISOString(),
+      deviceId: origin.deviceId ?? LOCAL_SERVER_DEVICE_ID,
+      ...(origin.accountId !== undefined && { accountId: origin.accountId }),
+      userId,
+    };
+
+    const row = await this.prisma.run.create({
+      data: {
+        id: runId,
+        tenantId,
+        routineId,
+        routineVersionId: versionId,
+        status: 'QUEUED',
+        target,
+        triggerType: 'MANUAL',
+        priority: computeRunPriority('MANUAL', routine.priority),
+        origin: runOrigin as unknown as Prisma.InputJsonValue,
+        reprocess: body.reprocess,
+      },
+    });
+
+    await this.audit.record({
+      tenantId,
+      actor: { userId },
+      action: 'run.create',
+      target: `run:${runId}`,
+      details: { routineId, target, triggerType: 'MANUAL' },
+    });
+
+    this.realtime.publish(
+      tenantId,
+      'run.queued',
+      { runId, routineId, status: 'QUEUED', target },
+      { routineId, runId },
+    );
+
+    await this.queue.dispatchRoutine(tenantId, routineId);
+    const fresh = await this.prisma.run.findUnique({ where: { id: runId } });
+    return toRunView(fresh ?? row);
+  }
+
+  async list(tenantId: string, query: RunsQuery): Promise<RunView[]> {
+    const rows = await this.prisma.run.findMany({
+      where: {
+        tenantId,
+        ...(query.routineId !== undefined && { routineId: query.routineId }),
+        ...(query.status !== undefined && { status: query.status }),
+      },
+      orderBy: { queuedAt: 'desc' },
+      take: query.limit,
+    });
+    return rows.map(toRunView);
+  }
+
+  async getById(tenantId: string, runId: string): Promise<RunView> {
+    const row = await this.prisma.run.findFirst({ where: { id: runId, tenantId } });
+    if (!row) {
+      throw new ElsyncError('RUN_NOT_FOUND', 'Запуск не найден', { runId }, { status: 404 });
+    }
+    return toRunView(row);
+  }
+
+  async listSteps(tenantId: string, runId: string, query: RunStepsQuery): Promise<RunStepView[]> {
+    const run = await this.prisma.run.findFirst({
+      where: { id: runId, tenantId },
+      select: { id: true },
+    });
+    if (!run) {
+      throw new ElsyncError('RUN_NOT_FOUND', 'Запуск не найден', { runId }, { status: 404 });
+    }
+    const rows = await this.prisma.runStep.findMany({
+      where: {
+        runId,
+        tenantId,
+        ...(query.status !== undefined && { status: query.status }),
+      },
+      include: { runItem: { select: { itemKey: true, label: true } } },
+      orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
+      skip: query.offset,
+      take: query.limit,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      runId: row.runId,
+      runItemId: row.runItemId,
+      itemKey: row.runItem.itemKey,
+      itemLabel: row.runItem.label,
+      nodeId: row.nodeKey,
+      status: row.status,
+      attempt: row.attempt,
+      inputSnapshotId: row.inputSnapshotId,
+      outputSnapshotId: row.outputSnapshotId,
+      error: row.error ? (row.error as ErrorBody) : null,
+      startedAt: row.startedAt ? row.startedAt.toISOString() : null,
+      finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
+      durationMs: row.durationMs,
+    }));
+  }
+
+  async cancel(tenantId: string, runId: string, actor: AuditActor): Promise<RunView> {
+    const row = await this.prisma.run.findFirst({ where: { id: runId, tenantId } });
+    if (!row) {
+      throw new ElsyncError('RUN_NOT_FOUND', 'Запуск не найден', { runId }, { status: 404 });
+    }
+    if (
+      row.status === 'SUCCEEDED' ||
+      row.status === 'PARTIAL' ||
+      row.status === 'FAILED' ||
+      row.status === 'ABORTED'
+    ) {
+      return toRunView(row);
+    }
+
+    this.executor.abortActiveRun(runId);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.runStep.updateMany({
+        where: { runId, tenantId, status: { in: ['PENDING', 'RUNNING', 'AWAITING_CONFIRM'] } },
+        data: { status: 'SKIPPED', finishedAt: new Date() },
+      });
+      await tx.runItem.updateMany({
+        where: { runId, tenantId, status: { in: ['PENDING', 'RUNNING', 'AWAITING_CONFIRM'] } },
+        data: { status: 'SKIPPED' },
+      });
+      await tx.alert.updateMany({
+        where: { runId, tenantId, status: 'OPEN' },
+        data: { status: 'RESOLVED', resolvedAt: new Date() },
+      });
+      const r = await tx.run.update({
+        where: { id: runId },
+        data: { status: 'ABORTED', finishedAt: new Date() },
+      });
+      await this.audit.record(
+        {
+          tenantId,
+          actor,
+          action: 'run.cancel',
+          target: `run:${runId}`,
+          details: {},
+        },
+        tx,
+      );
+      return r;
+    });
+
+    this.realtime.publish(
+      tenantId,
+      'run.finished',
+      { runId, routineId: updated.routineId, status: 'ABORTED', target: updated.target },
+      { routineId: updated.routineId, runId },
+    );
+    await this.queue.dispatchRoutine(tenantId, updated.routineId);
+    return toRunView(updated);
+  }
+
+  async confirmStep(
+    tenantId: string,
+    runId: string,
+    stepId: string,
+    decision: ConfirmStepDecision,
+    actor: AuditActor,
+  ): Promise<RunView> {
+    const step = await this.prisma.runStep.findFirst({
+      where: { id: stepId, runId, tenantId },
+    });
+    if (!step) {
+      throw new ElsyncError(
+        'RUN_STEP_NOT_FOUND',
+        'Шаг запуска не найден',
+        { runId, stepId },
+        { status: 404 },
+      );
+    }
+    if (step.status !== 'AWAITING_CONFIRM') {
+      throw new ElsyncError(
+        'RUN_STEP_NOT_AWAITING_CONFIRM_CONFLICT',
+        `Шаг не ожидает подтверждения (статус ${step.status})`,
+        { stepId, status: step.status },
+        { status: 409 },
+      );
+    }
+
+    if (decision === 'abort') {
+      return this.cancel(tenantId, runId, actor);
+    }
+
+    const updatedRun = await this.prisma.$transaction(async (tx) => {
+      if (decision === 'skip') {
+        await tx.runStep.update({
+          where: { id: stepId },
+          data: { status: 'SKIPPED', finishedAt: new Date() },
+        });
+      } else {
+        await tx.runStep.update({
+          where: { id: stepId },
+          data: { status: 'PENDING' },
+        });
+      }
+      await tx.runItem.update({
+        where: { id: step.runItemId },
+        data: { status: 'PENDING' },
+      });
+      await this.audit.record(
+        {
+          tenantId,
+          actor,
+          action: 'run.step.confirm',
+          target: `step:${stepId}`,
+          details: { runId, decision },
+        },
+        tx,
+      );
+      return tx.run.update({
+        where: { id: runId },
+        data: { status: 'QUEUED' },
+      });
+    });
+
+    await this.queue.dispatchRoutine(tenantId, updatedRun.routineId);
+    return toRunView(updatedRun);
+  }
+}
+
+export function toRunView(row: RunRow): RunView {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    routineId: row.routineId,
+    routineVersionId: row.routineVersionId,
+    status: row.status,
+    target: row.target,
+    previewJobId: row.previewJobId,
+    triggerType: row.triggerType,
+    triggerId: row.triggerId,
+    priority: row.priority,
+    origin: OriginContextSchema.parse(row.origin),
+    itemsTotal: row.itemsTotal,
+    itemsDone: row.itemsDone,
+    itemsFailed: row.itemsFailed,
+    itemsSkipped: row.itemsSkipped,
+    reprocess: row.reprocess,
+    queuedAt: row.queuedAt.toISOString(),
+    startedAt: row.startedAt ? row.startedAt.toISOString() : null,
+    finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
+    error: row.error ? (row.error as ErrorBody) : null,
+  };
+}

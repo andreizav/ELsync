@@ -11,6 +11,7 @@ declare module 'vitest' {
     seedOutput: string;
     qdrantUrl: string;
     qdrantApiKey: string;
+    redisUrl: string;
   }
 }
 
@@ -22,6 +23,12 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const adminUrl = requireTestEnv('ELSYNC_TEST_DATABASE_URL');
   const qdrantUrl = requireTestEnv('ELSYNC_TEST_QDRANT_URL');
   const qdrantApiKey = process.env['ELSYNC_TEST_QDRANT_API_KEY']?.trim() ?? '';
+  const redisPassword = process.env['REDIS_PASSWORD']?.trim();
+  const redisUrl =
+    process.env['ELSYNC_TEST_REDIS_URL']?.trim() ||
+    (redisPassword
+      ? `redis://:${encodeURIComponent(redisPassword)}@127.0.0.1:${process.env['REDIS_PORT']?.trim() || '16379'}`
+      : '');
 
   const dbName = `elsync_it_${Date.now()}_${randomBytes(3).toString('hex')}`;
   const databaseUrl = new URL(adminUrl);
@@ -49,6 +56,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     project.provide('seedOutput', seedOutput);
     project.provide('qdrantUrl', qdrantUrl);
     project.provide('qdrantApiKey', qdrantApiKey);
+    project.provide('redisUrl', redisUrl);
   } catch (error) {
     await teardown();
     throw error;

@@ -157,6 +157,23 @@ export const ElementInvokeResponseSchema = z.strictObject({
 });
 export type ElementInvokeResponse = z.infer<typeof ElementInvokeResponseSchema>;
 
+export const ElementCatalogOriginSchema = z.enum(['BUILTIN', 'GENERATED']);
+export type ElementCatalogOrigin = z.infer<typeof ElementCatalogOriginSchema>;
+
+/** Элемент каталога в ответе `GET /elements` и `GET /elements/:key/versions/:version`. */
+export const ElementCatalogItemSchema = z.strictObject({
+  manifest: ElementManifestSchema,
+  status: LifecycleStatusSchema,
+  origin: ElementCatalogOriginSchema,
+});
+export type ElementCatalogItem = z.infer<typeof ElementCatalogItemSchema>;
+
+export const ElementsQuerySchema = z.strictObject({
+  kind: ElementKindSchema.optional(),
+  status: LifecycleStatusSchema.optional(),
+});
+export type ElementsQuery = z.infer<typeof ElementsQuerySchema>;
+
 function hasDuplicates(kinds: readonly PayloadKind[]): boolean {
   return new Set(kinds).size !== kinds.length;
 }

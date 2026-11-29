@@ -5,11 +5,16 @@ import { ErrorResponseSchema, HealthResponseSchema, type ComponentHealth } from 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../database/prisma.service.js';
 import { MemoryService, QDRANT_CLIENT } from '../memory/memory.service.js';
+import { RedisService } from '../redis/redis.service.js';
 import { AppModule } from './app.module.js';
 import { configureApp } from './configure-app.js';
 
-/** Реальные БД/Qdrant здесь не нужны: проверяется сборка ответа из компонентов. */
+/** Реальные БД/Redis/Qdrant здесь не нужны: проверяется сборка ответа из компонентов. */
 const db = { health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>() };
+const redis = {
+  isConfigured: false,
+  health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>(),
+};
 const memory = { health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>() };
 
 describe('GET /api/v1/health', () => {
@@ -22,6 +27,8 @@ describe('GET /api/v1/health', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(db)
+      .overrideProvider(RedisService)
+      .useValue(redis)
       .overrideProvider(MemoryService)
       .useValue(memory)
       .overrideProvider(QDRANT_CLIENT)
@@ -34,6 +41,7 @@ describe('GET /api/v1/health', () => {
 
   beforeEach(() => {
     db.health.mockResolvedValue({ status: 'ok' });
+    redis.health.mockResolvedValue({ status: 'ok' });
     memory.health.mockResolvedValue({ status: 'ok' });
   });
 
@@ -47,7 +55,7 @@ describe('GET /api/v1/health', () => {
     return { status: res.status, body: HealthResponseSchema.parse(await res.json()) };
   }
 
-  it('отвечает 200 и телом по контракту HealthResponse с db и qdrant', async () => {
+  it('отвечает 200 и телом по контракту HealthResponse с db, redis и qdrant', async () => {
     const { status, body } = await getHealth();
     expect(status).toBe(200);
     expect(body).toEqual({
@@ -55,7 +63,7 @@ describe('GET /api/v1/health', () => {
       version: '0.1.0',
       gitCommit: '2ba2828',
       publishing: false,
-      components: { db: { status: 'ok' }, qdrant: { status: 'ok' } },
+      components: { db: { status: 'ok' }, redis: { status: 'ok' }, qdrant: { status: 'ok' } },
     });
     expect(db.health).toHaveBeenCalledWith(expect.any(Number));
   });

@@ -38,3 +38,19 @@ export const AlertSchema = z.strictObject({
   channels: z.array(AlertChannelSchema).min(1),
 });
 export type Alert = z.infer<typeof AlertSchema>;
+
+export const AlertsQuerySchema = z.strictObject({
+  status: AlertStatusSchema.optional(),
+});
+export type AlertsQuery = z.infer<typeof AlertsQuerySchema>;
+
+export const AlertActionRequestSchema = z.strictObject({
+  action: AlertActionSchema,
+  patchConfig: z.record(z.string(), z.unknown()).optional(),
+});
+export type AlertActionRequest = z.infer<typeof AlertActionRequestSchema>;
+
+export const AlertReplyRequestSchema = z.strictObject({
+  text: z.string().trim().min(1).max(4000),
+});
+export type AlertReplyRequest = z.infer<typeof AlertReplyRequestSchema>;

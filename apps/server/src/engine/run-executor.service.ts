@@ -1,0 +1,1080 @@
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  OriginContextSchema,
+  PipelineDataPayloadSchema,
+  RunProgressSchema,
+  type ErrorBody,
+  type NodeInput,
+  type OriginContext,
+  type PipelineDataPayload,
+  type RunProgress,
+  type RunStatus,
+} from '@elsync/shared';
+import { ElsyncError } from '../common/elsync-error.js';
+import { PrismaService } from '../database/prisma.service.js';
+import { ArtifactsService } from '../elements/artifacts.service.js';
+import type {
+  ElementContext,
+  LlmGateway,
+  ManipulatorHandler,
+  ReceiverHandler,
+  SourceHandler,
+} from '../elements/element-handler.js';
+import {
+  LLM_GATEWAY,
+  createScopedLlmGateway,
+  createScopedLogger,
+} from '../elements/element-invoker.service.js';
+import { ElementRegistry } from '../elements/element-registry.service.js';
+import { Prisma } from '../generated/prisma/client.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
+import { SecretsService } from '../secrets/secrets.service.js';
+
+const PROGRESS_THROTTLE_MS = 250;
+
+function parseRetryDelaysMs(): number[] {
+  const raw = process.env['ENGINE_RETRY_DELAYS_MS']?.trim();
+  if (raw) {
+    const parsed = raw
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    if (parsed.length > 0) return parsed;
+  }
+  return [2000, 8000, 30_000];
+}
+
+function toErrorBody(error: unknown): ErrorBody {
+  if (error instanceof ElsyncError) return error.toBody();
+  if (error instanceof Error) {
+    return { code: 'STEP_EXECUTION_FAILED', message: error.message || 'Ошибка выполнения шага' };
+  }
+  return { code: 'STEP_EXECUTION_FAILED', message: String(error) };
+}
+
+function extractItemLabel(payload: PipelineDataPayload): string {
+  const firstFile = payload.files?.[0];
+  if (firstFile) return firstFile.name;
+  if (typeof payload.data === 'string' && payload.data.length > 0) {
+    return payload.data.slice(0, 120);
+  }
+  return payload.itemKey.slice(0, 120);
+}
+
+/**
+ * Исполнитель запусков рутины (§4.2–4.4):
+ * - перечисление источника (`countHint`, `enumerate`) и дедупликация в рамках run;
+ * - параллелизм items (`ITEM_CONCURRENCY`, default 4) и топологический проход по DAG (fan-out);
+ * - `PayloadSnapshot` до/после шага, `contextMode = full_history`, `preserveIncomingKind`;
+ * - `step_confirm` (`AWAITING_CONFIRM`), ретраи, `PAUSED_ALERT` + `Alert`;
+ * - троттленный `run.progress` (250 мс) и финализация (`SUCCEEDED | PARTIAL | FAILED | ABORTED`).
+ */
+@Injectable()
+export class RunExecutorService {
+  private readonly logger = new Logger(RunExecutorService.name);
+  private readonly activeAbortControllers = new Map<string, AbortController>();
+  private readonly itemConcurrency = Math.max(1, Number(process.env['ITEM_CONCURRENCY'] ?? 4) || 4);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly registry: ElementRegistry,
+    private readonly secrets: SecretsService,
+    private readonly artifacts: ArtifactsService,
+    private readonly realtime: RealtimeService,
+    @Optional() @Inject(LLM_GATEWAY) private readonly llmDelegate?: LlmGateway,
+  ) {}
+
+  abortActiveRun(runId: string): void {
+    this.activeAbortControllers.get(runId)?.abort();
+  }
+
+  async execute(runId: string): Promise<void> {
+    const run = await this.prisma.run.findUnique({ where: { id: runId } });
+    if (!run) return;
+    if (
+      run.status === 'SUCCEEDED' ||
+      run.status === 'PARTIAL' ||
+      run.status === 'FAILED' ||
+      run.status === 'ABORTED'
+    ) {
+      return;
+    }
+
+    const routine = await this.prisma.routine.findFirst({
+      where: { id: run.routineId, tenantId: run.tenantId },
+    });
+    const version = await this.prisma.routineVersion.findFirst({
+      where: { id: run.routineVersionId, tenantId: run.tenantId },
+      include: {
+        nodeInstances: { include: { elementDefinition: true } },
+        edges: true,
+      },
+    });
+    if (!routine || !version) {
+      await this.failRunConfig(
+        run.tenantId,
+        run.id,
+        run.routineId,
+        run.target,
+        'Версия рутины не найдена',
+      );
+      return;
+    }
+
+    const ac = new AbortController();
+    this.activeAbortControllers.set(runId, ac);
+
+    try {
+      if (run.status === 'QUEUED') {
+        await this.prisma.run.update({
+          where: { id: runId },
+          data: { status: 'RUNNING', startedAt: run.startedAt ?? new Date() },
+        });
+        this.realtime.publish(
+          run.tenantId,
+          'run.started',
+          { runId, routineId: run.routineId, status: 'RUNNING', target: run.target },
+          { routineId: run.routineId, runId },
+        );
+      }
+
+      const origin = OriginContextSchema.parse(run.origin);
+      const nodeByKey = new Map(version.nodeInstances.map((n) => [n.nodeKey, n]));
+      const incomingByKey = new Map<string, string | null>();
+      const outgoingByKey = new Map<string, string[]>();
+      for (const n of version.nodeInstances) {
+        incomingByKey.set(n.nodeKey, null);
+        outgoingByKey.set(n.nodeKey, []);
+      }
+      for (const e of version.edges) {
+        incomingByKey.set(e.toNodeKey, e.fromNodeKey);
+        outgoingByKey.get(e.fromNodeKey)?.push(e.toNodeKey);
+      }
+      const topoKeys = topologicalSortKeys(
+        version.nodeInstances.map((n) => n.nodeKey),
+        outgoingByKey,
+      );
+
+      const existingItemsCount = await this.prisma.runItem.count({
+        where: { runId, tenantId: run.tenantId },
+      });
+
+      if (existingItemsCount === 0) {
+        await this.enumerateSources(
+          runId,
+          run.tenantId,
+          routine.id,
+          origin,
+          version.nodeInstances,
+          topoKeys,
+          incomingByKey,
+          outgoingByKey,
+          ac.signal,
+        );
+      }
+
+      const confirmScope = await this.loadConfirmScope(run.tenantId);
+
+      // Загружаем только незавершённые items (SUCCEEDED и SKIPPED при retry/recovery не трогаем)
+      const pendingItems = await this.prisma.runItem.findMany({
+        where: {
+          runId,
+          tenantId: run.tenantId,
+          status: { notIn: ['SUCCEEDED', 'SKIPPED'] },
+        },
+        orderBy: { id: 'asc' },
+      });
+
+      let lastProgressAt = 0;
+      const emitProgressThrottled = async (force = false): Promise<void> => {
+        const now = Date.now();
+        if (!force && now - lastProgressAt < PROGRESS_THROTTLE_MS) return;
+        lastProgressAt = now;
+        const progress = await this.computeAndSyncProgress(run.tenantId, runId);
+        this.realtime.publish(run.tenantId, 'run.progress', progress, {
+          routineId: run.routineId,
+          runId,
+        });
+      };
+
+      await runWithConcurrency(pendingItems, this.itemConcurrency, async (item) => {
+        if (ac.signal.aborted) return;
+        await this.executeItem({
+          tenantId: run.tenantId,
+          runId,
+          routineId: routine.id,
+          executionMode: routine.executionMode,
+          confirmScope,
+          origin,
+          item,
+          topoKeys,
+          nodeByKey,
+          incomingByKey,
+          signal: ac.signal,
+        });
+        await emitProgressThrottled(false);
+      });
+
+      await this.finalizePass(run.tenantId, runId, routine.id, run.target, ac.signal.aborted);
+    } finally {
+      this.activeAbortControllers.delete(runId);
+    }
+  }
+
+  private async enumerateSources(
+    runId: string,
+    tenantId: string,
+    routineId: string,
+    origin: OriginContext,
+    nodeInstances: Array<{
+      id: string;
+      nodeKey: string;
+      config: unknown;
+      contextMode: 'result_only' | 'full_history';
+      preserveIncomingKind: boolean;
+      elementDefinition: { key: string; version: string; kind: string };
+    }>,
+    topoKeys: string[],
+    incomingByKey: Map<string, string | null>,
+    outgoingByKey: Map<string, string[]>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const sourceNodes = nodeInstances.filter((n) => n.elementDefinition.kind === 'SOURCE');
+    const nodeByKey = new Map(nodeInstances.map((n) => [n.nodeKey, n]));
+
+    // countHint для «0 / 100» до старта
+    let totalHint: number | null = null;
+    for (const src of sourceNodes) {
+      const handler = this.registry.getHandler(
+        src.elementDefinition.key,
+        src.elementDefinition.version,
+      ) as SourceHandler | undefined;
+      if (!handler) {
+        throw new ElsyncError(
+          'ELEMENT_HANDLER_MISSING',
+          `Обработчик источника ${src.elementDefinition.key}@${src.elementDefinition.version} не найден`,
+        );
+      }
+      if (handler.countHint) {
+        const ctx = this.buildContext(tenantId, runId, routineId, src, origin, signal);
+        const hint = await handler.countHint(ctx);
+        if (hint !== undefined) totalHint = (totalHint ?? 0) + hint;
+      }
+    }
+
+    if (totalHint !== null) {
+      await this.prisma.run.update({ where: { id: runId }, data: { itemsTotal: totalHint } });
+      const initialProgress = await this.computeAndSyncProgress(tenantId, runId);
+      this.realtime.publish(tenantId, 'run.progress', initialProgress, { routineId, runId });
+    }
+
+    let enumerated = 0;
+    for (const src of sourceNodes) {
+      if (signal.aborted) break;
+      const handler = this.registry.getHandler(
+        src.elementDefinition.key,
+        src.elementDefinition.version,
+      ) as SourceHandler;
+      const ctx = this.buildContext(tenantId, runId, routineId, src, origin, signal);
+      const reachable = collectReachableDownstream(src.nodeKey, topoKeys, outgoingByKey);
+
+      for await (const rawPayload of handler.enumerate(ctx)) {
+        if (signal.aborted) break;
+        const payload = PipelineDataPayloadSchema.parse(rawPayload);
+        enumerated++;
+
+        await this.prisma.$transaction(async (tx) => {
+          const item = await tx.runItem.create({
+            data: {
+              tenantId,
+              runId,
+              itemKey: payload.itemKey,
+              label: extractItemLabel(payload),
+              status: reachable.length === 0 ? 'SUCCEEDED' : 'PENDING',
+            },
+          });
+          await tx.payloadSnapshot.upsert({
+            where: { id: payload.payloadId },
+            create: {
+              id: payload.payloadId,
+              tenantId,
+              runId,
+              payload: payload as unknown as Prisma.InputJsonValue,
+            },
+            update: {},
+          });
+          const now = new Date();
+          await tx.runStep.create({
+            data: {
+              tenantId,
+              runId,
+              runItemId: item.id,
+              nodeInstanceId: src.id,
+              nodeKey: src.nodeKey,
+              status: 'SUCCEEDED',
+              attempt: 1,
+              outputSnapshotId: payload.payloadId,
+              startedAt: now,
+              finishedAt: now,
+              durationMs: 0,
+            },
+          });
+          for (const targetKey of reachable) {
+            const targetNode = nodeByKey.get(targetKey);
+            if (!targetNode) continue;
+            const parentKey = incomingByKey.get(targetKey);
+            await tx.runStep.create({
+              data: {
+                tenantId,
+                runId,
+                runItemId: item.id,
+                nodeInstanceId: targetNode.id,
+                nodeKey: targetKey,
+                status: 'PENDING',
+                attempt: 0,
+                ...(parentKey === src.nodeKey && { inputSnapshotId: payload.payloadId }),
+              },
+            });
+          }
+        });
+      }
+    }
+
+    await this.prisma.run.update({ where: { id: runId }, data: { itemsTotal: enumerated } });
+    const progress = await this.computeAndSyncProgress(tenantId, runId);
+    this.realtime.publish(tenantId, 'run.progress', progress, { routineId, runId });
+  }
+
+  private async executeItem(params: {
+    tenantId: string;
+    runId: string;
+    routineId: string;
+    executionMode: 'auto' | 'step_confirm';
+    confirmScope: 'first_item' | 'every_item';
+    origin: OriginContext;
+    item: { id: string; itemKey: string; label: string; status: string };
+    topoKeys: string[];
+    nodeByKey: Map<
+      string,
+      {
+        id: string;
+        nodeKey: string;
+        config: unknown;
+        contextMode: 'result_only' | 'full_history';
+        preserveIncomingKind: boolean;
+        elementDefinition: {
+          key: string;
+          version: string;
+          kind: string;
+          inputKinds: string[];
+          outputKinds: string[];
+        };
+      }
+    >;
+    incomingByKey: Map<string, string | null>;
+    signal: AbortSignal;
+  }): Promise<void> {
+    const {
+      tenantId,
+      runId,
+      routineId,
+      executionMode,
+      confirmScope,
+      origin,
+      item,
+      topoKeys,
+      nodeByKey,
+      incomingByKey,
+      signal,
+    } = params;
+
+    const steps = await this.prisma.runStep.findMany({
+      where: { runId, runItemId: item.id, tenantId },
+    });
+    const stepByNodeKey = new Map(steps.map((s) => [s.nodeKey, s]));
+    const outputsByNodeKey = new Map<string, PipelineDataPayload>();
+    const skippedBranches = new Set<string>();
+
+    await this.prisma.runItem.update({
+      where: { id: item.id },
+      data: { status: 'RUNNING' },
+    });
+
+    for (const nodeKey of topoKeys) {
+      if (signal.aborted) return;
+      const step = stepByNodeKey.get(nodeKey);
+      if (!step) continue;
+
+      const node = nodeByKey.get(nodeKey);
+      if (!node) continue;
+      if (step.status === 'SUCCEEDED') {
+        if (step.outputSnapshotId) {
+          const snap = await this.prisma.payloadSnapshot.findFirst({
+            where: { id: step.outputSnapshotId, tenantId, runId },
+          });
+          if (snap) {
+            outputsByNodeKey.set(nodeKey, PipelineDataPayloadSchema.parse(snap.payload));
+          }
+        }
+        continue;
+      }
+
+      if (step.status === 'SKIPPED') {
+        skippedBranches.add(nodeKey);
+        continue;
+      }
+
+      const parentKey = incomingByKey.get(nodeKey) ?? null;
+      if (parentKey && skippedBranches.has(parentKey)) {
+        await this.prisma.runStep.update({
+          where: { id: step.id },
+          data: { status: 'SKIPPED', finishedAt: new Date() },
+        });
+        skippedBranches.add(nodeKey);
+        continue;
+      }
+
+      // Получаем входной payload (либо из сохранённого inputSnapshotId при retry/recovery, либо от родителя)
+      let inputPayload: PipelineDataPayload | undefined;
+      if (step.inputSnapshotId) {
+        const snap = await this.prisma.payloadSnapshot.findFirst({
+          where: { id: step.inputSnapshotId, tenantId, runId },
+        });
+        if (snap) inputPayload = PipelineDataPayloadSchema.parse(snap.payload);
+      }
+      if (!inputPayload && parentKey) {
+        inputPayload = outputsByNodeKey.get(parentKey);
+      }
+      if (!inputPayload) {
+        await this.prisma.runStep.update({
+          where: { id: step.id },
+          data: { status: 'SKIPPED', finishedAt: new Date() },
+        });
+        skippedBranches.add(nodeKey);
+        continue;
+      }
+
+      if (!step.inputSnapshotId) {
+        await this.prisma.payloadSnapshot.upsert({
+          where: { id: inputPayload.payloadId },
+          create: {
+            id: inputPayload.payloadId,
+            tenantId,
+            runId,
+            payload: inputPayload as unknown as Prisma.InputJsonValue,
+          },
+          update: {},
+        });
+        await this.prisma.runStep.update({
+          where: { id: step.id },
+          data: { inputSnapshotId: inputPayload.payloadId },
+        });
+      }
+
+      // step_confirm (§4.3)
+      if (executionMode === 'step_confirm') {
+        const needsConfirm = await this.shouldPauseForConfirm(
+          tenantId,
+          runId,
+          step.id,
+          nodeKey,
+          confirmScope,
+        );
+        if (needsConfirm) {
+          await this.prisma.runStep.update({
+            where: { id: step.id },
+            data: { status: 'AWAITING_CONFIRM', inputSnapshotId: inputPayload.payloadId },
+          });
+          await this.prisma.run.update({
+            where: { id: runId },
+            data: { status: 'AWAITING_CONFIRM' },
+          });
+          await this.prisma.runItem.update({
+            where: { id: item.id },
+            data: { status: 'AWAITING_CONFIRM' },
+          });
+          this.realtime.publish(
+            tenantId,
+            'run.step.updated',
+            {
+              runId,
+              stepId: step.id,
+              nodeId: nodeKey,
+              itemKey: item.itemKey,
+              status: 'AWAITING_CONFIRM',
+              attempt: step.attempt,
+            },
+            { runId },
+          );
+          this.realtime.publish(
+            tenantId,
+            'run.step.awaiting_confirm',
+            {
+              runId,
+              stepId: step.id,
+              nodeId: nodeKey,
+              itemLabel: item.label,
+              inputPreview: {
+                kind: inputPayload.kind,
+                data: inputPayload.data,
+                files: inputPayload.files?.map((f) => f.name),
+              },
+            },
+            { runId },
+          );
+          return;
+        }
+      }
+
+      // Собираем NodeInput (для contextMode = 'full_history' подгружаем всю цепочку lineage)
+      const nodeInput: NodeInput = { current: inputPayload };
+      if (node.contextMode === 'full_history' && inputPayload.lineage.length > 0) {
+        const snaps = await this.prisma.payloadSnapshot.findMany({
+          where: { tenantId, runId, id: { in: inputPayload.lineage } },
+        });
+        const snapMap = new Map(
+          snaps.map((s) => [s.id, PipelineDataPayloadSchema.parse(s.payload)]),
+        );
+        nodeInput.history = inputPayload.lineage
+          .map((pid) => snapMap.get(pid))
+          .filter((p): p is PipelineDataPayload => p !== undefined);
+      }
+
+      const ctx = this.buildContext(tenantId, runId, routineId, node, origin, signal);
+      const stepOutcome = await this.executeStepWithRetries({
+        tenantId,
+        runId,
+        routineId,
+        item,
+        stepId: step.id,
+        node,
+        nodeInput,
+        origin,
+        ctx,
+        signal,
+      });
+
+      if (!stepOutcome.ok) {
+        // Шаг упал после всех попыток → PAUSED_ALERT, остальные независимые items продолжают работу
+        return;
+      }
+
+      if (stepOutcome.output) {
+        outputsByNodeKey.set(nodeKey, stepOutcome.output);
+      }
+    }
+
+    // Проверяем финальный статус всех шагов этого item
+    const refreshedSteps = await this.prisma.runStep.findMany({
+      where: { runId, runItemId: item.id, tenantId },
+      select: { status: true },
+    });
+    const anyFailed = refreshedSteps.some((s) => s.status === 'FAILED');
+    const anyWaiting = refreshedSteps.some((s) => s.status === 'AWAITING_CONFIRM');
+    const anyPending = refreshedSteps.some((s) => s.status === 'PENDING' || s.status === 'RUNNING');
+    const anySkipped = refreshedSteps.some((s) => s.status === 'SKIPPED');
+
+    if (!anyFailed && !anyWaiting && !anyPending) {
+      await this.prisma.runItem.update({
+        where: { id: item.id },
+        data: { status: anySkipped ? 'SKIPPED' : 'SUCCEEDED' },
+      });
+    }
+  }
+
+  private async executeStepWithRetries(params: {
+    tenantId: string;
+    runId: string;
+    routineId: string;
+    item: { id: string; itemKey: string; label: string };
+    stepId: string;
+    node: {
+      id: string;
+      nodeKey: string;
+      preserveIncomingKind: boolean;
+      elementDefinition: {
+        key: string;
+        version: string;
+        kind: string;
+        inputKinds: string[];
+        outputKinds: string[];
+      };
+    };
+    nodeInput: NodeInput;
+    origin: OriginContext;
+    ctx: ElementContext;
+    signal: AbortSignal;
+  }): Promise<{ ok: boolean; output?: PipelineDataPayload }> {
+    const { tenantId, runId, routineId, item, stepId, node, nodeInput, origin, ctx, signal } =
+      params;
+    const delays = parseRetryDelaysMs();
+    const maxAttempts = Math.max(1, Number(process.env['ENGINE_MAX_ATTEMPTS'] ?? 3) || 3);
+    const startedAt = new Date();
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (signal.aborted) return { ok: false };
+
+      await this.prisma.runStep.update({
+        where: { id: stepId },
+        data: { status: 'RUNNING', attempt, startedAt },
+      });
+      this.realtime.publish(
+        tenantId,
+        'run.step.updated',
+        { runId, stepId, nodeId: node.nodeKey, itemKey: item.itemKey, status: 'RUNNING', attempt },
+        { runId },
+      );
+
+      try {
+        const handler = this.registry.getHandler(
+          node.elementDefinition.key,
+          node.elementDefinition.version,
+        );
+        if (!handler) {
+          throw new ElsyncError(
+            'ELEMENT_HANDLER_MISSING',
+            `Обработчик элемента ${node.elementDefinition.key}@${node.elementDefinition.version} не подключён`,
+          );
+        }
+
+        let outputPayload: PipelineDataPayload | undefined;
+        let outputSnapshotId: string | null = null;
+
+        if (node.elementDefinition.kind === 'MANIPULATOR') {
+          const raw = await (handler as ManipulatorHandler).process(nodeInput, ctx);
+          const list = Array.isArray(raw) ? raw : [raw];
+          if (list.length === 0) {
+            throw new ElsyncError('ELEMENT_OUTPUT_INVALID', 'Манипулятор не вернул payload');
+          }
+          const normalizedOutputs: PipelineDataPayload[] = [];
+          for (const candidate of list) {
+            const parsed = PipelineDataPayloadSchema.parse(candidate);
+            const expectedLineage = nodeInput.current.lineage.includes(nodeInput.current.payloadId)
+              ? parsed.lineage
+              : parsed.lineage.includes(nodeInput.current.payloadId)
+                ? parsed.lineage
+                : [...nodeInput.current.lineage, nodeInput.current.payloadId];
+            const enriched: PipelineDataPayload = {
+              ...parsed,
+              lineage: expectedLineage,
+            };
+            await this.prisma.payloadSnapshot.upsert({
+              where: { id: enriched.payloadId },
+              create: {
+                id: enriched.payloadId,
+                tenantId,
+                runId,
+                payload: enriched as unknown as Prisma.InputJsonValue,
+              },
+              update: {},
+            });
+            normalizedOutputs.push(enriched);
+          }
+          outputPayload = normalizedOutputs[0];
+          if (!outputPayload) {
+            throw new ElsyncError('ELEMENT_OUTPUT_INVALID', 'Манипулятор не вернул payload');
+          }
+          outputSnapshotId = outputPayload.payloadId;
+        } else if (node.elementDefinition.kind === 'RECEIVER') {
+          if (
+            node.preserveIncomingKind &&
+            !node.elementDefinition.inputKinds.includes(nodeInput.current.kind)
+          ) {
+            throw new ElsyncError(
+              'RECEIVER_KIND_MISMATCH',
+              `Приёмник ${node.elementDefinition.key} не поддерживает вид ${nodeInput.current.kind}`,
+            );
+          }
+          await (handler as ReceiverHandler).deliver(nodeInput, ctx);
+          outputSnapshotId = nodeInput.current.payloadId;
+        }
+
+        const finishedAt = new Date();
+        await this.prisma.runStep.update({
+          where: { id: stepId },
+          data: {
+            status: 'SUCCEEDED',
+            outputSnapshotId,
+            error: Prisma.DbNull,
+            finishedAt,
+            durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
+          },
+        });
+        this.realtime.publish(
+          tenantId,
+          'run.step.updated',
+          {
+            runId,
+            stepId,
+            nodeId: node.nodeKey,
+            itemKey: item.itemKey,
+            status: 'SUCCEEDED',
+            attempt,
+          },
+          { runId },
+        );
+        return { ok: true, output: outputPayload };
+      } catch (error) {
+        lastError = error;
+        if (attempt < maxAttempts && !signal.aborted) {
+          const delayMs = delays[attempt - 1] ?? delays[delays.length - 1] ?? 2000;
+          await sleepWithAbort(delayMs, signal);
+        }
+      }
+    }
+
+    // Все попытки исчерпаны → PAUSED_ALERT + Alert (§4.4)
+    const finishedAt = new Date();
+    const errorBody = toErrorBody(lastError);
+    const deviceLabel = origin.deviceId ?? '—';
+    const accountLabel = origin.accountId ?? '—';
+    const alertTitle = `Ошибка шага ${node.elementDefinition.key}`;
+    const alertMessage = `Устройство: ${deviceLabel} · Аккаунт: ${accountLabel} · Элемент: ${item.label} — ${errorBody.message}`;
+
+    const alertRow = await this.prisma.$transaction(async (tx) => {
+      await tx.runStep.update({
+        where: { id: stepId },
+        data: {
+          status: 'FAILED',
+          error: errorBody as unknown as Prisma.InputJsonValue,
+          finishedAt,
+          durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
+        },
+      });
+      await tx.runItem.update({
+        where: { id: item.id },
+        data: { status: 'FAILED' },
+      });
+      await tx.run.update({
+        where: { id: runId },
+        data: { status: 'PAUSED_ALERT' },
+      });
+      return tx.alert.create({
+        data: {
+          tenantId,
+          runId,
+          stepId,
+          routineId,
+          severity: 'error',
+          title: alertTitle,
+          message: alertMessage,
+          deviceId: origin.deviceId ?? null,
+          accountId: origin.accountId ?? null,
+          actions: ['retry', 'skip_step', 'abort_run'],
+          allowFreeText: true,
+          status: 'OPEN',
+          channels: ['ui'],
+        },
+      });
+    });
+
+    await this.computeAndSyncProgress(tenantId, runId);
+    this.realtime.publish(
+      tenantId,
+      'run.step.updated',
+      {
+        runId,
+        stepId,
+        nodeId: node.nodeKey,
+        itemKey: item.itemKey,
+        status: 'FAILED',
+        attempt: maxAttempts,
+        error: errorBody,
+      },
+      { runId },
+    );
+    this.realtime.publish(tenantId, 'alert.created', {
+      id: alertRow.id,
+      runId,
+      stepId,
+      routineId,
+      origin,
+      severity: 'error',
+      title: alertRow.title,
+      message: alertRow.message,
+      actions: ['retry', 'skip_step', 'abort_run'],
+      allowFreeText: true,
+      status: 'OPEN',
+      channels: ['ui'],
+    });
+    return { ok: false };
+  }
+
+  private async finalizePass(
+    tenantId: string,
+    runId: string,
+    routineId: string,
+    target: 'MAIN' | 'PREVIEW',
+    aborted: boolean,
+  ): Promise<void> {
+    const progress = await this.computeAndSyncProgress(tenantId, runId);
+    this.realtime.publish(tenantId, 'run.progress', progress, { routineId, runId });
+
+    const [openAlerts, awaitingSteps, skippedCount, runRow] = await Promise.all([
+      this.prisma.alert.count({ where: { tenantId, runId, status: 'OPEN' } }),
+      this.prisma.runStep.count({ where: { tenantId, runId, status: 'AWAITING_CONFIRM' } }),
+      this.prisma.runItem.count({ where: { tenantId, runId, status: 'SKIPPED' } }),
+      this.prisma.run.findUnique({ where: { id: runId }, select: { status: true } }),
+    ]);
+
+    if (runRow?.status === 'ABORTED' || aborted) {
+      await this.prisma.run.update({
+        where: { id: runId },
+        data: { status: 'ABORTED', finishedAt: new Date() },
+      });
+      this.realtime.publish(
+        tenantId,
+        'run.finished',
+        { runId, routineId, status: 'ABORTED', target },
+        { routineId, runId },
+      );
+      return;
+    }
+
+    if (openAlerts > 0) {
+      await this.prisma.run.update({ where: { id: runId }, data: { status: 'PAUSED_ALERT' } });
+      return;
+    }
+
+    if (awaitingSteps > 0) {
+      await this.prisma.run.update({ where: { id: runId }, data: { status: 'AWAITING_CONFIRM' } });
+      return;
+    }
+
+    const finalStatus: RunStatus =
+      skippedCount > 0 ? 'PARTIAL' : progress.itemsFailed > 0 ? 'FAILED' : 'SUCCEEDED';
+
+    await this.prisma.run.update({
+      where: { id: runId },
+      data: { status: finalStatus, finishedAt: new Date() },
+    });
+    const finalProgress = await this.computeAndSyncProgress(tenantId, runId);
+    this.realtime.publish(tenantId, 'run.progress', finalProgress, { routineId, runId });
+    this.realtime.publish(
+      tenantId,
+      'run.finished',
+      { runId, routineId, status: finalStatus, target },
+      { routineId, runId },
+    );
+  }
+
+  async computeAndSyncProgress(tenantId: string, runId: string): Promise<RunProgress> {
+    const [run, items, steps] = await Promise.all([
+      this.prisma.run.findFirstOrThrow({ where: { id: runId, tenantId } }),
+      this.prisma.runItem.findMany({
+        where: { runId, tenantId },
+        select: { status: true },
+      }),
+      this.prisma.runStep.findMany({
+        where: { runId, tenantId },
+        select: { nodeKey: true, status: true },
+      }),
+    ]);
+
+    let itemsDone = 0;
+    let itemsFailed = 0;
+    let itemsSkipped = 0;
+    for (const item of items) {
+      if (item.status === 'SUCCEEDED') itemsDone++;
+      else if (item.status === 'FAILED') itemsFailed++;
+      else if (item.status === 'SKIPPED') itemsSkipped++;
+    }
+
+    const perNode: Record<string, { done: number; failed: number }> = {};
+    for (const step of steps) {
+      const bucket = (perNode[step.nodeKey] ??= { done: 0, failed: 0 });
+      if (step.status === 'SUCCEEDED') bucket.done++;
+      else if (step.status === 'FAILED') bucket.failed++;
+    }
+
+    await this.prisma.run.update({
+      where: { id: runId },
+      data: { itemsDone, itemsFailed, itemsSkipped },
+    });
+
+    return RunProgressSchema.parse({
+      runId,
+      status: run.status,
+      itemsTotal: run.itemsTotal,
+      itemsDone,
+      itemsFailed,
+      perNode,
+    });
+  }
+
+  private async failRunConfig(
+    tenantId: string,
+    runId: string,
+    routineId: string,
+    target: 'MAIN' | 'PREVIEW',
+    message: string,
+  ): Promise<void> {
+    await this.prisma.run.update({
+      where: { id: runId },
+      data: {
+        status: 'FAILED',
+        finishedAt: new Date(),
+        error: { code: 'RUN_CONFIG_INVALID', message } as Prisma.InputJsonValue,
+      },
+    });
+    this.realtime.publish(
+      tenantId,
+      'run.finished',
+      { runId, routineId, status: 'FAILED', target },
+      { routineId, runId },
+    );
+  }
+
+  private async shouldPauseForConfirm(
+    tenantId: string,
+    runId: string,
+    stepId: string,
+    nodeKey: string,
+    confirmScope: 'first_item' | 'every_item',
+  ): Promise<boolean> {
+    const confirmedThisStep = await this.prisma.auditLog.findFirst({
+      where: { tenantId, action: 'run.step.confirm', target: `step:${stepId}` },
+      select: { id: true },
+    });
+    if (confirmedThisStep) return false;
+    if (confirmScope === 'every_item') return true;
+
+    const alreadySucceeded = await this.prisma.runStep.count({
+      where: { tenantId, runId, nodeKey, status: 'SUCCEEDED' },
+    });
+    return alreadySucceeded === 0;
+  }
+
+  private async loadConfirmScope(tenantId: string): Promise<'first_item' | 'every_item'> {
+    const def = await this.prisma.settingDefinition.findUnique({
+      where: { tenantId_key: { tenantId, key: 'engine.confirmScope' } },
+      include: { value: true },
+    });
+    return def?.value?.value === 'every_item' ? 'every_item' : 'first_item';
+  }
+
+  private buildContext(
+    tenantId: string,
+    runId: string,
+    routineId: string,
+    node: {
+      nodeKey: string;
+      config: unknown;
+      contextMode: 'result_only' | 'full_history';
+      preserveIncomingKind: boolean;
+      elementDefinition: { key: string };
+    },
+    origin: OriginContext,
+    signal: AbortSignal,
+  ): ElementContext {
+    return {
+      origin,
+      invocation: 'graph',
+      node: {
+        id: node.nodeKey,
+        routineId,
+        config: node.config,
+        contextMode: node.contextMode,
+        preserveIncomingKind: node.preserveIncomingKind,
+      },
+      secrets: {
+        get: (ref: string) => {
+          const secretId = ref.startsWith('secret://') ? ref.slice('secret://'.length) : ref;
+          return this.secrets.reveal(tenantId, secretId);
+        },
+      },
+      artifacts: {
+        write: (name, data, mime) => this.artifacts.write(runId, randomUUID(), name, data, mime),
+        read: (ref) => this.artifacts.read(ref),
+      },
+      ledger: {
+        // Реализация write-ledger (Redis) — T05; сейчас интерфейс no-op.
+        expectWrite: async () => {},
+      },
+      llm: createScopedLlmGateway({
+        prisma: this.prisma,
+        tenantId,
+        runId,
+        routineId,
+        nodeKey: node.nodeKey,
+        delegate: this.llmDelegate,
+      }),
+      progress: () => {},
+      log: createScopedLogger(
+        this.logger,
+        `[run:${runId.slice(0, 8)}:${node.elementDefinition.key}]`,
+      ),
+      signal,
+    };
+  }
+}
+
+function topologicalSortKeys(nodeKeys: string[], outgoingByKey: Map<string, string[]>): string[] {
+  const inDeg = new Map<string, number>();
+  for (const k of nodeKeys) inDeg.set(k, 0);
+  for (const targets of outgoingByKey.values()) {
+    for (const t of targets) inDeg.set(t, (inDeg.get(t) ?? 0) + 1);
+  }
+  const queue = nodeKeys.filter((k) => (inDeg.get(k) ?? 0) === 0);
+  const result: string[] = [];
+  for (let k = queue.shift(); k !== undefined; k = queue.shift()) {
+    result.push(k);
+    for (const next of outgoingByKey.get(k) ?? []) {
+      const deg = (inDeg.get(next) ?? 0) - 1;
+      inDeg.set(next, deg);
+      if (deg === 0) queue.push(next);
+    }
+  }
+  return result;
+}
+
+function collectReachableDownstream(
+  sourceKey: string,
+  topoKeys: string[],
+  outgoingByKey: Map<string, string[]>,
+): string[] {
+  const reachable = new Set<string>();
+  const queue = [...(outgoingByKey.get(sourceKey) ?? [])];
+  for (let curr = queue.shift(); curr !== undefined; curr = queue.shift()) {
+    if (reachable.has(curr)) continue;
+    reachable.add(curr);
+    for (const next of outgoingByKey.get(curr) ?? []) queue.push(next);
+  }
+  return topoKeys.filter((k) => reachable.has(k));
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (idx < items.length) {
+      const item = items[idx++];
+      if (item !== undefined) await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
