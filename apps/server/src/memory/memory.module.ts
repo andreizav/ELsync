@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { QdrantClient } from '@qdrant/js-client-rest';
+import { AiWorkerModule } from '../ai-worker/ai-worker.module.js';
 import { requireEnv } from '../common/elsync-error.js';
 import {
   EXPERIENCE_COLLECTION,
@@ -9,6 +10,7 @@ import {
 } from './memory.service.js';
 
 @Module({
+  imports: [AiWorkerModule],
   providers: [
     {
       provide: QDRANT_CLIENT,

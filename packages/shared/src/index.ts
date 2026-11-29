@@ -14,3 +14,4 @@ export * from './realtime.js';
 export * from './routine.js';
 export * from './run.js';
 export * from './settings.js';
+export * from './stt.js';

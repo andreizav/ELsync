@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
+import { AiWorkerModule } from '../ai-worker/ai-worker.module.js';
 import { AlertsModule } from '../alerts/alerts.module.js';
 import { AuditModule } from '../audit/audit.service.js';
 import { AuthModule } from '../auth/auth.module.js';
@@ -28,6 +29,7 @@ import { HealthModule } from './health.module.js';
     DevicesModule,
     AuditModule,
     SecretsModule,
+    AiWorkerModule,
     MemoryModule,
     AuthModule,
     HealthModule,

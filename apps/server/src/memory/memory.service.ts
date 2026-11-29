@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap } from '@nestjs/common';
 import type { QdrantClient, Schemas } from '@qdrant/js-client-rest';
 import {
   AccountIdSchema,
@@ -8,10 +8,12 @@ import {
   NamespaceSchema,
   TenantIdSchema,
   type ComponentHealth,
+  type EmbedMode,
   type ExperienceKind,
   type ExperiencePayload,
 } from '@elsync/shared';
 import { z } from 'zod';
+import { AiWorkerService } from '../ai-worker/ai-worker.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError, withTimeout } from '../common/timeout.js';
 
@@ -138,6 +140,7 @@ export class MemoryService implements OnApplicationBootstrap {
   constructor(
     @Inject(QDRANT_CLIENT) private readonly client: QdrantApi,
     @Inject(MEMORY_COLLECTION) readonly collection: string,
+    @Optional() private readonly aiWorker?: AiWorkerService,
   ) {}
 
   /** Коллекция создаётся в фоне: недоступный Qdrant не мешает старту сервера (видно в /health). */
@@ -212,6 +215,55 @@ export class MemoryService implements OnApplicationBootstrap {
         payload: { ...point.payload, tenant_id: req.tenantId } satisfies ExperiencePayload,
       })),
     });
+  }
+
+  async embedTexts(texts: readonly string[], mode: EmbedMode): Promise<number[][]> {
+    if (!this.aiWorker) {
+      throw new ElsyncError(
+        'AI_WORKER_UNAVAILABLE',
+        'Сервис ai-worker не подключён к MemoryService',
+        undefined,
+        { status: 503 },
+      );
+    }
+    return this.aiWorker.embed(texts, mode);
+  }
+
+  async upsertTexts(request: {
+    tenantId: string;
+    items: ReadonlyArray<{
+      id: string;
+      text: string;
+      payload: Omit<ExperiencePayload, 'tenant_id'>;
+    }>;
+  }): Promise<void> {
+    TenantIdSchema.parse(request.tenantId);
+    if (request.items.length === 0) return;
+    const vectors = await this.embedTexts(
+      request.items.map((item) => item.text),
+      'passage',
+    );
+    await this.upsert({
+      tenantId: request.tenantId,
+      points: request.items.map((item, idx) => ({
+        id: item.id,
+        vector: vectors[idx] ?? [],
+        payload: item.payload,
+      })),
+    });
+  }
+
+  async searchByText(
+    request: Omit<ExperienceSearchRequest, 'vector'> & { query: string },
+  ): Promise<ExperienceHit[]> {
+    TenantIdSchema.parse(request.tenantId);
+    const vectors = await this.embedTexts([request.query], 'query');
+    const vector = vectors[0];
+    if (!vector) {
+      throw new ElsyncError('EMBEDDING_EMPTY', 'ai-worker не вернул вектор для запроса');
+    }
+    const { query: _query, ...rest } = request;
+    return this.search({ ...rest, vector });
   }
 
   async search(request: ExperienceSearchRequest): Promise<ExperienceHit[]> {

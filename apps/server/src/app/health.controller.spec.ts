@@ -3,6 +3,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ErrorResponseSchema, HealthResponseSchema, type ComponentHealth } from '@elsync/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AiWorkerService } from '../ai-worker/ai-worker.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { MemoryService, QDRANT_CLIENT } from '../memory/memory.service.js';
 import { RedisService } from '../redis/redis.service.js';
@@ -16,6 +17,7 @@ const redis = {
   health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>(),
 };
 const memory = { health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>() };
+const aiWorker = { health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>() };
 
 describe('GET /api/v1/health', () => {
   let app: INestApplication;
@@ -31,6 +33,8 @@ describe('GET /api/v1/health', () => {
       .useValue(redis)
       .overrideProvider(MemoryService)
       .useValue(memory)
+      .overrideProvider(AiWorkerService)
+      .useValue(aiWorker)
       .overrideProvider(QDRANT_CLIENT)
       .useValue({})
       .compile();
@@ -43,6 +47,7 @@ describe('GET /api/v1/health', () => {
     db.health.mockResolvedValue({ status: 'ok' });
     redis.health.mockResolvedValue({ status: 'ok' });
     memory.health.mockResolvedValue({ status: 'ok' });
+    aiWorker.health.mockResolvedValue({ status: 'ok' });
   });
 
   afterAll(async () => {
@@ -63,7 +68,12 @@ describe('GET /api/v1/health', () => {
       version: '0.1.0',
       gitCommit: '2ba2828',
       publishing: false,
-      components: { db: { status: 'ok' }, redis: { status: 'ok' }, qdrant: { status: 'ok' } },
+      components: {
+        db: { status: 'ok' },
+        redis: { status: 'ok' },
+        qdrant: { status: 'ok' },
+        aiWorker: { status: 'ok' },
+      },
     });
     expect(db.health).toHaveBeenCalledWith(expect.any(Number));
   });
