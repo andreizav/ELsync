@@ -1,63 +1,127 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
+import { map } from 'rxjs';
 import { type AppLang, I18nService } from '../../core/i18n.service';
+import { AddSettingPromptComponent } from './add-setting-prompt.component';
+import { AdditionalTabComponent } from './tabs/additional-tab.component';
+import { CliAgentsTabComponent } from './tabs/cli-agents-tab.component';
+import { IntegrationsTabComponent } from './tabs/integrations-tab.component';
+import { ModelsTabComponent } from './tabs/models-tab.component';
+import { PricesTabComponent } from './tabs/prices-tab.component';
+import { ProvidersTabComponent } from './tabs/providers-tab.component';
+import { UsageTabComponent } from './tabs/usage-tab.component';
 
-/** Заглушка экрана настроек с переключателем языка RU/EN (полные вкладки в T10, §14.5, §14.7). */
+const TABS = [
+  'providers',
+  'models',
+  'prices',
+  'usage',
+  'cli',
+  'integrations',
+  'additional',
+  'language',
+] as const;
+type SettingsTab = (typeof TABS)[number];
+
+/** Настройки (§14.5): вкладка — в query `?tab=`, внизу каждой — «Добавить настройку». */
 @Component({
   selector: 'els-settings-page',
-  imports: [TranslatePipe],
+  imports: [
+    TranslatePipe,
+    AddSettingPromptComponent,
+    AdditionalTabComponent,
+    CliAgentsTabComponent,
+    IntegrationsTabComponent,
+    ModelsTabComponent,
+    PricesTabComponent,
+    ProvidersTabComponent,
+    UsageTabComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section
       class="flex h-full flex-col overflow-y-auto bg-[var(--el-bg-canvas)] p-6 text-[var(--el-text)]"
     >
-      <div class="border-b border-[var(--el-border)] pb-4">
-        <h1 class="text-lg font-semibold">{{ 'SETTINGS.TITLE' | translate }}</h1>
-        <p class="mt-0.5 text-xs text-[var(--el-text-muted)]">
-          {{ 'SETTINGS.SUBTITLE' | translate }}
-        </p>
-      </div>
-
-      <div
-        class="mt-6 max-w-lg rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] p-4"
-      >
-        <h2 class="text-sm font-semibold text-[var(--el-text)]">
-          {{ 'SETTINGS.LANGUAGE_SECTION' | translate }}
-        </h2>
-        <div
-          class="mt-3 flex gap-2"
-          role="group"
-          [attr.aria-label]="'APP.LANGUAGE.LABEL' | translate"
-        >
-          @for (item of langs; track item) {
-            <button
-              type="button"
-              class="rounded-[var(--el-radius)] border px-3 py-1.5 text-xs font-medium"
-              [class.border-[var(--el-accent)]]="i18n.lang() === item"
-              [class.bg-[rgba(47,129,247,0.16)]]="i18n.lang() === item"
-              [class.border-[var(--el-border)]]="i18n.lang() !== item"
-              [attr.aria-pressed]="i18n.lang() === item"
-              (click)="setLanguage(item)"
-            >
-              {{ (item === 'ru' ? 'APP.LANGUAGE.RU' : 'APP.LANGUAGE.EN') | translate }}
-            </button>
+      <h1 class="text-lg font-semibold">{{ 'SETTINGS.TITLE' | translate }}</h1>
+      <nav class="mt-3 flex flex-wrap gap-1 border-b border-[var(--el-border)]" role="tablist">
+        @for (item of tabs; track item) {
+          <button
+            type="button"
+            role="tab"
+            class="rounded-t px-3 py-1.5 text-xs"
+            [attr.data-testid]="'settings-tab-' + item"
+            [class.bg-[var(--el-bg-surface)]]="tab() === item"
+            [class.text-[var(--el-accent)]]="tab() === item"
+            [attr.aria-selected]="tab() === item"
+            (click)="select(item)"
+          >
+            {{ 'SETTINGS.TAB.' + item | translate }}
+          </button>
+        }
+      </nav>
+      <div class="mt-4 max-w-5xl" role="tabpanel">
+        @switch (tab()) {
+          @case ('providers') {
+            <els-providers-tab />
           }
-        </div>
+          @case ('models') {
+            <els-models-tab />
+          }
+          @case ('prices') {
+            <els-prices-tab />
+          }
+          @case ('usage') {
+            <els-usage-tab />
+          }
+          @case ('cli') {
+            <els-cli-agents-tab />
+          }
+          @case ('integrations') {
+            <els-integrations-tab />
+          }
+          @case ('additional') {
+            <els-additional-tab />
+          }
+          @default {
+            <div
+              class="flex gap-2"
+              role="group"
+              [attr.aria-label]="'APP.LANGUAGE.LABEL' | translate"
+            >
+              @for (item of langs; track item) {
+                <button
+                  type="button"
+                  class="els-btn"
+                  [class.border-[var(--el-accent)]]="i18n.lang() === item"
+                  [attr.aria-pressed]="i18n.lang() === item"
+                  (click)="i18n.setLang(item)"
+                >
+                  {{ (item === 'ru' ? 'APP.LANGUAGE.RU' : 'APP.LANGUAGE.EN') | translate }}
+                </button>
+              }
+            </div>
+          }
+        }
+        <els-add-setting-prompt />
       </div>
-
-      <p
-        class="mt-4 max-w-lg rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-4 py-3 text-xs text-[var(--el-text-muted)]"
-      >
-        {{ 'SETTINGS.T10_STUB' | translate }}
-      </p>
     </section>
   `,
 })
 export class SettingsPageComponent {
   readonly i18n = inject(I18nService);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  readonly tabs = TABS;
   readonly langs: readonly AppLang[] = ['ru', 'en'];
+  private readonly query = toSignal(this.route.queryParamMap.pipe(map((q) => q.get('tab'))));
+  readonly tab = computed<SettingsTab>(() => {
+    const value = this.query();
+    return (TABS as readonly string[]).includes(value ?? '') ? (value as SettingsTab) : 'providers';
+  });
 
-  setLanguage(lang: AppLang): void {
-    void this.i18n.setLang(lang);
+  select(tab: SettingsTab): void {
+    void this.router.navigate([], { queryParams: { tab }, queryParamsHandling: 'merge' });
   }
 }

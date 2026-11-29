@@ -9,6 +9,7 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import type {
   FolderTreeNode,
@@ -23,6 +24,7 @@ import { ApiService } from '../../core/api.service';
 import { RealtimeService } from '../../core/realtime.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { RoutineCanvasComponent } from './routine-canvas.component';
+import { RoutineJobPanelComponent } from './routine-job-panel.component';
 
 function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
   for (const folder of nodes) {
@@ -37,7 +39,7 @@ function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
 /** Экран рабочей области рутины: заголовок, запуск, холст графа и инспектор узла (§14.2). */
 @Component({
   selector: 'els-routine-workspace',
-  imports: [JsonPipe, TranslatePipe, RoutineCanvasComponent],
+  imports: [JsonPipe, FormsModule, TranslatePipe, RoutineCanvasComponent, RoutineJobPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="flex h-full flex-col bg-[var(--el-bg-canvas)] text-[var(--el-text)]">
@@ -69,6 +71,31 @@ function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
           </div>
 
           <div class="flex items-center gap-2">
+            @if (current.routine.status === 'PUBLISHED' && !current.routine.worktreeJobId) {
+              @if (editing()) {
+                <form class="flex items-center gap-1" (ngSubmit)="startEdit()">
+                  <input
+                    name="editPrompt"
+                    data-testid="edit-routine-prompt"
+                    class="els-input w-64"
+                    [placeholder]="'WIZARD.EDIT_PROMPT' | translate"
+                    [(ngModel)]="editPrompt"
+                  />
+                  <button type="submit" class="els-btn-primary" [disabled]="!editPrompt.trim()">
+                    {{ 'WIZARD.EDIT_START' | translate }}
+                  </button>
+                </form>
+              } @else {
+                <button
+                  type="button"
+                  class="els-btn"
+                  data-testid="edit-routine"
+                  (click)="editing.set(true)"
+                >
+                  {{ 'WIZARD.EDIT_ROUTINE' | translate }}
+                </button>
+              }
+            }
             <button
               type="button"
               class="rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
@@ -156,13 +183,16 @@ function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
                   </dd>
                 </div>
               </dl>
-
-              <p
-                class="mt-4 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] p-2.5 text-[11px] text-[var(--el-text-muted)]"
-              >
-                {{ 'CANVAS.INSPECTOR_T10_HINT' | translate }}
-              </p>
             </aside>
+          }
+
+          @if (current.routine.worktreeJobId; as jobId) {
+            <els-routine-job-panel
+              [jobId]="jobId"
+              [graph]="activeGraph()"
+              [routineStatus]="current.routine.status"
+              [selectedNode]="selectedNode()"
+            />
           }
         </div>
 
@@ -317,6 +347,33 @@ export class RoutineWorkspaceComponent {
           void this.store.loadRoutine(ev.routineId);
         }
       });
+  }
+
+  readonly editing = signal(false);
+  editPrompt = '';
+
+  /** Правка опубликованной рутины: новый worktree и `EDIT_ROUTINE`, мастер сразу на Этапе 2. */
+  async startEdit(): Promise<void> {
+    const current = this.detail();
+    const text = this.editPrompt.trim();
+    if (!current || !text) return;
+    try {
+      await this.api.createAgentJob({
+        kind: 'EDIT_ROUTINE',
+        text,
+        inputMode: 'text',
+        routineId: current.routine.id,
+        model: { agent: 'claude_cli' },
+      });
+      this.editing.set(false);
+      this.editPrompt = '';
+      await this.store.loadRoutine(current.routine.id);
+    } catch (error) {
+      this.store.notify(
+        error instanceof Error ? error.message : this.translate.instant('COMMON.ERROR_GENERIC'),
+        'error',
+      );
+    }
   }
 
   async startRun(): Promise<void> {
