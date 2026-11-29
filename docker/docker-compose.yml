@@ -1,0 +1,207 @@
+# elsync — docker compose (Фаза 1, §15.1).
+# Запуск из корня репозитория (.env лежит в корне, а не в docker/):
+#   docker compose --env-file .env -f docker/docker-compose.yml up -d
+# GPU для ai-worker (опционально): добавить -f docker/docker-compose.gpu.yml.
+#
+# Безопасность (§13.1): IP привязки postgres/redis/qdrant/server зафиксирован на 127.0.0.1,
+# переменными меняются только хост-порты. web — ${ELSYNC_BIND_HOST:-127.0.0.1}.
+# ai-worker наружу не публикуется вовсе (только expose в сети elsync).
+name: elsync
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: elsync
+      POSTGRES_USER: elsync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set - run scripts/bootstrap.sh}
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U elsync -d elsync']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+      start_interval: 2s
+    networks: [elsync]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['sh', '-c', 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is not set - run scripts/bootstrap.sh}
+      # redis-cli в healthcheck берёт пароль отсюда, а не из аргументов командной строки.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is not set - run scripts/bootstrap.sh}
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+      start_interval: 2s
+    networks: [elsync]
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.2
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?QDRANT_API_KEY is not set - run scripts/bootstrap.sh}
+      QDRANT__TELEMETRY_DISABLED: 'true'
+    ports:
+      - '127.0.0.1:${QDRANT_PORT:-6333}:6333'
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      # В образе нет curl/wget: /readyz через bash /dev/tcp (эндпоинт не требует api-key).
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3 && grep -q ' 200 ' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+      start_interval: 2s
+    networks: [elsync]
+
+  ai-worker:
+    build:
+      context: ..
+      dockerfile: docker/ai-worker.Dockerfile
+    image: elsync/ai-worker:local
+    restart: unless-stopped
+    environment:
+      AI_WORKER_TOKEN: ${AI_WORKER_TOKEN:?AI_WORKER_TOKEN is not set - run scripts/bootstrap.sh}
+      # Целевой сервер без дискретного GPU: CPU + int8 + Whisper small (§12, §17).
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      HF_HOME: /models
+    expose:
+      - '8001'
+    volumes:
+      - ai-models:/models
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 3s
+    networks: [elsync]
+
+  server:
+    build:
+      context: ..
+      dockerfile: docker/server.Dockerfile
+      args:
+        ELSYNC_UID: ${ELSYNC_UID:?ELSYNC_UID is not set - run scripts/bootstrap.sh}
+        ELSYNC_GID: ${ELSYNC_GID:?ELSYNC_GID is not set - run scripts/bootstrap.sh}
+    image: elsync/server:local
+    # Работает от владельца репозитория на хосте: сборка и git пишут в bind-mount от его имени.
+    user: '${ELSYNC_UID:?ELSYNC_UID is not set}:${ELSYNC_GID:?ELSYNC_GID is not set}'
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      ai-worker:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: '3000'
+      ELSYNC_BIND_HOST: ${ELSYNC_BIND_HOST:-127.0.0.1}
+      ELSYNC_MASTER_KEY: ${ELSYNC_MASTER_KEY:?ELSYNC_MASTER_KEY is not set - run scripts/bootstrap.sh}
+      ELSYNC_MASTER_KEY_PREVIOUS: ${ELSYNC_MASTER_KEY_PREVIOUS:-}
+      DATABASE_URL: postgresql://elsync:${POSTGRES_PASSWORD}@postgres:5432/elsync
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+      AI_WORKER_URL: http://ai-worker:8001
+      AI_WORKER_TOKEN: ${AI_WORKER_TOKEN}
+      ELSYNC_REPO_DIR: /srv/elsync/repo
+      ELSYNC_WORKTREES_DIR: /srv/elsync/worktrees
+      ELSYNC_ARTIFACTS_DIR: /srv/elsync/artifacts
+      ELSYNC_FS_ROOTS: ${ELSYNC_FS_ROOTS:-/srv/elsync/files}
+    ports:
+      - '127.0.0.1:${SERVER_PORT:-3000}:3000'
+    volumes:
+      - ${ELSYNC_REPO_DIR:?ELSYNC_REPO_DIR is not set - run scripts/bootstrap.sh}:/srv/elsync/repo
+      - worktrees:/srv/elsync/worktrees
+      - artifacts:/srv/elsync/artifacts
+      # HOME процесса и Claude CLI: здесь живёт подписочный логин (authMode subscription_login).
+      - claude-home:/srv/elsync/home
+      # pnpm store и кэш uv (общие для основного дерева, worktree и staging deploy.sh).
+      - cache:/srv/elsync/cache
+      # Папки для local.folder.* — по тому же пути, что и на хосте.
+      - ${ELSYNC_FS_ROOTS:-/srv/elsync/files}:${ELSYNC_FS_ROOTS:-/srv/elsync/files}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/v1/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # Первый старт: pnpm install + полная сборка из примонтированного репозитория.
+      start_period: 15m
+      start_interval: 3s
+    stop_grace_period: 30s
+    networks: [elsync]
+
+  web:
+    build:
+      context: ..
+      dockerfile: docker/web.Dockerfile
+    image: elsync/web:local
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - '${ELSYNC_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8080}:80'
+    volumes:
+      # Монтируется apps/web целиком: сборка пересоздаёт dist/web, а bind-mount самого
+      # каталога dist/web/browser после пересборки указывал бы на удалённый inode.
+      - ${ELSYNC_REPO_DIR:?ELSYNC_REPO_DIR is not set - run scripts/bootstrap.sh}/apps/web:/srv/web:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1/healthz']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+      start_interval: 2s
+    networks: [elsync]
+
+networks:
+  elsync: {}
+
+volumes:
+  pg-data:
+  redis-data:
+  qdrant-data:
+  ai-models:
+  worktrees:
+  artifacts:
+  claude-home:
+  cache:

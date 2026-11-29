@@ -1012,39 +1012,39 @@ Seed создаёт профили `routine_build`, `element_runtime`, `alert_re
 |---|---|---|---|
 | `postgres` | `pgvector/pgvector:pg16` | `127.0.0.1:${POSTGRES_PORT:-5432}` | `pg-data` |
 | `redis` | `redis:7-alpine` (`requirepass`, AOF) | `127.0.0.1:${REDIS_PORT:-6379}` | `redis-data` |
-| `qdrant` | `qdrant/qdrant` (`QDRANT__SERVICE__API_KEY`) | `127.0.0.1:${QDRANT_PORT:-6333}` | `qdrant-data` |
+| `qdrant` | `qdrant/qdrant:v1.20.2` (`QDRANT__SERVICE__API_KEY`) | `127.0.0.1:${QDRANT_PORT:-6333}` | `qdrant-data` |
 | `ai-worker` | build `docker/ai-worker.Dockerfile` | — (`expose: 8001`) | `ai-models`, tmpfs `/tmp` |
-| `server` | build `docker/server.Dockerfile` (node 24, pnpm, git, claude CLI) | `127.0.0.1:${SERVER_PORT:-3000}` | bind `${ELSYNC_REPO_DIR}:/srv/elsync/repo`, `worktrees`, `artifacts`, `claude-home`, `${ELSYNC_FS_ROOTS}` |
-| `web` | `nginx:alpine` | `${ELSYNC_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8080}` | `${ELSYNC_REPO_DIR}/apps/web/dist/web/browser:ro` |
-- `server` работает от UID/GID владельца репозитория на хосте (`user: "${ELSYNC_UID}:${ELSYNC_GID}"`), `restart: unless-stopped`, entrypoint `scripts/docker-entrypoint-server.sh`: `prisma migrate deploy` → `pnpm build` при изменении `HEAD` (маркер `.elsync/built-commit`) → `node apps/server/dist/main.js`. Выход с кодом 75 = запрошенный перезапуск после публикации.
+| `server` | build `docker/server.Dockerfile` (node 24, pnpm, git, claude CLI, uv + Python 3.12 для pytest в гейтах) | `127.0.0.1:${SERVER_PORT:-3000}` | bind `${ELSYNC_REPO_DIR}:/srv/elsync/repo`, `worktrees`, `artifacts`, `claude-home` (= `HOME`), `cache` (pnpm store, uv), `${ELSYNC_FS_ROOTS}` (тот же путь, что на хосте) |
+| `web` | build `docker/web.Dockerfile` (`nginx:alpine` + `nginx.conf`) | `${ELSYNC_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8080}` | `${ELSYNC_REPO_DIR}/apps/web:/srv/web:ro`, root `dist/web/browser` (монтируется родитель: пересборка пересоздаёт `dist/web`, bind-mount самого каталога указывал бы на удалённый inode) |
+- `server` работает от UID/GID владельца репозитория на хосте (`user: "${ELSYNC_UID}:${ELSYNC_GID}"`), `restart: unless-stopped`, entrypoint `scripts/docker-entrypoint-server.sh`: `pnpm install` + `pnpm build` при изменении `HEAD` (маркер `.elsync/built-commit`) → `prisma migrate deploy` → `node apps/server/dist/main.js` (сборка до миграций: несобравшийся код не трогает схему БД). Режим `prepare` — только install+build, без БД (вызывается bootstrap.sh до первого `up`). Выход с кодом 75 = запрошенный перезапуск после публикации.
 - healthcheck у всех сервисов; `depends_on: condition: service_healthy`.
-- Профиль `gpu` для ai-worker (CUDA-образ, `deploy.resources.reservations.devices`).
+- GPU для ai-worker — override-файл `docker/docker-compose.gpu.yml` (CUDA-образ, `large-v3`/`float16`, `deploy.resources.reservations.devices`): compose-профиль не может заменить существующий сервис. По умолчанию CPU `int8` + Whisper `small` (§17, решение 1).
 
 ### 15.2 scripts/bootstrap.sh (первичная установка)
 Рекомендуемый путь: `git clone https://github.com/<owner>/elsync.git /opt/elsync && /opt/elsync/scripts/bootstrap.sh` (вариант `curl | bash` поддерживается, но в README рекомендуем сначала прочитать скрипт).
-1. `set -euo pipefail`; проверка: Linux, root/sudo для установки пакетов, архитектура.
+1. `set -euo pipefail`; проверка: Linux, root/sudo для установки пакетов, архитектура; дистрибутив — по `/etc/os-release` (`ID`/`ID_LIKE`): Debian/Ubuntu и производные — автоустановка, прочие — нужен предустановленный Docker.
 2. Проверка/установка Docker Engine + compose plugin (официальный репозиторий), git.
 3. Генерация `/opt/elsync/.env` (`chmod 600`): `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `QDRANT_API_KEY`, `AI_WORKER_TOKEN`, `ELSYNC_MASTER_KEY` (`openssl rand -base64 32`), `ELSYNC_UID/GID`, пути. Существующий `.env` не перезаписывается.
-4. Вопрос о папках для `ELSYNC_FS_ROOTS` (по умолчанию `/srv/elsync/files`).
-5. `docker compose up -d --build`, ожидание `/api/v1/health` (таймаут 5 мин).
+4. Вопрос о папке для `ELSYNC_FS_ROOTS` (по умолчанию `/srv/elsync/files`; в Фазе 1 — одна папка, несколько корней — override в T05). Флаги: `--yes`, `--only-env` (только `.env`, годится для macOS), `--no-start`; отсутствующие ключи в существующем `.env` дописываются, значения не трогаются.
+5. `docker compose build` → `run --rm --no-deps server prepare` (первичные install+build вне таймаута) → `up -d`, ожидание `/api/v1/health` (таймаут 5 мин).
 6. Вывод: URL (`http://127.0.0.1:8080`), подсказка по SSH-туннелю/Tailscale, напоминание сохранить `ELSYNC_MASTER_KEY`.
 Идемпотентен: повторный запуск ничего не ломает.
 
 ### 15.3 scripts/deploy.sh (обновление из GitHub)
 1. Проверки: рабочая копия чистая (`git status --porcelain` пусто), ветка `main`, нет активной публикации (флаг `publishing` в `/api/v1/health`).
-2. `git fetch origin`. Staging-проверка до изменения `main`: `git worktree add .deploy-staging origin/main` → `pnpm install --frozen-lockfile && pnpm build && pnpm typecheck && pnpm test` в нём → удаление staging-worktree. Красное — стоп, `main` не тронут.
+2. `git fetch origin`. Staging-проверка до изменения `main`: `git worktree add .deploy-staging origin/main` → `pnpm install --frozen-lockfile && pnpm build && pnpm typecheck && pnpm test` в нём (в контейнере `server`: на хосте нет node) → удаление staging-worktree. Красное — стоп, `main` не тронут.
 3. Слияние: нет локальных коммитов → `git merge --ff-only origin/main`; есть локальные merge-коммиты публикаций рутин → обычный `git merge origin/main` (без force и rebase); конфликт → `git merge --abort` и стоп с инструкцией.
-4. Бэкап: `pg_dump` в `/opt/elsync/backups/<ts>.sql.gz` (хранятся 7 последних).
-5. `docker compose build && docker compose up -d` (миграции и сборка — в entrypoint сервера), ожидание health 5 мин.
+4. Бэкап: `pg_dump` в `/opt/elsync/backups/<ts>.sql.gz` (хранятся 7 последних); выполняется до слияния (шаг 3), чтобы сбой бэкапа не оставлял изменённый `main`.
+5. `docker compose build && docker compose up -d` + `restart server` (код смонтирован, compose изменений не видит; миграции и сборка — в entrypoint), ожидание health 5 мин с проверкой `gitCommit` = новый `HEAD`.
 6. Провал health → откат кода коммитом `git revert --no-edit -m 1 <merge>` (или диапазона при fast-forward), повторный `up -d`, вывод инструкции. `git reset --hard` не используется; БД из бэкапа восстанавливается только вручную.
-Push локальных публикаций в GitHub — не выполняется автоматически (см. §17, вопрос 3).
+Push локальных публикаций в GitHub — не выполняется автоматически (см. §17, решение 3).
 
 ---
 ## 16. План Фазы 1 — тикеты
 
 Общий критерий приёмки любого тикета: `pnpm build`, `pnpm typecheck`, `pnpm test` зелёные; отдельный коммит; отмечен `[x]` здесь. Привязка каждого REST-эндпоинта к тикету — колонка «Тикет» в §8.2.
 
-- [ ] **T01 — Монорепо и инфраструктура** (`feat/t01-monorepo`)
+- [x] **T01 — Монорепо и инфраструктура** (`feat/t01-monorepo`)
   pnpm workspaces, `tsconfig.base`, ESLint/Prettier, vitest; каркасы `apps/server` (Nest, `GET /api/v1/health`), `apps/web` (Angular 20 standalone, пустой shell), `apps/ai-worker` (FastAPI `/health`, ruff/mypy/pytest), `packages/shared`; `docker/docker-compose.yml` с параметризованными хост-портами (`127.0.0.1:${POSTGRES_PORT:-5432}:5432`, аналогично `REDIS_PORT`, `QDRANT_PORT`, `SERVER_PORT`, `WEB_PORT`), Dockerfile'ы, `nginx.conf` (включая `location /preview/` → `server:3000`); `scripts/bootstrap.sh`, `scripts/deploy.sh`, entrypoint; `.gitignore`, `.env.example`.
   *Приёмка:* `docker compose config` валиден; тест разбирает `docker compose config` при значениях портов по умолчанию и при переопределённых (`POSTGRES_PORT=15432` и т.д.) и проверяет, что у postgres/redis/qdrant/server IP привязки всегда `127.0.0.1`, у web — `${ELSYNC_BIND_HOST}` с дефолтом `127.0.0.1`, у ai-worker `ports` нет; `shellcheck scripts/*.sh` без ошибок; `bootstrap.sh` повторно запускается без перезаписи `.env`; `curl /api/v1/health` и ai-worker `/health` отвечают в `docker compose up` (проверка на OrbStack и Linux).
 
@@ -1114,8 +1114,8 @@ Push локальных публикаций в GitHub — не выполняе
 4. **Флаги Claude CLI** меняются между версиями. Runner устойчив к неизвестным событиям stream-json, а флаги сверяются с `claude --help` в T08b. `--model` по умолчанию не передаётся.
 5. **Faster-Whisper на CPU.** Модель `small` даёт приемлемое качество для голосового ввода; `large-v3` без GPU будет медленной.
 
-**Открытые вопросы (не блокируют T01):**
-1. Целевой сервер: дистрибутив, есть ли GPU (влияет на образ ai-worker)?
-2. Как вы будете открывать UI: на самом сервере, через Tailscale или SSH-туннель?
-3. Пушить ли локальные merge-коммиты публикаций рутин в GitHub автоматически? По умолчанию нет, потому что push только с явного подтверждения.
-4. Claude CLI на сервере: API-ключ или подписочный логин?
+**Решения по открытым вопросам (2026-11-29):**
+1. Целевой сервер — Lenovo Yoga, Linux (Ubuntu Server или другой стандартный Debian-дистрибутив, выбирается; `bootstrap.sh` определяет дистрибутив по `/etc/os-release`), 4 ядра, без дискретного GPU → ai-worker по умолчанию CPU `int8` + Whisper `small`; GPU — опциональный `docker/docker-compose.gpu.yml`.
+2. Доступ к UI: локально `127.0.0.1` + удалённо через Tailscale (`tailscale serve`); SSH-туннель — резерв.
+3. Авто-пуш публикаций рутин в GitHub: нет, выключен по умолчанию (только локальный merge в `main`).
+4. Claude CLI на сервере: поддерживаются оба режима — `subscription_login` (том `claude-home`) и `api_key` (зашифрованный `Secret`), переключение в Настройках (`CliAgent.authMode`).
