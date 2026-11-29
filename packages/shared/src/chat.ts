@@ -13,6 +13,14 @@ export const ChatModeSchema = z.enum(['CHAT_ONLY', 'FILE_WRITE']);
 export type ChatMode = z.infer<typeof ChatModeSchema>;
 
 export const ChatRoleSchema = z.enum(['user', 'assistant', 'system']);
+
+/** V2 (U02): контекст треда — весь проект, рутина (`scopeId` = routineId) или элемент (elementKey). */
+export const ChatScopeTypeSchema = z.enum(['PROJECT', 'ROUTINE', 'ELEMENT']);
+export type ChatScopeType = z.infer<typeof ChatScopeTypeSchema>;
+
+/** V2 (U02/U05): DB-First outbox ответа ассистента — INSERT `QUEUED` + один финальный UPDATE. */
+export const OutboxStatusSchema = z.enum(['QUEUED', 'COMPLETED', 'FAILED']);
+export type OutboxStatus = z.infer<typeof OutboxStatusSchema>;
 export type ChatRole = z.infer<typeof ChatRoleSchema>;
 
 const ModelIdSchema = z.string().min(1).max(200);
@@ -102,6 +110,11 @@ export const ChatThreadSchema = z
     folderId: IdSchema.optional(),
     /** FILE_WRITE: задача `CHAT_FILE_WRITE` (worktree, дифф, публикация). */
     worktreeJobId: IdSchema.optional(),
+    /** V2 (U02): контекст треда; по умолчанию `PROJECT`. */
+    scopeType: ChatScopeTypeSchema.optional(),
+    scopeId: z.string().min(1).max(200).optional(),
+    /** V2 (U05): сжатая память для Sliding Window. */
+    rollingSummary: z.string().optional(),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
   })
@@ -121,6 +134,12 @@ export const ChatMessageSchema = z
     fileDiff: WorktreeDiffSchema.optional(),
     /** Вызов модели, породивший ответ (`TokenUsage`). */
     tokenUsageId: IdSchema.optional(),
+    /** V2 (U02/U05): статус outbox ответа; у старых сообщений — `COMPLETED`. */
+    status: OutboxStatusSchema.optional(),
+    /** V2: модель, которой отвечено это сообщение (смена модели посреди треда). */
+    modelUsed: z.string().min(1).max(200).optional(),
+    inputTokens: z.int().nonnegative().optional(),
+    outputTokens: z.int().nonnegative().optional(),
     createdAt: IsoDateTimeSchema,
   })
   .superRefine((message, ctx) => {

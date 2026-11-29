@@ -1,5 +1,11 @@
 import {
+  AgentInstructionStatusSchema,
   AgentJobStatusSchema,
+  AlertStatusSchema,
+  BudgetLimitActionSchema,
+  ChatScopeTypeSchema,
+  OutboxStatusSchema,
+  TokenBudgetScopeSchema,
   ChatModeSchema,
   ChatRoleSchema,
   CliAgentTypeSchema,
@@ -46,6 +52,13 @@ describe('enum Prisma ≡ контракты @elsync/shared', () => {
     ['ChatRole', Db.ChatRole, ChatRoleSchema.options],
     ['CliAgentType', Db.CliAgentType, CliAgentTypeSchema.options],
     ['McpTokenKind', Db.McpTokenKind, McpTokenKindSchema.options],
+    ['AlertStatus', Db.AlertStatus, AlertStatusSchema.options],
+    // V2 (U02)
+    ['ChatScopeType', Db.ChatScopeType, ChatScopeTypeSchema.options],
+    ['OutboxStatus', Db.OutboxStatus, OutboxStatusSchema.options],
+    ['AgentInstructionStatus', Db.AgentInstructionStatus, AgentInstructionStatusSchema.options],
+    ['TokenBudgetScope', Db.TokenBudgetScope, TokenBudgetScopeSchema.options],
+    ['BudgetLimitAction', Db.BudgetLimitAction, BudgetLimitActionSchema.options],
   ])('%s', (_name, prismaEnum, contract) => {
     expect(Object.values(prismaEnum)).toEqual([...contract]);
   });

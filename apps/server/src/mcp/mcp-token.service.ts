@@ -41,6 +41,8 @@ export function toMcpAccessTokenView(row: McpAccessTokenRow): McpAccessTokenView
     last4: row.last4,
     jobId: row.jobId,
     elementKeys: row.elementKeys,
+    namespace: row.namespace,
+    scopes: row.scopes,
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,

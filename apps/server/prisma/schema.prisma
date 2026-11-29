@@ -235,6 +235,52 @@ enum McpTokenKind {
   @@map("mcp_token_kind")
 }
 
+/// Контекст треда Чата / инструкции агенту (V2 U02): весь проект, рутина или элемент.
+enum ChatScopeType {
+  PROJECT
+  ROUTINE
+  ELEMENT
+
+  @@map("chat_scope_type")
+}
+
+/// DB-First outbox ответа ассистента (V2 U02/U05): ровно INSERT QUEUED + финальный UPDATE.
+enum OutboxStatus {
+  QUEUED
+  COMPLETED
+  FAILED
+
+  @@map("outbox_status")
+}
+
+/// Жизненный цикл проброшенной инструкции агенту (V2 U02/U06).
+enum AgentInstructionStatus {
+  QUEUED
+  RUNNING
+  DEMO_READY
+  PUBLISHED
+  FAILED
+
+  @@map("agent_instruction_status")
+}
+
+/// Область бюджета токенов (V2 U02/U04).
+enum TokenBudgetScope {
+  job
+  session
+  daily
+
+  @@map("token_budget_scope")
+}
+
+/// Действие при исчерпании бюджета: мягкая пауза или переключение на локальную модель.
+enum BudgetLimitAction {
+  pause
+  switch_to_local
+
+  @@map("budget_limit_action")
+}
+
 // ── Tenant ──────────────────────────────────────────────────────────
 
 /// seed: id = 'local'
@@ -277,6 +323,8 @@ model Tenant {
   chatThreads        ChatThread[]
   chatMessages       ChatMessage[]
   mcpAccessTokens    McpAccessToken[]
+  agentInstructions  AgentInstruction[]
+  tokenBudgets       TokenBudget[]
 
   @@map("tenants")
 }
@@ -376,6 +424,8 @@ model Routine {
   executionMode      ExecutionMode @default(auto) @map("execution_mode")
   concurrency        Int           @default(1)
   priority           Int           @default(0)
+  /// V2: вкл/выкл триггеров и запусков без архивации (не путать со `status`).
+  enabled            Boolean       @default(true)
   draftVersionId     String?       @unique @map("draft_version_id")
   publishedVersionId String?       @unique @map("published_version_id")
   /// Активная агентская задача.
@@ -834,31 +884,36 @@ model ModelPrice {
 
 /// Без FK на рутины/запуски: учёт расходов переживает удаление объектов.
 model TokenUsage {
-  id               String       @id @default(uuid())
-  tenantId         String       @map("tenant_id")
-  provider         ProviderType
-  modelId          String       @map("model_id")
+  id                 String       @id @default(uuid())
+  tenantId           String       @map("tenant_id")
+  provider           ProviderType
+  modelId            String       @map("model_id")
   /// 'api' | 'claude_cli' | 'gemini_cli' | 'ollama'
-  source           String
-  routineId        String?      @map("routine_id")
-  runId            String?      @map("run_id")
-  agentJobId       String?      @map("agent_job_id")
-  nodeKey          String?      @map("node_key")
-  inputTokens      Int          @map("input_tokens")
-  outputTokens     Int          @map("output_tokens")
-  cacheReadTokens  Int          @default(0) @map("cache_read_tokens")
-  cacheWriteTokens Int          @default(0) @map("cache_write_tokens")
+  source             String
+  routineId          String?      @map("routine_id")
+  runId              String?      @map("run_id")
+  agentJobId         String?      @map("agent_job_id")
+  nodeKey            String?      @map("node_key")
+  inputTokens        Int          @map("input_tokens")
+  outputTokens       Int          @map("output_tokens")
+  cacheReadTokens    Int          @default(0) @map("cache_read_tokens")
+  cacheWriteTokens   Int          @default(0) @map("cache_write_tokens")
   /// null, если цена не задана (costSource = 'unknown')
-  costUsd          Decimal?     @map("cost_usd")
+  costUsd            Decimal?     @map("cost_usd")
   /// 'reported' (CLI total_cost_usd) | 'computed' (ModelPrice) | 'unknown'
-  costSource       String       @map("cost_source")
-  at               DateTime     @default(now())
+  costSource         String       @map("cost_source")
+  /// V2 (U06): уровень делегирования 1 (локальная) | 2 (быстрая облачная) | 3 (флагман/CLI).
+  tier               Int?         @map("tier")
+  agentInstructionId String?      @map("agent_instruction_id")
+  at                 DateTime     @default(now())
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id])
-  chatMessages ChatMessage[]
+  tenant           Tenant            @relation(fields: [tenantId], references: [id])
+  agentInstruction AgentInstruction? @relation(fields: [agentInstructionId], references: [id], onDelete: SetNull)
+  chatMessages     ChatMessage[]
 
   @@index([tenantId, at])
   @@index([routineId, at])
+  @@index([agentInstructionId])
   @@map("token_usage")
 }
 
@@ -967,6 +1022,7 @@ model AgentJob {
   routines          Routine[]
   chatThreads       ChatThread[]
   mcpAccessTokens   McpAccessToken[]
+  agentInstructions AgentInstruction[]
 
   @@index([tenantId])
   @@index([worktreeId])
@@ -983,6 +1039,9 @@ model McpAccessToken {
   last4           String?
   jobId           String?      @map("job_id")
   elementKeys     String[]     @default([]) @map("element_keys")
+  /// V2 (U07): scoped Bearer внешнего MCP/API-шлюза.
+  namespace       String?
+  scopes          String[]     @default([])
   label           String?
   createdByUserId String?      @map("created_by_user_id")
   createdAt       DateTime     @default(now()) @map("created_at")
@@ -1045,27 +1104,36 @@ model UserInputRequest {
 // ── Чат проекта (§3.7) ──────────────────────────────────────────────
 
 model ChatThread {
-  id            String   @id @default(uuid())
-  tenantId      String   @map("tenant_id")
-  title         String
-  mode          ChatMode @default(CHAT_ONLY)
+  id               String        @id @default(uuid())
+  tenantId         String        @map("tenant_id")
+  title            String
+  mode             ChatMode      @default(CHAT_ONLY)
+  /// V2: контекст треда; `scopeId` — routineId или elementKey.
+  scopeType        ChatScopeType @default(PROJECT) @map("scope_type")
+  scopeId          String?       @map("scope_id")
+  /// V2 (U05): сжатая память для Sliding Window.
+  rollingSummary   String?       @map("rolling_summary")
+  /// V2 (U06): правила делегирования субагентам.
+  delegationPolicy Json?         @map("delegation_policy")
   /// ChatTarget: { type: 'provider', providerId, modelId } | { type: 'cli', agent, modelId? }
-  target        Json
+  target           Json
   /// Фокус контекста.
-  routineId     String?  @map("routine_id")
-  folderId      String?  @map("folder_id")
+  routineId        String?       @map("routine_id")
+  folderId         String?       @map("folder_id")
   /// FILE_WRITE: задача CHAT_FILE_WRITE (worktree, дифф, публикация).
-  worktreeJobId String?  @map("worktree_job_id")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  worktreeJobId    String?       @map("worktree_job_id")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
 
-  tenant      Tenant        @relation(fields: [tenantId], references: [id])
-  routine     Routine?      @relation(fields: [routineId], references: [id], onDelete: SetNull)
-  folder      Folder?       @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  worktreeJob AgentJob?     @relation(fields: [worktreeJobId], references: [id], onDelete: SetNull)
-  messages    ChatMessage[]
+  tenant            Tenant             @relation(fields: [tenantId], references: [id])
+  routine           Routine?           @relation(fields: [routineId], references: [id], onDelete: SetNull)
+  folder            Folder?            @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  worktreeJob       AgentJob?          @relation(fields: [worktreeJobId], references: [id], onDelete: SetNull)
+  messages          ChatMessage[]
+  agentInstructions AgentInstruction[]
 
   @@index([tenantId, updatedAt])
+  @@index([tenantId, scopeType, scopeId])
   @@index([routineId])
   @@index([folderId])
   @@index([worktreeJobId])
@@ -1073,18 +1141,23 @@ model ChatThread {
 }
 
 model ChatMessage {
-  id           String   @id @default(uuid())
-  tenantId     String   @map("tenant_id")
-  threadId     String   @map("thread_id")
+  id           String       @id @default(uuid())
+  tenantId     String       @map("tenant_id")
+  threadId     String       @map("thread_id")
   role         ChatRole
   /// markdown
   content      String
+  /// V2 (U05): DB-First outbox ответа ассистента; существующие сообщения — COMPLETED.
+  status       OutboxStatus @default(COMPLETED)
+  modelUsed    String?      @map("model_used")
+  inputTokens  Int?         @map("input_tokens")
+  outputTokens Int?         @map("output_tokens")
   /// DraftPrompt { goal: ROUTINE | ELEMENT, title, text, … } — передача в мастер в 1 клик.
-  draftPrompt  Json?    @map("draft_prompt")
+  draftPrompt  Json?        @map("draft_prompt")
   /// WorktreeDiff — изменения FILE_WRITE для подтверждения публикации.
-  fileDiff     Json?    @map("file_diff")
-  tokenUsageId String?  @map("token_usage_id")
-  createdAt    DateTime @default(now()) @map("created_at")
+  fileDiff     Json?        @map("file_diff")
+  tokenUsageId String?      @map("token_usage_id")
+  createdAt    DateTime     @default(now()) @map("created_at")
 
   tenant     Tenant      @relation(fields: [tenantId], references: [id])
   thread     ChatThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
@@ -1135,4 +1208,62 @@ model AuditLog {
 
   @@index([tenantId, at])
   @@map("audit_logs")
+}
+
+// ── V2: инструкции агенту и бюджеты токенов (U02) ───────────────────
+
+/// Инструкция, проброшенная из Чата / промпт-окна элемента в агентский worktree (U06).
+model AgentInstruction {
+  id                 String                 @id @default(uuid())
+  tenantId           String                 @map("tenant_id")
+  chatSessionId      String?                @map("chat_session_id")
+  sourceMessageId    String?                @map("source_message_id")
+  scopeType          ChatScopeType          @map("scope_type")
+  scopeId            String?                @map("scope_id")
+  promptText         String                 @map("prompt_text")
+  /// 'claude_cli' | 'gemini_cli' | 'ollama' …
+  targetOrchestrator String                 @map("target_orchestrator")
+  status             AgentInstructionStatus @default(QUEUED)
+  gitBranch          String?                @map("git_branch")
+  worktreePath       String?                @map("worktree_path")
+  previewUrl         String?                @map("preview_url")
+  subagentRunsJson   Json?                  @map("subagent_runs_json")
+  /// file:// в ELSYNC_LOGS_DIR — тяжёлые логи не в БД.
+  logFileUri         String?                @map("log_file_uri")
+  testSummaryJson    Json?                  @map("test_summary_json")
+  resultSummary      String?                @map("result_summary")
+  agentJobId         String?                @map("agent_job_id")
+  createdAt          DateTime               @default(now()) @map("created_at")
+  finishedAt         DateTime?              @map("finished_at")
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id])
+  chatSession ChatThread?  @relation(fields: [chatSessionId], references: [id], onDelete: SetNull)
+  agentJob    AgentJob?    @relation(fields: [agentJobId], references: [id], onDelete: SetNull)
+  tokenUsage  TokenUsage[]
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, scopeType, scopeId])
+  @@index([chatSessionId])
+  @@index([agentJobId])
+  @@map("agent_instructions")
+}
+
+/// Лимит токенов/стоимости на задачу, сессию чата или сутки (U04): 80% — warning, 100% — действие.
+model TokenBudget {
+  id            String            @id @default(uuid())
+  tenantId      String            @map("tenant_id")
+  scope         TokenBudgetScope
+  /// jobId / chat threadId; для `daily` — null.
+  scopeId       String?           @map("scope_id")
+  maxTokens     Int?              @map("max_tokens")
+  maxCostUsd    Decimal?          @map("max_cost_usd")
+  warnRatio     Float             @default(0.8) @map("warn_ratio")
+  onLimitAction BudgetLimitAction @default(pause) @map("on_limit_action")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, scope, scopeId])
+  @@map("token_budgets")
 }

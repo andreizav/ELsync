@@ -154,4 +154,49 @@ describe('prisma migrate deploy + seed на чистой БД', () => {
     );
     await prisma.folder.update({ where: { id: INBOX_FOLDER_ID }, data: { name: 'Входящие' } });
   });
+
+  it('V2 (U02): дефолты аддитивной миграции не меняют поведение существующих строк', async () => {
+    const tenantId = LOCAL_TENANT_ID;
+    const routine = await prisma.routine.create({
+      data: { tenantId, folderId: INBOX_FOLDER_ID, slug: 'u02-defaults', name: 'U02' },
+    });
+    const thread = await prisma.chatThread.create({
+      data: { tenantId, title: 'U02', target: { type: 'cli', agent: 'claude_cli' } },
+    });
+    const message = await prisma.chatMessage.create({
+      data: { tenantId, threadId: thread.id, role: 'user', content: 'привет' },
+    });
+    const instruction = await prisma.agentInstruction.create({
+      data: {
+        tenantId,
+        chatSessionId: thread.id,
+        scopeType: 'ROUTINE',
+        scopeId: routine.id,
+        promptText: 'Добавь фильтр по расширению',
+        targetOrchestrator: 'claude_cli',
+      },
+    });
+    const budget = await prisma.tokenBudget.create({
+      data: { tenantId, scope: 'daily', maxTokens: 100_000 },
+    });
+    try {
+      expect(routine.enabled).toBe(true);
+      expect(thread).toMatchObject({ scopeType: 'PROJECT', scopeId: null, rollingSummary: null });
+      expect(message).toMatchObject({ status: 'COMPLETED', modelUsed: null, inputTokens: null });
+      expect(instruction.status).toBe('QUEUED');
+      expect(budget).toMatchObject({ warnRatio: 0.8, onLimitAction: 'pause' });
+
+      // Удаление треда не удаляет инструкцию — связь обнуляется (история проброса сохраняется).
+      await prisma.chatThread.delete({ where: { id: thread.id } });
+      const kept = await prisma.agentInstruction.findUniqueOrThrow({
+        where: { id: instruction.id },
+      });
+      expect(kept.chatSessionId).toBeNull();
+    } finally {
+      await prisma.agentInstruction.deleteMany({ where: { id: instruction.id } });
+      await prisma.tokenBudget.deleteMany({ where: { id: budget.id } });
+      await prisma.chatThread.deleteMany({ where: { id: thread.id } });
+      await prisma.routine.deleteMany({ where: { id: routine.id } });
+    }
+  });
 });

@@ -173,6 +173,8 @@ export const RoutineSchema = z.strictObject({
   concurrency: z.int().min(1).max(64),
   /** Сдвиг приоритета очереди ±2 (§4.1). */
   priority: z.int().min(-2).max(2),
+  /** V2 (U02/U03): вкл/выкл триггеров и запусков без архивации; по умолчанию `true`. */
+  enabled: z.boolean().optional(),
   draftVersionId: IdSchema.optional(),
   publishedVersionId: IdSchema.optional(),
   worktreeJobId: IdSchema.optional(),

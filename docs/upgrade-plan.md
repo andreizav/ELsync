@@ -52,7 +52,7 @@
   - `apps/server/src/elements/`: выделить `PipelineManipulatorAdapter`, гарантирующий работу одного `execute`/`process` в режимах `graph` (с `PipelineDataPayload` + BullMQ) и `api`/`mcp`.
   - **Приёмка:** существующие юнит/интеграционные тесты `@elsync/shared` и `elements` зелёные; новые тесты валидируют `uiSchema`, `executionModel` и отказ opt-out манипулятору при попытке `api`/`mcp` вызова.
 
-- [ ] **U02 — Аддитивная миграция PostgreSQL V2** (`feat/u02-db-schema-v2`)
+- [x] **U02 — Аддитивная миграция PostgreSQL V2** (`feat/u02-db-schema-v2`)
   - `apps/server/prisma/schema.prisma` + аддитивная миграция `u02_v2_schema`:
     - `Routine.enabled Boolean @default(true)` (не путать с `status`);
     - `McpAccessToken`: `namespace String?`, `scopes String[] @default([])`;
@@ -61,6 +61,7 @@
     - Новые модели `AgentInstruction` (`agent_instructions`) и `TokenBudget` (`token_budgets`); опциональные поля `tier Int?` и `agentInstructionId String?` в `TokenUsage`.
   - Обновить `@elsync/shared` (`chat.ts`, `agent.ts`, `routine.ts`, `mcp.ts`) и `seed-database.ts` (идемпотентно).
   - **Приёмка:** `prisma migrate deploy` чисто накатывается поверх существующих миграций; тест паритета enum и все 72+ интеграционных теста зелёные.
+  - Сделано: миграция `20261129150000_u02_v2_schema`; `status`/`scope`/`onLimitAction` — Postgres-enum (`agent_instruction_status`, `token_budget_scope`, `budget_limit_action`) вместо строк; контракты `AgentInstruction`/`TokenBudget` — в `packages/shared/src/instructions.ts` (в `agent.ts` дали бы цикл импорта с `chat.ts`); seed не менялся (дефолты колонок покрывают существующие строки); существующий тест паритета `apps/server/src/database/enum-parity.spec.ts` расширен новыми enum.
 
 - [ ] **U03 — Жизненный цикл рутин (`enabled`, `clone`), `MOVE_TO_CLOUD` и AI-резолвер `Alert & Resume`** (`feat/u03-engine-lifecycle-alerts`)
   - `RoutinesService` + `TriggersService`: учёт `Routine.enabled` (при `enabled = false` триггеры выключаются и ручной/cron запуск запрещается с `409 ROUTINE_DISABLED`), новый `POST /api/v1/routines/:id/clone` (клонирует рутину и граф в `DRAFT` без секретов).

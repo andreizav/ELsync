@@ -84,6 +84,9 @@ export const McpAccessTokenViewSchema = z.strictObject({
   last4: z.string().length(4).nullable(),
   jobId: IdSchema.nullable(),
   elementKeys: z.array(ElementKeySchema),
+  /** V2 (U02/U07): область scoped-токена внешнего шлюза. */
+  namespace: z.string().nullable().optional(),
+  scopes: z.array(z.string().min(1).max(200)).optional(),
   createdAt: IsoDateTimeSchema,
   expiresAt: IsoDateTimeSchema.nullable(),
   revokedAt: IsoDateTimeSchema.nullable(),

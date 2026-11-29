@@ -15,6 +15,10 @@ export function toChatThreadDto(row: {
   routineId: string | null;
   folderId: string | null;
   worktreeJobId: string | null;
+  /** V2 (U02): необязательны — запросы с узким `select` их не выбирают. */
+  scopeType?: 'PROJECT' | 'ROUTINE' | 'ELEMENT';
+  scopeId?: string | null;
+  rollingSummary?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }): ChatThread {
@@ -27,6 +31,9 @@ export function toChatThreadDto(row: {
     ...(row.routineId !== null && { routineId: row.routineId }),
     ...(row.folderId !== null && { folderId: row.folderId }),
     ...(row.worktreeJobId !== null && { worktreeJobId: row.worktreeJobId }),
+    ...(row.scopeType !== undefined && { scopeType: row.scopeType }),
+    ...(row.scopeId != null && { scopeId: row.scopeId }),
+    ...(row.rollingSummary != null && { rollingSummary: row.rollingSummary }),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -41,6 +48,11 @@ export function toChatMessageDto(row: {
   draftPrompt: unknown;
   fileDiff: unknown;
   tokenUsageId: string | null;
+  /** V2 (U02): outbox и учёт модели на сообщение. */
+  status?: 'QUEUED' | 'COMPLETED' | 'FAILED';
+  modelUsed?: string | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
   createdAt: Date;
 }): ChatMessage {
   return {
@@ -56,6 +68,10 @@ export function toChatMessageDto(row: {
       fileDiff: WorktreeDiffSchema.parse(row.fileDiff),
     }),
     ...(row.tokenUsageId !== null && { tokenUsageId: row.tokenUsageId }),
+    ...(row.status !== undefined && { status: row.status }),
+    ...(row.modelUsed != null && { modelUsed: row.modelUsed }),
+    ...(row.inputTokens != null && { inputTokens: row.inputTokens }),
+    ...(row.outputTokens != null && { outputTokens: row.outputTokens }),
     createdAt: row.createdAt.toISOString(),
   };
 }

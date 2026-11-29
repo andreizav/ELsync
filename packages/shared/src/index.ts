@@ -7,6 +7,7 @@ export * from './common.js';
 export * from './device.js';
 export * from './element.js';
 export * from './google.js';
+export * from './instructions.js';
 export * from './mcp.js';
 export * from './memory.js';
 export * from './origin.js';

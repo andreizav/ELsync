@@ -863,6 +863,7 @@ export function toRoutineDto(row: RoutineRow): Routine {
     executionMode: row.executionMode,
     concurrency: row.concurrency,
     priority: row.priority,
+    enabled: row.enabled,
     ...(row.draftVersionId !== null && { draftVersionId: row.draftVersionId }),
     ...(row.publishedVersionId !== null && { publishedVersionId: row.publishedVersionId }),
     ...(row.worktreeJobId !== null && { worktreeJobId: row.worktreeJobId }),
