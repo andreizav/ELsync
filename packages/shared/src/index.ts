@@ -6,6 +6,7 @@ export * from './chat.js';
 export * from './common.js';
 export * from './device.js';
 export * from './element.js';
+export * from './google.js';
 export * from './memory.js';
 export * from './origin.js';
 export * from './payload.js';

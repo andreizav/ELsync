@@ -222,6 +222,22 @@ export class RunExecutorService {
       });
 
       await this.finalizePass(run.tenantId, runId, routine.id, run.target, ac.signal.aborted);
+    } catch (error) {
+      const errorBody = toErrorBody(error);
+      await this.prisma.run.update({
+        where: { id: runId },
+        data: {
+          status: 'FAILED',
+          finishedAt: new Date(),
+          error: errorBody as unknown as Prisma.InputJsonValue,
+        },
+      });
+      this.realtime.publish(
+        run.tenantId,
+        'run.finished',
+        { runId, routineId: run.routineId, status: 'FAILED', target: run.target },
+        { routineId: run.routineId, runId },
+      );
     } finally {
       this.activeAbortControllers.delete(runId);
     }
