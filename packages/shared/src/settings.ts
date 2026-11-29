@@ -213,6 +213,19 @@ export const TestProviderRequestSchema = z.strictObject({
 });
 export type TestProviderRequest = z.infer<typeof TestProviderRequestSchema>;
 
+/** Локальный сервер моделей, найденный на стандартном адресе (LM Studio :1234, Ollama :11434). */
+export const LocalProviderDiscoverySchema = z.strictObject({
+  type: z.enum(['LM_STUDIO', 'OLLAMA']),
+  /** Адрес, который можно сохранить как `baseUrl` провайдера. */
+  baseUrl: z.string(),
+  reachable: z.boolean(),
+  models: z.array(DiscoveredModelSchema),
+  /** Уже подключённый провайдер этого типа (тогда предлагать подключение не нужно). */
+  configuredProviderId: IdSchema.nullable(),
+  error: z.string().optional(),
+});
+export type LocalProviderDiscovery = z.infer<typeof LocalProviderDiscoverySchema>;
+
 export const AvailableModelOptionSchema = z.strictObject({
   key: z.string(),
   label: z.string(),

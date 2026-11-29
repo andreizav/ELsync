@@ -90,6 +90,40 @@ describe('ProviderConnectivityService', () => {
   });
 });
 
+describe('ProviderConnectivityService.discoverLocal', () => {
+  it('находит LM Studio, помечает уже подключённую Ollama и не падает на недоступном', async () => {
+    const ollama = provider({ id: '00000000-0000-4000-8000-00000000000d', type: 'OLLAMA' });
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.startsWith('http://127.0.0.1:1234')) {
+        return { ok: true, json: async () => ({ data: [{ id: 'hermes-4-70b-mlx' }] }) };
+      }
+      throw new Error('ECONNREFUSED');
+    });
+    const service = makeService({
+      providers: [ollama],
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    const found = await service.discoverLocal('t1');
+
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:1234/v1/models', expect.anything());
+    expect(found).toEqual([
+      expect.objectContaining({
+        type: 'LM_STUDIO',
+        baseUrl: 'http://127.0.0.1:1234',
+        reachable: true,
+        configuredProviderId: null,
+        models: [expect.objectContaining({ id: 'hermes-4-70b-mlx' })],
+      }),
+      expect.objectContaining({
+        type: 'OLLAMA',
+        reachable: false,
+        configuredProviderId: ollama.id,
+      }),
+    ]);
+  });
+});
+
 describe('parseProviderConfig', () => {
   it('undefined — без изменений, null — очистка', () => {
     expect(parseProviderConfig('LM_STUDIO', undefined)).toBeUndefined();

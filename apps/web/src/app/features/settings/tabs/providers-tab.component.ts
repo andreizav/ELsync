@@ -4,6 +4,7 @@ import type { AiProvider, ProviderType } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { apiErrorMessage } from '../../../core/api-error';
+import { LocalProvidersBannerComponent } from '../local-providers-banner.component';
 
 const PROVIDER_TYPES: readonly ProviderType[] = [
   'ANTHROPIC',
@@ -16,9 +17,10 @@ const PROVIDER_TYPES: readonly ProviderType[] = [
 /** ИИ-провайдеры (§14.5): ключи — маскированные поля, значение уходит только в сервер; проверка ключа. */
 @Component({
   selector: 'els-providers-tab',
-  imports: [FormsModule, TranslatePipe],
+  imports: [FormsModule, TranslatePipe, LocalProvidersBannerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <els-local-providers-banner (connected)="reload()" />
     <table class="w-full text-xs" data-testid="providers-table">
       <thead class="text-left text-[var(--el-text-muted)]">
         <tr>

@@ -71,6 +71,7 @@ export class LmStudioProviderService {
   async testConnection(
     baseUrl?: string | null,
     apiKey?: string | null,
+    timeoutMs = TEST_TIMEOUT_MS,
   ): Promise<TestProviderConnectionResponse> {
     const normalizedUrl = this.normalizeBaseUrl(baseUrl);
     const start = performance.now();
@@ -79,7 +80,7 @@ export class LmStudioProviderService {
       const res = await this.fetchImpl(`${normalizedUrl}/models`, {
         method: 'GET',
         headers: this.buildHeaders(apiKey),
-        signal: AbortSignal.timeout(TEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
       const latencyMs = Math.round(performance.now() - start);
@@ -114,7 +115,7 @@ export class LmStudioProviderService {
     } catch (error) {
       const latencyMs = Math.round(performance.now() - start);
       const errMsg = describeError(error);
-      this.logger.warn(`LM Studio connection test failed at ${normalizedUrl}: ${errMsg}`);
+      this.logger.debug(`LM Studio connection test failed at ${normalizedUrl}: ${errMsg}`);
       return {
         ok: false,
         latencyMs,
@@ -147,8 +148,10 @@ export class LmStudioProviderService {
         data?: Array<{ id?: string; owned_by?: string }>;
       };
 
+      // Эмбеддинг-модели (`text-embedding-*`) не умеют chat/completions — в выбор модели не попадают.
       return (body.data ?? [])
         .filter((m): m is { id: string; owned_by?: string } => typeof m.id === 'string')
+        .filter((m) => !/embed/i.test(m.id))
         .map((m) => ({
           id: m.id,
           displayName: m.id,

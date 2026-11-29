@@ -62,6 +62,7 @@ import type {
   RunsQuery,
   SettingDefinition,
   SettingValueView,
+  LocalProviderDiscovery,
   SttResponse,
   TestProviderConnectionResponse,
   TestProviderRequest,
@@ -383,6 +384,12 @@ export class ApiService {
   testProviderById(id: string): Promise<TestProviderConnectionResponse> {
     return firstValueFrom(
       this.http.post<TestProviderConnectionResponse>(`${BASE}/providers/${id}/test`, {}),
+    );
+  }
+
+  discoverLocalProviders(): Promise<LocalProviderDiscovery[]> {
+    return firstValueFrom(
+      this.http.get<LocalProviderDiscovery[]>(`${BASE}/providers/local-discovery`),
     );
   }
 

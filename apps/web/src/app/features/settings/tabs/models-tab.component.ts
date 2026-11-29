@@ -5,6 +5,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { apiErrorMessage } from '../../../core/api-error';
 import { loadModelOptions, modelKey, type ModelOption } from './provider-models';
+import { LocalProvidersBannerComponent } from '../local-providers-banner.component';
 
 const PURPOSES: readonly ModelPurpose[] = [
   'routine_build',
@@ -23,9 +24,10 @@ interface ProfileDraft {
 /** Профили моделей (§11.2): основная → fallback по назначениям; выбор только из списка провайдера. */
 @Component({
   selector: 'els-models-tab',
-  imports: [FormsModule, TranslatePipe],
+  imports: [FormsModule, TranslatePipe, LocalProvidersBannerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <els-local-providers-banner (connected)="reload()" />
     @if (options().length === 0) {
       <p class="text-xs text-[var(--el-text-muted)]">
         {{ 'SETTINGS.MODELS.NO_MODELS' | translate }}

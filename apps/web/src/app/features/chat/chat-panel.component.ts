@@ -30,6 +30,7 @@ import { VoiceButtonComponent } from '../../shared/voice-button/voice-button.com
 import { AgentJobSession } from '../agent-job/agent-job.session';
 import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.component';
 import { apiErrorMessage } from '../../core/api-error';
+import { LocalProvidersBannerComponent } from '../settings/local-providers-banner.component';
 import { providerBadge } from '../settings/tabs/provider-models';
 
 export interface ChatTargetOption {
@@ -58,12 +59,14 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
     TranslatePipe,
     VoiceButtonComponent,
     JobPublishPanelComponent,
+    LocalProvidersBannerComponent,
   ],
   // FILE_WRITE: задача CHAT_FILE_WRITE треда — гейты, дифф и публикация прямо в чате (§3.7).
   providers: [AgentJobSession],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="flex h-full flex-col bg-[var(--el-bg-surface)] text-[var(--el-text)]">
+      <els-local-providers-banner class="px-3 pt-2" (connected)="loadTargets()" />
       <div
         class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--el-border)] px-3 py-2.5"
       >

@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   type AiProvider,
   type AvailableModelOption,
+  type LocalProviderDiscovery,
   type ProviderType,
   type TestProviderConnectionResponse,
   type TestProviderRequest,
@@ -14,6 +15,22 @@ import { LmStudioProviderService } from './lm-studio-provider.service.js';
 import { ProvidersService } from './providers.service.js';
 
 const TEST_TIMEOUT_MS = 6_000;
+/** Короткий таймаут автообнаружения: неработающий локальный сервер не должен тормозить UI. */
+const DISCOVERY_TIMEOUT_MS = 1_500;
+
+/** Стандартные адреса локальных серверов; в Docker переопределяются (`host.docker.internal`). */
+function localDiscoveryTargets(): Array<{ type: 'LM_STUDIO' | 'OLLAMA'; baseUrl: string }> {
+  return [
+    {
+      type: 'LM_STUDIO',
+      baseUrl: process.env['ELSYNC_LMSTUDIO_URL']?.trim() || 'http://127.0.0.1:1234',
+    },
+    {
+      type: 'OLLAMA',
+      baseUrl: process.env['ELSYNC_OLLAMA_URL']?.trim() || 'http://127.0.0.1:11434',
+    },
+  ];
+}
 
 export function isLocalProviderType(type: ProviderType): boolean {
   return type === 'OLLAMA' || type === 'LM_STUDIO';
@@ -60,6 +77,31 @@ export class ProviderConnectivityService {
     return lists.flat();
   }
 
+  /**
+   * Автообнаружение LM Studio / Ollama на стандартных адресах (только фиксированные адреса из
+   * окружения, не из запроса — поэтому доступно роли `view`).
+   */
+  async discoverLocal(tenantId: string): Promise<LocalProviderDiscovery[]> {
+    const configured = await this.providers.list(tenantId);
+    return Promise.all(
+      localDiscoveryTargets().map(async ({ type, baseUrl }) => {
+        const res =
+          type === 'LM_STUDIO'
+            ? await this.lmStudio.testConnection(baseUrl, null, DISCOVERY_TIMEOUT_MS)
+            : await this.testOllama(baseUrl, DISCOVERY_TIMEOUT_MS);
+        const existing = configured.find((p) => p.type === type);
+        return {
+          type,
+          baseUrl: baseUrl.replace(/\/+$/, ''),
+          reachable: res.ok,
+          models: res.models,
+          configuredProviderId: existing?.id ?? null,
+          ...(res.error !== undefined && { error: res.error }),
+        };
+      }),
+    );
+  }
+
   /** Проверка несохранённых настроек (форма создания провайдера). */
   async testUnsaved(body: TestProviderRequest): Promise<TestProviderConnectionResponse> {
     if (body.type === 'LM_STUDIO' || body.type === 'OPENAI_COMPAT') {
@@ -100,12 +142,15 @@ export class ProviderConnectivityService {
     };
   }
 
-  private async testOllama(baseUrl?: string): Promise<TestProviderConnectionResponse> {
+  private async testOllama(
+    baseUrl?: string,
+    timeoutMs = TEST_TIMEOUT_MS,
+  ): Promise<TestProviderConnectionResponse> {
     const base = (baseUrl?.trim() || 'http://localhost:11434').replace(/\/+$/, '');
     const start = performance.now();
     try {
       const res = await this.fetchImpl(`${base}/api/tags`, {
-        signal: AbortSignal.timeout(TEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const latencyMs = Math.round(performance.now() - start);
       if (!res.ok) {

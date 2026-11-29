@@ -277,6 +277,10 @@
       "KEY": "Group",
       "TOKENS": "Tokens",
       "TOTAL": "Total: input {{input}}, output {{output}}"
+    },
+    "LOCAL_PROVIDERS": {
+      "CONNECT": "Connect",
+      "FOUND": "Found {{product}} at {{url}} — {{count}} models. Connect it as a provider?"
     }
   },
   "CHAT": {

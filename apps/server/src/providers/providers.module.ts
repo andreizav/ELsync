@@ -17,6 +17,7 @@ import {
   type AiProvider,
   type AvailableModelOption,
   type CreateAiProviderRequest,
+  type LocalProviderDiscovery,
   type ProviderCheckResponse,
   type ProviderModelInfo,
   type TestProviderConnectionResponse,
@@ -52,6 +53,12 @@ export class ProvidersController {
   @RequireAction('view')
   availableModels(@Origin() origin: RequestOrigin): Promise<AvailableModelOption[]> {
     return this.connectivity.listAvailableModels(origin.tenantId);
+  }
+
+  @Get('local-discovery')
+  @RequireAction('view')
+  localDiscovery(@Origin() origin: RequestOrigin): Promise<LocalProviderDiscovery[]> {
+    return this.connectivity.discoverLocal(origin.tenantId);
   }
 
   /** Исходящий запрос по произвольному адресу — только admin (как создание провайдера). */
