@@ -40,6 +40,9 @@ ENV HOME=/srv/elsync/home \
     UV_CACHE_DIR=/srv/elsync/cache/uv \
     UV_PYTHON_DOWNLOADS=never
 
+# Prisma CLI (migrate/seed в entrypoint): без телеметрии и проверки обновлений (checkpoint.prisma.io).
+ENV CHECKPOINT_DISABLE=1
+
 WORKDIR /srv/elsync/repo
 EXPOSE 3000
 ENTRYPOINT ["tini", "--", "elsync-entrypoint"]

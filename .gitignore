@@ -4,6 +4,8 @@ dist/
 .angular/
 coverage/
 *.tsbuildinfo
+# Prisma Client генерируется из schema.prisma (pnpm build/typecheck/test)
+apps/server/src/generated/
 
 # Python (ai-worker)
 __pycache__/

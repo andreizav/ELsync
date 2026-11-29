@@ -1,0 +1,9 @@
+{
+  "key": "ui.language",
+  "group": "language",
+  "label": { "ru": "Язык интерфейса", "en": "Interface language" },
+  "type": "select",
+  "options": ["ru", "en"],
+  "required": true,
+  "origin": "BUILTIN"
+}

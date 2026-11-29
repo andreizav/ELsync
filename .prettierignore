@@ -2,6 +2,7 @@ dist/
 coverage/
 .angular/
 node_modules/
+apps/server/src/generated/
 pnpm-lock.yaml
 apps/ai-worker/
 .deploy-staging/

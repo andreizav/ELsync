@@ -1,0 +1,13 @@
+{
+  "key": "engine.confirmScope",
+  "group": "engine",
+  "label": { "ru": "Пошаговое подтверждение", "en": "Step confirmation" },
+  "help": {
+    "ru": "Режим step_confirm: подтверждать шаги только для первого item или для каждого (§4.3).",
+    "en": "step_confirm mode: confirm steps for the first item only or for every item (§4.3)."
+  },
+  "type": "select",
+  "options": ["first_item", "every_item"],
+  "required": true,
+  "origin": "BUILTIN"
+}

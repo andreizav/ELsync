@@ -3,6 +3,18 @@ import { z } from 'zod';
 /** Базовый префикс REST API (§8). */
 export const API_PREFIX = 'api/v1';
 
+/** Тело доменной ошибки (`ElsyncError`): код — машинный, message — для человека. */
+export const ErrorBodySchema = z.strictObject({
+  code: z.string().regex(/^[A-Z][A-Z0-9_]*$/, 'код ошибки в UPPER_SNAKE_CASE'),
+  message: z.string().min(1),
+  details: z.unknown().optional(),
+});
+export type ErrorBody = z.infer<typeof ErrorBodySchema>;
+
+/** Ответ REST с ошибкой: `{ error: { code, message, details? } }` (§8). */
+export const ErrorResponseSchema = z.strictObject({ error: ErrorBodySchema });
+export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;
+
 export const HealthStatusSchema = z.enum(['ok', 'degraded', 'down']);
 export type HealthStatus = z.infer<typeof HealthStatusSchema>;
 
