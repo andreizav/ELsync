@@ -8,6 +8,7 @@ import {
 } from './agent.js';
 import { AlertSchema } from './alert.js';
 import { ErrorBodySchema, HealthComponentsSchema } from './api.js';
+import { ChatMessageSchema } from './chat.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { LifecycleStatusSchema } from './element.js';
 import { RoutineGraphSchema } from './routine.js';
@@ -79,6 +80,8 @@ export const RealtimeEventSchemas = {
     ok: z.boolean(),
     message: z.string().optional(),
   }),
+  /** Новое сообщение Чата проекта (в т.ч. асинхронный ответ FILE_WRITE с `fileDiff`). */
+  'chat.message': ChatMessageSchema,
   'usage.updated': z.strictObject({
     provider: ProviderTypeSchema,
     modelId: z.string().min(1),
@@ -106,7 +109,7 @@ export const REALTIME_EVENT_TYPES = Object.keys(RealtimeEventSchemas) as [
   ...RealtimeEventType[],
 ];
 
-export type RealtimeRoomKind = 'tenant' | 'routine' | 'run' | 'job';
+export type RealtimeRoomKind = 'tenant' | 'routine' | 'run' | 'job' | 'chat';
 
 /** В какие комнаты публикуется событие (таблица §9). */
 export const REALTIME_EVENT_ROOMS = {
@@ -127,6 +130,7 @@ export const REALTIME_EVENT_ROOMS = {
   'agent.input_request': ['job', 'tenant'],
   'agent.gates.result': ['job'],
   'agent.publish.progress': ['job', 'tenant'],
+  'chat.message': ['chat'],
   'usage.updated': ['tenant'],
   'server.restarting': ['tenant'],
 } as const satisfies Record<RealtimeEventType, readonly RealtimeRoomKind[]>;
@@ -155,11 +159,11 @@ export function parseRealtimeEnvelope(input: unknown): RealtimeEnvelope {
 
 // ── client → server ────────────────────────────────────────────────
 
-/** Комната подписки; `tenant:<id>` клиент получает автоматически. */
+/** Комната подписки (`chat:<threadId>` — тред Чата проекта); `tenant:<id>` клиент получает автоматически. */
 export const RealtimeRoomSchema = z
   .string()
   .regex(
-    /^(routine|run|job):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    /^(routine|run|job|chat):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     'комната вида routine:<uuid>',
   );
 export type RealtimeRoom = z.infer<typeof RealtimeRoomSchema>;

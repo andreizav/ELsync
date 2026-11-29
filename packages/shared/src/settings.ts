@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IdSchema, LocalizedTextSchema } from './common.js';
+import { IdSchema, IsoDateTimeSchema, LocalizedTextSchema } from './common.js';
 
 /** Ключ настройки: `google.oauth.clientId`, `telegram.botToken`. */
 export const SettingKeySchema = z
@@ -62,10 +62,154 @@ export const SettingDefinitionSchema = z
   });
 export type SettingDefinition = z.infer<typeof SettingDefinitionSchema>;
 
+// ── Секреты в API (§13.2): значение наружу не отдаётся никогда ───────
+
+export const SECRET_MASK = '••••';
+
+/** `••••1234`; без last4 (короткий секрет) — только `••••`. */
+export function maskSecret(last4: string | null | undefined): string {
+  return last4 ? `${SECRET_MASK}${last4}` : SECRET_MASK;
+}
+
+/** Что API знает о секрете: id, подпись, последние 4 символа, время изменения. */
+export const SecretMetaSchema = z.strictObject({
+  secretId: IdSchema,
+  label: z.string().min(1),
+  /** null — секрет короче 12 символов: показывать хвост небезопасно. */
+  last4: z.string().length(4).nullable(),
+  masked: z.string().startsWith(SECRET_MASK),
+  updatedAt: IsoDateTimeSchema,
+});
+export type SecretMeta = z.infer<typeof SecretMetaSchema>;
+
+/** Значение секрета во входящем запросе (ключ API, токен); пробелы по краям отбрасываются. */
+export const SecretInputSchema = z.string().trim().min(1).max(16_384);
+
+// ── Значения настроек (§8.2: GET /settings/values, PUT /settings/values/:key) ──
+
+/** Схема значения для конкретного определения (сервер и форма UI). */
+export function settingValueSchema(definition: {
+  type: SettingType;
+  options?: readonly string[] | undefined;
+}): z.ZodType {
+  switch (definition.type) {
+    case 'string':
+      return z.string().max(10_000);
+    case 'secret':
+      return SecretInputSchema;
+    case 'number':
+      return z.number();
+    case 'boolean':
+      return z.boolean();
+    case 'select': {
+      const [first, ...rest] = definition.options ?? [];
+      return first === undefined ? z.never() : z.enum([first, ...rest]);
+    }
+    case 'json':
+      return z.json();
+  }
+}
+
+/** Тело `PUT /settings/values/:key`; `null` — сбросить значение (секрет удаляется). */
+export const PutSettingValueRequestSchema = z.strictObject({ value: z.json().nullable() });
+export type PutSettingValueRequest = z.infer<typeof PutSettingValueRequestSchema>;
+
+export const SettingValueViewSchema = z.strictObject({
+  key: SettingKeySchema,
+  type: SettingTypeSchema,
+  isSet: z.boolean(),
+  /** Значение не-секретной настройки; у секрета и незаданной настройки — null. */
+  value: z.json().nullable(),
+  /** Только type = 'secret'. */
+  secret: SecretMetaSchema.nullable(),
+  updatedAt: IsoDateTimeSchema.nullable(),
+});
+export type SettingValueView = z.infer<typeof SettingValueViewSchema>;
+
 // ── ИИ-провайдеры и профили моделей (§11) ───────────────────────────
 
 export const ProviderTypeSchema = z.enum(['ANTHROPIC', 'GEMINI', 'OLLAMA', 'OPENAI_COMPAT']);
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
+
+/** Что обязательно для провайдера: облачным — ключ, локальным/совместимым — адрес. */
+export const PROVIDER_REQUIREMENTS = {
+  ANTHROPIC: { apiKey: true, baseUrl: false },
+  GEMINI: { apiKey: true, baseUrl: false },
+  OLLAMA: { apiKey: false, baseUrl: true },
+  OPENAI_COMPAT: { apiKey: false, baseUrl: true },
+} as const satisfies Record<ProviderType, { apiKey: boolean; baseUrl: boolean }>;
+
+/** Нарушения требований провайдера (для создания и для итогового состояния после PATCH). */
+export function providerConfigIssues(
+  type: ProviderType,
+  state: { hasApiKey: boolean; baseUrl: string | null | undefined },
+): { field: 'apiKey' | 'baseUrl'; message: string }[] {
+  const required = PROVIDER_REQUIREMENTS[type];
+  const issues: { field: 'apiKey' | 'baseUrl'; message: string }[] = [];
+  if (required.apiKey && !state.hasApiKey) {
+    issues.push({ field: 'apiKey', message: `провайдеру ${type} нужен ключ API` });
+  }
+  if (required.baseUrl && !state.baseUrl) {
+    issues.push({ field: 'baseUrl', message: `провайдеру ${type} нужен baseUrl` });
+  }
+  return issues;
+}
+
+/** http(s)-адрес без логина/пароля в URL: учётные данные — только секретом. */
+export const ProviderBaseUrlSchema = z
+  .url({ protocol: /^https?$/ })
+  .max(2048)
+  .refine(
+    (value) => !/^https?:\/\/[^/?#]*@/i.test(value),
+    'учётные данные в URL запрещены — используйте apiKey',
+  );
+
+const ProviderNameSchema = z.string().trim().min(1).max(100);
+
+/** Провайдер в ответах API: ключ — только метаданными секрета. */
+export const AiProviderSchema = z.strictObject({
+  id: IdSchema,
+  type: ProviderTypeSchema,
+  name: ProviderNameSchema,
+  baseUrl: z.string().nullable(),
+  enabled: z.boolean(),
+  apiKey: SecretMetaSchema.nullable(),
+  lastCheckAt: IsoDateTimeSchema.nullable(),
+  lastCheckOk: z.boolean().nullable(),
+});
+export type AiProvider = z.infer<typeof AiProviderSchema>;
+
+export const CreateAiProviderRequestSchema = z
+  .strictObject({
+    type: ProviderTypeSchema,
+    name: ProviderNameSchema,
+    baseUrl: ProviderBaseUrlSchema.optional(),
+    apiKey: SecretInputSchema.optional(),
+    enabled: z.boolean().default(true),
+  })
+  .superRefine((request, ctx) => {
+    const issues = providerConfigIssues(request.type, {
+      hasApiKey: request.apiKey !== undefined,
+      baseUrl: request.baseUrl,
+    });
+    for (const { field, message } of issues) {
+      ctx.addIssue({ code: 'custom', message, path: [field] });
+    }
+  });
+export type CreateAiProviderRequest = z.infer<typeof CreateAiProviderRequestSchema>;
+
+/** `null` у `baseUrl`/`apiKey` — удалить значение (если тип провайдера это допускает). */
+export const UpdateAiProviderRequestSchema = z
+  .strictObject({
+    name: ProviderNameSchema.optional(),
+    baseUrl: ProviderBaseUrlSchema.nullable().optional(),
+    apiKey: SecretInputSchema.nullable().optional(),
+    enabled: z.boolean().optional(),
+  })
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
+    message: 'нужно хотя бы одно поле',
+  });
+export type UpdateAiProviderRequest = z.infer<typeof UpdateAiProviderRequestSchema>;
 
 export const ModelPurposeSchema = z.enum([
   'routine_build',

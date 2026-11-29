@@ -1,5 +1,9 @@
 import {
   AgentJobStatusSchema,
+  ChatModeSchema,
+  ChatRoleSchema,
+  RoleSchema,
+  WorktreeKindSchema,
   ContextModeSchema,
   DefinitionOriginSchema,
   DeviceCategorySchema,
@@ -34,6 +38,10 @@ describe('enum Prisma ≡ контракты @elsync/shared', () => {
     ['AgentJobStatus', Db.AgentJobStatus, AgentJobStatusSchema.options],
     ['InputKind', Db.InputKind, UserInputKindSchema.options],
     ['InputStatus', Db.InputStatus, UserInputStatusSchema.options],
+    ['Role', Db.Role, RoleSchema.options],
+    ['WorktreeKind', Db.WorktreeKind, WorktreeKindSchema.options],
+    ['ChatMode', Db.ChatMode, ChatModeSchema.options],
+    ['ChatRole', Db.ChatRole, ChatRoleSchema.options],
   ])('%s', (_name, prismaEnum, contract) => {
     expect(Object.values(prismaEnum)).toEqual([...contract]);
   });

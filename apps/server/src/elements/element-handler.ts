@@ -8,6 +8,7 @@ import type {
   PipelineDataPayload,
   ProviderType,
 } from '@elsync/shared';
+import type { SecretValue } from '../secrets/secret-value.js';
 
 /**
  * Рантайм-контракт обработчиков элементов (§3.2). Живёт в сервере, а не в `@elsync/shared`:
@@ -57,18 +58,28 @@ export interface LlmGateway {
   complete(request: LlmCompleteRequest): Promise<LlmCompleteResult>;
 }
 
+/**
+ * Режим вызова элемента (§3.2.1). Манипулятор пишется один раз и работает во всех трёх режимах:
+ * `graph` — узел рутины (`RunExecutor`), `api` — `POST /elements/:key/invoke`, `mcp` — инструмент
+ * `element__<key>` или `elsync-mcp --element <key>`. Вне графа нет рутины и состояния узла, поэтому
+ * манипулятор не опирается на `node.routineId`, а `ledger` там — no-op.
+ */
+export type ElementInvocation = 'graph' | 'api' | 'mcp';
+
 export interface ElementContext {
   origin: OriginContext;
+  invocation: ElementInvocation;
   node: {
-    /** nodeKey (≡ GraphNode.id) */
+    /** nodeKey (≡ GraphNode.id); вне графа — id вызова (`invocationId`). */
     id: string;
-    routineId: string;
+    /** Только `invocation = 'graph'`. */
+    routineId?: string;
     config: unknown;
     contextMode: ContextMode;
     preserveIncomingKind: boolean;
   };
-  /** Только серверная сторона; значение не логируется. */
-  secrets: { get(ref: string): Promise<string> };
+  /** Только серверная сторона; `SecretValue` не сериализуется и не попадает в логи (§13.2). */
+  secrets: { get(ref: string): Promise<SecretValue> };
   artifacts: {
     write(name: string, data: Buffer | NodeJS.ReadableStream, mime: string): Promise<FileRef>;
     read(ref: FileRef): NodeJS.ReadableStream;

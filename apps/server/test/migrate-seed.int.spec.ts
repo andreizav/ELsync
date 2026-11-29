@@ -108,6 +108,14 @@ describe('prisma migrate deploy + seed на чистой БД', () => {
       kind: 'MANIPULATOR',
       inputKinds: ['image'],
       implementationPath: 'apps/server/src/elements/manipulator/image.grayscale/',
+      // Манипулятор по умолчанию доступен через REST invoke и MCP (§3.2.1).
+      exposeApi: true,
+      exposeMcp: true,
+      inputSchema: null,
+    });
+    expect(elements.find((e) => e.key === 'local.folder.source')).toMatchObject({
+      exposeApi: false,
+      exposeMcp: false,
     });
 
     const secret = await prisma.settingDefinition.findUnique({

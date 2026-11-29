@@ -9,8 +9,17 @@ export interface DefinedElement<C extends z.ZodType = z.ZodType> {
   implementationPath: string;
 }
 
-export type ElementSpec<C extends z.ZodType> = Omit<ElementManifest, 'configSchema'> & {
+/**
+ * `input`/`output` — Zod-схемы вызова манипулятора через API/MCP (§3.2.1); из них генерируются
+ * `inputSchema`/`outputSchema` манифеста. Не заданы — действует общая схема вызова.
+ */
+export type ElementSpec<C extends z.ZodType> = Omit<
+  ElementManifest,
+  'configSchema' | 'inputSchema' | 'outputSchema'
+> & {
   config: C;
+  input?: z.ZodType;
+  output?: z.ZodType;
 };
 
 const KIND_DIR: Record<ElementKind, string> = {
@@ -29,11 +38,15 @@ export function elementImplementationPath(kind: ElementKind, key: string): strin
  */
 export function defineElement<C extends z.ZodType>({
   config,
+  input,
+  output,
   ...spec
 }: ElementSpec<C>): DefinedElement<C> {
   const manifest = ElementManifestSchema.parse({
     ...spec,
     configSchema: z.toJSONSchema(config, { io: 'input' }),
+    ...(input && { inputSchema: z.toJSONSchema(input, { io: 'input' }) }),
+    ...(output && { outputSchema: z.toJSONSchema(output, { io: 'output' }) }),
   });
   return {
     manifest,

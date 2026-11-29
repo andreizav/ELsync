@@ -17,7 +17,9 @@ description: Ядро правил elsync — архитектурные инв�
 7. **Очередь:** любые запуски — через BullMQ (`runs` queue) с приоритетом и лимитом параллелизма; прямой вызов исполнения в обход очереди запрещён (кроме юнит-тестов).
 8. **Идемпотентность:** обработка элемента источника проходит дедупликацию `SHA-256(normalizedPathOrId | contentSha256 | sourceOrRunMarker)` в рамках `namespace`. Собственные записи движка в наблюдаемые папки игнорируются (write-ledger).
 9. **Сбой шага:** снапшот входа шага сохраняется, запуск → `PAUSED_ALERT`, продолжение только с прерванного шага (`retry | skip_step | abort_run`). Тихое проглатывание ошибок запрещено.
-10. **Самомодификация кода** (рутины, элементы, настройки, созданные агентом) — только через git worktree → гейты (build/typecheck/test + path-allowlist) → явное подтверждение пользователя → merge в `main`. Агент никогда не пишет в рабочую копию `main` напрямую.
+10. **Самомодификация кода** (рутины, элементы, настройки, созданные агентом, файлы из Чата проекта) — только через git worktree → гейты (build/typecheck/test + path-allowlist) → явное подтверждение пользователя → merge в `main`. Агент никогда не пишет в рабочую копию `main` напрямую.
+11. **Манипулятор — MCP-ready модуль:** один `handler.ts` без изменений работает узлом графа, через `POST /elements/:key/invoke` и как MCP-инструмент `element__<key>` / `elsync-mcp --element <key>` (spec §3.2.1). Он не зависит от `ctx.node.routineId` и `ElementState`, описывает вход/выход (`inputSchema`/`outputSchema`) и доступность (`exposure`); вызов вне графа идёт только через сервер (секреты, `LlmGateway`, учёт токенов).
+12. **Чат проекта:** режим `CHAT_ONLY` (по умолчанию) строго read-only — ничего не пишет в репозиторий и БД, кроме сообщений и `token_usage`; `FILE_WRITE` — только задача `CHAT_FILE_WRITE` в worktree с отдельным allowlist (§6).
 
 ## 2. Безопасность (по умолчанию)
 - **Сеть:** PostgreSQL, Redis, Qdrant, ai-worker в `docker-compose.yml` публикуются только на `127.0.0.1`. Web/API — тоже `127.0.0.1` по умолчанию; наружу — только через Tailscale/SSH-туннель или явный `ELSYNC_BIND_HOST`, с предупреждением в логах (в Фазе 1 нет логина).
@@ -48,12 +50,12 @@ description: Ядро правил elsync — архитектурные инв�
 
 ## 5. Сборка, тесты, коммиты
 - Перед коммитом тикета: `pnpm build`, `pnpm typecheck`, `pnpm test` — зелёные. Каждый тикет — отдельный коммит-save point (Conventional Commits: `feat(engine): …`).
-- Ветки: `feat/t<NN>-<slug>` для тикетов, `feat/routine-<slug>`, `feat/element-<slug>`, `feat/setting-<slug>` — для агентских worktree.
+- Ветки: `feat/t<NN>-<slug>` для тикетов, `feat/routine-<slug>`, `feat/element-<slug>`, `feat/setting-<slug>`, `feat/chat-<slug>` — для агентских worktree.
 
 ## 6. Git worktree (агентские изменения)
 - Каталог: `$ELSYNC_WORKTREES_DIR/<kind>-<slug>` (вне репозитория). Один worktree на одну рутину/элемент/настройку.
 - Зависимости в worktree: `pnpm install --frozen-lockfile --prefer-offline` (общий store). Изменение lock-файла = запрос подтверждения у пользователя.
-- **Path-allowlist** (что агент может менять без доп. подтверждения): `apps/server/src/elements/**`, `apps/web/src/app/elements/**`, `packages/shared/src/elements/**`, `config/settings/definitions/**`, `apps/web/src/assets/i18n/**`, `.claude/skills/routines/**`, тесты к ним. Всё остальное — карточка подтверждения с диффом.
+- **Path-allowlist** (что агент может менять без доп. подтверждения): `apps/server/src/elements/**`, `apps/web/src/app/elements/**`, `packages/shared/src/elements/**`, `config/settings/definitions/**`, `apps/web/src/assets/i18n/**`, `.claude/skills/routines/**`, тесты к ним. Для `CHAT_FILE_WRITE` (Чат проекта, «Создание файлов») — только `.claude/skills/**`, `docs/**`, `README.md`, `reports/**`. Всё остальное — карточка подтверждения с диффом. Источник истины в коде — `agentPathAllowlist(kind)` из `@elsync/shared`.
 - Гейты перед merge: build + typecheck + test в worktree, path-allowlist, отсутствие миграций/секретов, `git merge --no-ff` без конфликтов (иначе rebase на свежий `main` и повтор гейтов).
 - После merge: генерация `.claude/skills/routines/<slug>/SKILL.md` (для рутин), индексация в Qdrant, перезапуск сервера, `git worktree remove` + `git branch -d`.
 

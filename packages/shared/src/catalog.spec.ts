@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { AgentPromptSchema, UserInputRequestSchema } from './agent.js';
-import { ElementManifestSchema, type ElementManifest } from './element.js';
+import {
+  AgentPromptSchema,
+  UserInputRequestSchema,
+  agentPathAllowlist,
+  CHAT_FILE_WRITE_PATH_ALLOWLIST,
+} from './agent.js';
+import {
+  ElementInvokeRequestSchema,
+  ElementManifestSchema,
+  elementExposure,
+  elementMcpToolName,
+  type ElementManifest,
+} from './element.js';
 import { ExperiencePayloadSchema } from './memory.js';
 import { ModelProfileSchema, SettingDefinitionSchema } from './settings.js';
 
@@ -49,8 +60,72 @@ describe('ElementManifestSchema', () => {
     ['ключ с заглавными', { key: 'Image.Grayscale' }],
     ['нет en-названия', { name: { ru: 'Ч/б' } }],
     ['requiredSecrets с плохим ключом', { requiredSecrets: ['Google OAuth'] }],
+    ['exposure без mcp', { exposure: { api: true } }],
+    [
+      'inputSchema у источника',
+      { kind: 'SOURCE', inputKinds: [], inputSchema: { type: 'object' } },
+    ],
+    [
+      'outputSchema у приёмника',
+      { kind: 'RECEIVER', outputKinds: [], outputSchema: { type: 'object' } },
+    ],
+    [
+      'приёмник, открытый для MCP',
+      { kind: 'RECEIVER', outputKinds: [], exposure: { api: false, mcp: true } },
+    ],
   ])('отклоняет: %s', (_name, overrides) => {
     expect(ElementManifestSchema.safeParse({ ...grayscale, ...overrides }).success).toBe(false);
+  });
+});
+
+describe('Манипулятор как MCP/API-модуль (§3.2.1)', () => {
+  it('манипулятор по умолчанию доступен и через API, и через MCP; источник/приёмник — нет', () => {
+    expect(elementExposure(grayscale)).toEqual({ api: true, mcp: true });
+    expect(elementExposure({ kind: 'MANIPULATOR', exposure: { api: true, mcp: false } })).toEqual({
+      api: true,
+      mcp: false,
+    });
+    expect(elementExposure({ kind: 'SOURCE' })).toEqual({ api: false, mcp: false });
+    expect(elementExposure({ kind: 'RECEIVER', exposure: { api: false, mcp: false } })).toEqual({
+      api: false,
+      mcp: false,
+    });
+  });
+
+  it('принимает манипулятор с inputSchema/outputSchema и явным exposure', () => {
+    const manifest = {
+      ...grayscale,
+      inputSchema: { type: 'object', properties: { kind: { const: 'image' } } },
+      outputSchema: { type: 'object' },
+      exposure: { api: true, mcp: false },
+    };
+    expect(ElementManifestSchema.parse(manifest).exposure).toEqual({ api: true, mcp: false });
+  });
+
+  it('имя MCP-инструмента однозначно и без точек', () => {
+    expect(elementMcpToolName('image.grayscale')).toBe('element__image_grayscale');
+    expect(elementMcpToolName('gdrive.folder-copy.receiver')).toBe(
+      'element__gdrive_folder-copy_receiver',
+    );
+    expect(() => elementMcpToolName('../etc')).toThrow();
+  });
+
+  it('invoke-запрос: config + input без служебных полей конверта', () => {
+    expect(
+      ElementInvokeRequestSchema.safeParse({
+        config: { nameTemplate: '{name}_bw{ext}' },
+        input: { kind: 'text', data: 'привет' },
+      }).success,
+    ).toBe(true);
+    expect(
+      ElementInvokeRequestSchema.safeParse({
+        config: {},
+        input: { kind: 'text', data: 'x', origin: { tenantId: 'local' } },
+      }).success,
+    ).toBe(false);
+    expect(
+      ElementInvokeRequestSchema.safeParse({ config: {}, input: { kind: 'zip' } }).success,
+    ).toBe(false);
   });
 });
 
@@ -125,6 +200,29 @@ describe('AgentPromptSchema', () => {
       true,
     );
     expect(AgentPromptSchema.safeParse({ ...base, kind: 'ADD_SETTING' }).success).toBe(true);
+  });
+
+  it('CHAT_FILE_WRITE требует chatThreadId, у остальных видов он запрещён', () => {
+    const chatThreadId = '2b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
+    expect(AgentPromptSchema.safeParse({ ...base, kind: 'CHAT_FILE_WRITE' }).success).toBe(false);
+    expect(
+      AgentPromptSchema.safeParse({ ...base, kind: 'CHAT_FILE_WRITE', chatThreadId }).success,
+    ).toBe(true);
+    expect(
+      AgentPromptSchema.safeParse({ ...base, kind: 'ADD_SETTING', chatThreadId }).success,
+    ).toBe(false);
+  });
+
+  it('allowlist CHAT_FILE_WRITE — только скиллы, docs, README и отчёты', () => {
+    expect(agentPathAllowlist('CHAT_FILE_WRITE')).toEqual([
+      '.claude/skills/**',
+      'docs/**',
+      'README.md',
+      'reports/**',
+    ]);
+    expect(agentPathAllowlist('CHAT_FILE_WRITE')).toBe(CHAT_FILE_WRITE_PATH_ALLOWLIST);
+    expect(agentPathAllowlist('CREATE_ELEMENT')).toContain('apps/server/src/elements/**');
+    expect(agentPathAllowlist('CREATE_ELEMENT')).not.toContain('docs/**');
   });
 });
 

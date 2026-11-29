@@ -1,4 +1,4 @@
-import type { ModelPurpose, SettingDefinition } from '@elsync/shared';
+import { elementExposure, type ModelPurpose, type SettingDefinition } from '@elsync/shared';
 import { BUILTIN_ELEMENTS } from '../elements/index.js';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
 
@@ -93,6 +93,7 @@ export async function seedDatabase(
       });
 
       for (const { manifest, implementationPath } of BUILTIN_ELEMENTS) {
+        const exposure = elementExposure(manifest);
         const fields = {
           kind: manifest.kind,
           origin: 'BUILTIN',
@@ -103,6 +104,12 @@ export async function seedDatabase(
           inputKinds: manifest.inputKinds,
           outputKinds: manifest.outputKinds,
           requiredSecrets: manifest.requiredSecrets ?? [],
+          inputSchema:
+            (manifest.inputSchema as Prisma.InputJsonObject | undefined) ?? Prisma.DbNull,
+          outputSchema:
+            (manifest.outputSchema as Prisma.InputJsonObject | undefined) ?? Prisma.DbNull,
+          exposeApi: exposure.api,
+          exposeMcp: exposure.mcp,
           implementationPath,
         } as const;
         await tx.elementDefinition.upsert({

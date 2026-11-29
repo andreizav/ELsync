@@ -4,10 +4,14 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app/app.module.js';
 import { bindHostWarning } from './app/bind-host.js';
 import { configureApp } from './app/configure-app.js';
+import { createLogger } from './logging/logger.js';
+import { PinoNestLogger } from './logging/pino-nest-logger.js';
+
+const rootLogger = createLogger();
 
 async function bootstrap(): Promise<void> {
+  const app = await NestFactory.create(AppModule, { logger: new PinoNestLogger(rootLogger) });
   const logger = new Logger('Bootstrap');
-  const app = await NestFactory.create(AppModule);
   configureApp(app);
   app.enableShutdownHooks();
 
@@ -23,6 +27,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  console.error(error);
+  // Через pino: SecretScrubber убирает из ошибки строки подключения и ключи.
+  rootLogger.fatal(error instanceof Error ? error : { error }, 'сервер не запустился');
   process.exit(1);
 });

@@ -21,6 +21,7 @@ elsync — локальный серверный оркестратор рути
 | Линт | `pnpm lint` |
 | Инфраструктура dev | `docker compose --env-file .env -f docker/docker-compose.yml up -d postgres redis qdrant` (`.env` — `scripts/bootstrap.sh --only-env`) |
 | Миграции | `pnpm --filter server prisma:migrate` (dev), `prisma migrate deploy` (prod) |
+| Ротация мастер-ключа | `pnpm --filter server secrets:rotate [--tenant <id>]` (новый ключ + `ELSYNC_MASTER_KEY_VERSION=N+1`, старый — в `ELSYNC_MASTER_KEY_PREVIOUS`) |
 | Dev-серверы | `pnpm dev` (server :3000, web :4200, ai-worker :8001) |
 
 Команд, которых ещё нет в `package.json`, не выдумывать: сначала проверить `scripts`.
