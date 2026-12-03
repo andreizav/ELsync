@@ -13,6 +13,11 @@
       "@elsync/source": "./src/constants.ts",
       "types": "./dist/constants.d.ts",
       "default": "./dist/constants.js"
+    },
+    "./console-core": {
+      "@elsync/source": "./src/console-core.ts",
+      "types": "./dist/console-core.d.ts",
+      "default": "./dist/console-core.js"
     }
   },
   "files": [

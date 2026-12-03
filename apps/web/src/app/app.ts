@@ -12,13 +12,15 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
-import type { ChatThread, NodeCatalogItem } from '@elsync/shared';
+import type { NodeCatalogItem } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from './core/api.service';
 import { RealtimeService } from './core/realtime.service';
+import { consoleContextFromUrl } from './core/console-context';
+import { PhoneConsoleService } from './core/phone-console.service';
 import { ShellStoreService } from './core/shell-store.service';
 import { DialogsService } from './dialogs/dialogs.service';
-import { ChatPanelComponent } from './features/chat/chat-panel.component';
+import { PhoneConsoleComponent } from './features/phone/phone-console.component';
 import { WorkflowTreeComponent } from './layout/workflow-tree/workflow-tree.component';
 import { TopBarComponent } from './layout/top-bar/top-bar.component';
 import { apiErrorMessage } from './core/api-error';
@@ -33,7 +35,7 @@ interface NavItem {
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  { path: '/', icon: '💬', labelKey: 'NAV.CONSOLE', testId: 'nav-console', exact: true },
+  { path: '/', icon: '◎', labelKey: 'NAV.OVERVIEW', testId: 'nav-console', exact: true },
   {
     path: '/workflows',
     icon: '⛓',
@@ -49,11 +51,15 @@ const NAV_ITEMS: readonly NavItem[] = [
 
 /** Ширина, начиная с которой дерево сценариев встаёт колонкой (иначе — выезжающая панель). */
 const DESKTOP_QUERY = '(min-width: 640px)';
+/** V3-11a: с этой ширины пульт-«телефон» закреплён колонкой справа, ниже — выезжает поверх. */
+const PHONE_DOCK_QUERY = '(min-width: 1280px)';
 
 /**
  * Корневая оболочка elsync (§16.1, V3-09): строка статуса, левый навигатор (рейка `w-14` +
  * панель дерева сценариев: колонка на `/workflows*`, выезжающая панель на остальных экранах),
- * на мобильных ≤ 640 px — нижняя навигация и дерево поверх контента; выдвижной Чат проекта.
+ * на мобильных ≤ 640 px — нижняя навигация и дерево поверх контента. Справа — пульт-«телефон»
+ * (V3-11a): чат + экраны, контекст — из навигации; ≥ 1280 px закреплён, ниже — поверх контента,
+ * на телефоне — во весь экран без корпуса.
  */
 @Component({
   selector: 'els-root',
@@ -64,7 +70,7 @@ const DESKTOP_QUERY = '(min-width: 640px)';
     TranslatePipe,
     TopBarComponent,
     WorkflowTreeComponent,
-    ChatPanelComponent,
+    PhoneConsoleComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -92,21 +98,16 @@ const DESKTOP_QUERY = '(min-width: 640px)';
         [actions]="store.actions()"
         [destinations]="store.destinations()"
         [openAlertsCount]="store.openAlertsCount()"
-        [chatDrawerOpen]="store.chatDrawerOpen()"
+        [phoneOpen]="phone.open()"
         [devicesCount]="store.devicesCount()"
         [tokenBudget]="store.tokenBudget()"
-        [consoleContext]="store.consoleContext()"
-        [workflowOptions]="store.workflowOptions()"
-        [contextNodes]="store.contextNodes()"
-        [activeModel]="store.activeModelLabel()"
         [workers]="store.workers()"
         [processRole]="store.processRole()"
-        (contextChange)="store.setConsoleContext($event)"
         (exportCurrent)="onExportCurrent()"
         (importWorkflow)="dialogs.openImportWorkflow()"
         (selectNode)="onNodeSelected($event)"
         (addNode)="dialogs.openAddNode()"
-        (toggleChatDrawer)="store.toggleChatDrawer()"
+        (togglePhone)="phone.toggle()"
       />
 
       <div class="relative flex flex-1 min-h-0 overflow-hidden">
@@ -190,25 +191,42 @@ const DESKTOP_QUERY = '(min-width: 640px)';
 
         <main id="main-content" tabindex="-1" class="relative flex-1 min-w-0 overflow-hidden">
           <router-outlet />
-
-          @if (store.chatDrawerOpen()) {
-            <aside
-              [attr.aria-label]="'CHAT.TITLE' | translate"
-              class="absolute inset-y-0 right-0 z-20 w-96 max-w-full border-l border-[var(--el-border)] bg-[var(--el-bg-surface)] shadow-2xl"
-              data-testid="chat-drawer"
-            >
-              @defer {
-                <els-chat-panel
-                  [thread]="drawerThread()"
-                  [closable]="true"
-                  (closed)="store.toggleChatDrawer(false)"
-                  (threadCreated)="drawerThread.set($event)"
-                  (threadUpdated)="drawerThread.set($event)"
-                />
-              }
-            </aside>
-          }
         </main>
+
+        @if (phone.open()) {
+          @if (!phoneDocked() && !mobile()) {
+            <button
+              type="button"
+              class="absolute inset-0 z-30 bg-black/40"
+              [attr.aria-label]="'PHONE.HIDE' | translate"
+              data-testid="phone-backdrop"
+              (click)="phone.toggle(false)"
+            ></button>
+          }
+          <aside
+            [attr.aria-label]="'PHONE.TITLE' | translate"
+            data-testid="phone-panel"
+            [attr.data-mode]="phoneDocked() ? 'docked' : mobile() ? 'fullscreen' : 'overlay'"
+            [class]="
+              phoneDocked()
+                ? 'flex w-[452px] shrink-0 items-center justify-center border-l border-[var(--el-border)] px-4 py-4'
+                : mobile()
+                  ? 'fixed inset-0 z-50 flex'
+                  : 'absolute inset-y-0 right-0 z-40 flex w-[452px] max-w-full items-center justify-center p-4'
+            "
+          >
+            <div
+              class="h-full w-full"
+              [class.max-w-[420px]]="!mobile()"
+              [class.max-h-[900px]]="!mobile()"
+            >
+              <!-- Пульт ленивый: чат, экраны настроек/узлов не попадают в начальный бандл. -->
+              @defer (on immediate) {
+                <els-phone-console [bare]="mobile()" [closable]="!phoneDocked()" />
+              }
+            </div>
+          </aside>
+        }
       </div>
 
       <nav
@@ -235,6 +253,17 @@ const DESKTOP_QUERY = '(min-width: 640px)';
             }
           </a>
         }
+        <button
+          type="button"
+          class="flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px]"
+          [class]="phone.open() ? 'text-[var(--el-accent)]' : 'text-[var(--el-text-muted)]'"
+          [attr.aria-pressed]="phone.open()"
+          data-testid="bottom-phone-toggle"
+          (click)="phone.toggle()"
+        >
+          <span aria-hidden="true" class="text-base leading-none">💬</span>
+          <span>{{ 'PHONE.TITLE' | translate }}</span>
+        </button>
         <button
           type="button"
           class="flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] text-[var(--el-text-muted)]"
@@ -268,6 +297,7 @@ export class App {
   readonly store = inject(ShellStoreService);
   readonly realtime = inject(RealtimeService);
   readonly dialogs = inject(DialogsService);
+  readonly phone = inject(PhoneConsoleService);
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly translate = inject(TranslateService);
@@ -275,7 +305,6 @@ export class App {
 
   private readonly topBar = viewChild(TopBarComponent);
   private readonly destroyRef = inject(DestroyRef);
-  readonly drawerThread = signal<ChatThread | null>(null);
   readonly navItems = NAV_ITEMS;
 
   private readonly url = signal(this.router.url);
@@ -284,10 +313,14 @@ export class App {
   /** На `/workflows*` (десктоп) дерево — колонка рядом с холстом, иначе — выезжающая панель. */
   readonly treeDocked = computed(() => this.onWorkflowsRoute() && this.desktop());
   readonly treeOpen = signal(false);
+  readonly phoneDocked = signal(this.matches(PHONE_DOCK_QUERY));
+  /** Настоящий телефон (< 640 px): пульт — во весь экран без корпуса. */
+  readonly mobile = computed(() => !this.desktop());
   private routeSeen = false;
 
   constructor() {
     this.store.init();
+    this.phone.open.set(this.phoneDocked());
     this.router.events
       .pipe(
         filter((e): e is NavigationEnd => e instanceof NavigationEnd),
@@ -296,6 +329,8 @@ export class App {
       .subscribe((e) => {
         const wasWorkflows = this.onWorkflowsRoute();
         this.url.set(e.urlAfterRedirects);
+        // V3-11a: навигация переносит контекст в чат пульта (фокус узла уточняет холст).
+        void this.store.setConsoleContext(consoleContextFromUrl(e.urlAfterRedirects));
         this.desktop.set(this.matchesDesktop());
         // Колонка дерева раскрывается при входе в `/workflows*`, при уходе — панель закрывается;
         // внутри раздела (переход между сценариями) выбор пользователя сохраняется.
@@ -303,6 +338,8 @@ export class App {
           this.treeOpen.set(this.treeDocked());
         }
         this.routeSeen = true;
+        // Вне закреплённого режима пульт не перекрывает новый экран после навигации.
+        if (!this.phoneDocked() && !this.mobile()) this.phone.toggle(false);
       });
   }
 
@@ -314,11 +351,20 @@ export class App {
   @HostListener('window:resize')
   onResize(): void {
     this.desktop.set(this.matchesDesktop());
+    const docked = this.matches(PHONE_DOCK_QUERY);
+    if (docked !== this.phoneDocked()) {
+      this.phoneDocked.set(docked);
+      this.phone.open.set(docked);
+    }
   }
 
   private matchesDesktop(): boolean {
+    return this.matches(DESKTOP_QUERY);
+  }
+
+  private matches(query: string): boolean {
     const view = this.doc.defaultView;
-    return view?.matchMedia ? view.matchMedia(DESKTOP_QUERY).matches : true;
+    return view?.matchMedia ? view.matchMedia(query).matches : true;
   }
 
   @HostListener('document:keydown', ['$event'])

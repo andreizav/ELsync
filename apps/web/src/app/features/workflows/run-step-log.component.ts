@@ -20,6 +20,7 @@ import type {
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ExecutionDataViewerComponent } from '../../shared/execution-data-viewer/execution-data-viewer.component';
 import { ApiService } from '../../core/api.service';
+import { PhoneConsoleService } from '../../core/phone-console.service';
 import { apiErrorMessage } from '../../core/api-error';
 import { RealtimeService } from '../../core/realtime.service';
 
@@ -190,8 +191,18 @@ export function groupStepsByItem(steps: readonly RunStepView[]): ItemGroup[] {
                         data-testid="run-log-snapshot"
                         [attr.data-side]="side"
                       >
-                        <div class="mb-1 font-semibold text-[var(--el-text-muted)]">
+                        <div
+                          class="mb-1 flex items-center justify-between font-semibold text-[var(--el-text-muted)]"
+                        >
                           {{ (side === 'input' ? 'RUN_LOG.INPUT' : 'RUN_LOG.OUTPUT') | translate }}
+                          <button
+                            type="button"
+                            class="font-normal text-[var(--el-accent)] hover:underline"
+                            data-testid="run-log-open-in-phone"
+                            (click)="openInPhone(step.nodeId, side, snapshotId)"
+                          >
+                            {{ 'PHONE.OPEN_IN_PHONE' | translate }}
+                          </button>
                         </div>
                         @switch (snapshotState(snapshotId)?.state) {
                           @case ('ready') {
@@ -278,6 +289,7 @@ export class RunStepLogComponent {
   readonly runStatus = input<RunStatus | null>(null);
 
   private readonly api = inject(ApiService);
+  private readonly phone = inject(PhoneConsoleService);
   private readonly realtime = inject(RealtimeService);
   private readonly translate = inject(TranslateService);
   private readonly destroyRef = inject(DestroyRef);
@@ -288,6 +300,16 @@ export class RunStepLogComponent {
   readonly onlyFailed = signal(false);
   readonly loadError = signal<string | null>(null);
   readonly groups = computed(() => groupStepsByItem(this.steps()));
+
+  /** V3-11a: снапшот шага — вкладкой данных в пульте-«телефоне». */
+  openInPhone(nodeId: string, side: SnapshotSide, snapshotId: string): void {
+    const sideLabel = this.translate.instant(side === 'input' ? 'RUN_LOG.INPUT' : 'RUN_LOG.OUTPUT');
+    this.phone.openScreen({
+      kind: 'data',
+      title: `${this.nodeLabel(nodeId)} · ${sideLabel}`.slice(0, 120),
+      source: { type: 'run_snapshot', workflowRunId: this.runId(), snapshotId },
+    });
+  }
 
   private readonly openSnapshots = signal<ReadonlySet<string>>(new Set());
   private readonly snapshots = signal<ReadonlyMap<string, SnapshotState>>(new Map());

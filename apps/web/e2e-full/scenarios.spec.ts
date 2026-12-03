@@ -126,6 +126,8 @@ test('Сценарий 4: «Добавь поля для ключей Telegram-�
   const errors = collectConsoleErrors(page);
   const token = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
   await page.goto('/settings');
+  // V3-11a: «Добавить настройку» — экран раздела в пульте-«телефоне».
+  await page.getByTestId('settings-open-in-phone').click();
   await page.getByTestId('add-setting-prompt').fill('Добавь поля для ключей Telegram-бота');
   await page.getByTestId('add-setting-submit').click();
   await expect(page).toHaveURL(/\/jobs\/[0-9a-f-]{36}$/);

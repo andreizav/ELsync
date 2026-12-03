@@ -3,6 +3,7 @@ import { CliAgentKindSchema, InputModeSchema, WorktreeDiffSchema } from './agent
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
 import { NodeKindSchema } from './node.js';
+import { ConsoleContextSchema, ConsoleScreenSchema, type ChatScopeTypeV3 } from './console.js';
 import { ExecutionModeSchema } from './routine.js';
 import { WorkflowGraphSchema } from './workflow.js';
 
@@ -112,8 +113,7 @@ function refineModeTarget(
  * Контекст треда V3. Временное имя: `ChatScopeType` пока V2-форма (`ROUTINE`/`ELEMENT`) —
  * её пишет сервер и enum БД (переименование значений — миграция 🔒 V3-05).
  */
-export const ChatScopeTypeV3Schema = z.enum(['PROJECT', 'WORKFLOW', 'NODE']);
-export type ChatScopeTypeV3 = z.infer<typeof ChatScopeTypeV3Schema>;
+// `ChatScopeTypeV3Schema` определён в `console.ts` (общий с контекстом пульта, V3-11a).
 
 const SCOPE_V2_TO_V3: Record<ChatScopeType, ChatScopeTypeV3> = {
   PROJECT: 'PROJECT',
@@ -140,6 +140,8 @@ export const ChatCardSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('alert'), alertId: IdSchema }),
   z.strictObject({ type: z.literal('input_request'), requestId: IdSchema }),
   z.strictObject({ type: z.literal('agent_instruction'), instructionId: IdSchema }),
+  /** V3-11a: ассистент предлагает экран пульта-«телефона» (форма настроек, подключение узла). */
+  z.strictObject({ type: z.literal('screen'), screen: ConsoleScreenSchema }),
   z.strictObject({
     type: z.literal('memory_hits'),
     hits: z.array(
@@ -268,6 +270,11 @@ export const PostChatMessageRequestSchema = z.strictObject({
   text: z.string().trim().min(1).max(20_000),
   /** voice — текст получен через `POST /stt`. */
   inputMode: InputModeSchema.default('text'),
+  /**
+   * V3-11a: где пользователь сейчас в системе (навигация → контекст). Только подсказка
+   * Read-Only ассистенту; права и тред от неё не меняются.
+   */
+  context: ConsoleContextSchema.optional(),
 });
 export type PostChatMessageRequest = z.infer<typeof PostChatMessageRequestSchema>;
 

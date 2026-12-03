@@ -35,7 +35,7 @@ export const LAB_SECTIONS: readonly LabSection[] = [
   { id: 'tenant-status', ticket: 'V3-05', source: 'inputs', states: ['populated', 'empty'] },
   { id: 'api-v3-probe', ticket: 'V3-06', source: 'api', states: LAB_STATES },
   { id: 'agent-worktree-v3', ticket: 'V3-08', source: 'inputs', states: ['populated', 'empty'] },
-  { id: 'command-chat-shell', ticket: 'V3-09', source: 'api', states: LAB_STATES },
+  { id: 'phone-console', ticket: 'V3-11a', source: 'api', states: LAB_STATES },
   { id: 'workflow-graph-drawer', ticket: 'V3-10', source: 'api', states: LAB_STATES },
   { id: 'chat-interactive-cards', ticket: 'V3-11', source: 'api', states: LAB_STATES },
   { id: 'queue-mode-status', ticket: 'V3-12', source: 'inputs', states: ['populated', 'empty'] },
@@ -49,6 +49,7 @@ export const LAB_SECTIONS: readonly LabSection[] = [
   },
   { id: 'quickjs-sandbox', ticket: 'V3-16', source: 'inputs', states: ['populated', 'empty'] },
   { id: 'token-budgets', ticket: 'V3-17', source: 'inputs', states: ['populated', 'empty'] },
+  { id: 'phone-screens', ticket: 'V3-11a', source: 'inputs', states: ['populated', 'empty'] },
 ];
 
 export function labSectionKey(id: string): string {
