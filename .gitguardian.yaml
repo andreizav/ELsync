@@ -1,0 +1,14 @@
+# GitGuardian (ggshield / GitHub-интеграция): тестовые фикстуры содержат заведомо фейковые
+# ключи, JWT-пример jwt.io и строки `Bearer …` для проверки SecretScrubber и pino redact.
+# Реальные секреты живут только в `.env` (в .gitignore) и в БД под AES-256-GCM.
+version: 2
+secret:
+  ignored_paths:
+    - '**/*.spec.ts'
+    - '**/*.spec.mjs'
+    - 'apps/server/test/**'
+    - 'apps/web/e2e/**'
+    - 'apps/web/e2e-full/**'
+    - 'apps/ai-worker/tests/**'
+    - 'docker/docker-compose.spec.ts'
+    - '.env.example'
