@@ -385,6 +385,7 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
         expect.arrayContaining([
           'get_job_context',
           'search_experience',
+          'update_workflow_graph',
           'update_routine_graph',
           'ask_user',
           'define_setting',

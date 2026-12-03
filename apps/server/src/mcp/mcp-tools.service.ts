@@ -13,9 +13,12 @@ import {
   SearchExperienceInputSchema,
   SettingDefinitionSchema,
   UpdateRoutineGraphInputSchema,
+  UpdateWorkflowGraphInputSchema,
   canonicalNodeKey,
+  migrateGraphV2toV1,
   nodeMcpToolName,
   nodeMcpToolNames,
+  workflowVersionFromRoutine,
   type AgentMessage,
   type ElementCatalogItem,
   type ElementManifest,
@@ -86,9 +89,25 @@ const JOB_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
     },
   },
   {
+    name: 'update_workflow_graph',
+    description:
+      'Валидирует WorkflowGraph (schemaVersion: 2, DAG, порты, configSchema), сохраняет DEMO-версию сценария и отправляет событие workflow.graph.updated.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        graph: {
+          type: 'object',
+          description: 'Объект WorkflowGraph (schemaVersion: 2, nodes, edges)',
+        },
+      },
+      required: ['graph'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'update_routine_graph',
     description:
-      'Валидирует RoutineGraph (DAG, типы, configSchema), сохраняет DEMO-версию рутины и отправляет событие routine.graph.updated.',
+      '[Deprecated alias для update_workflow_graph] Валидирует RoutineGraph (schemaVersion: 1, nodes, edges, triggers) и сохраняет DEMO-версию сценария.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -468,6 +487,8 @@ export class McpToolsService {
         return this.handleGetJobContext(token.tenantId, jobId, args);
       case 'search_experience':
         return this.handleSearchExperience(token.tenantId, args);
+      case 'update_workflow_graph':
+        return this.handleUpdateWorkflowGraph(token, jobId, args);
       case 'update_routine_graph':
         return this.handleUpdateRoutineGraph(token, jobId, args);
       case 'ask_user':
@@ -511,7 +532,7 @@ export class McpToolsService {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.workflowId ?? null;
+    const routineId = prompt.workflowId ?? prompt.routineId ?? job.worktree?.workflowId ?? null;
 
     const routineDetail = routineId ? await this.routines.getDetail(tenantId, routineId) : null;
     const folderId = prompt.folderId ?? routineDetail?.routine.folderId ?? null;
@@ -610,6 +631,57 @@ export class McpToolsService {
     }
   }
 
+  private async handleUpdateWorkflowGraph(
+    token: VerifiedMcpToken,
+    jobId: string,
+    args: Record<string, unknown>,
+  ): Promise<McpToolCallResponse> {
+    const input = this.parseArgs(UpdateWorkflowGraphInputSchema, args, 'update_workflow_graph');
+
+    const job = await this.prisma.agentJob.findFirst({
+      where: { id: jobId, tenantId: token.tenantId },
+      include: { worktree: { select: { workflowId: true, branch: true } } },
+    });
+    if (!job) {
+      throw new ElsyncError(
+        'AGENT_JOB_NOT_FOUND',
+        'Агентская задача не найдена',
+        { jobId },
+        { status: 404 },
+      );
+    }
+
+    const prompt = AgentPromptSchema.parse(job.prompt);
+    const workflowId = prompt.workflowId ?? prompt.routineId ?? job.worktree?.workflowId;
+    if (!workflowId) {
+      throw new ElsyncError(
+        'JOB_HAS_NO_ROUTINE',
+        'У агентской задачи нет привязанного сценария для обновления графа',
+        { jobId, kind: job.kind },
+        { status: 400 },
+      );
+    }
+
+    const legacyGraph = migrateGraphV2toV1(input.graph);
+    const version = await this.routines.saveDraftGraph(
+      token.tenantId,
+      workflowId,
+      legacyGraph,
+      this.buildAuditActor(token),
+      {
+        status: 'DEMO',
+        gitBranch: job.worktree?.branch ?? null,
+      },
+    );
+
+    return toToolResponse({
+      ok: true,
+      workflowId,
+      routineId: workflowId,
+      version: workflowVersionFromRoutine(version),
+    });
+  }
+
   private async handleUpdateRoutineGraph(
     token: VerifiedMcpToken,
     jobId: string,
@@ -631,7 +703,7 @@ export class McpToolsService {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.workflowId;
+    const routineId = prompt.workflowId ?? prompt.routineId ?? job.worktree?.workflowId;
     if (!routineId) {
       throw new ElsyncError(
         'JOB_HAS_NO_ROUTINE',

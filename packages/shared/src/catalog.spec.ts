@@ -265,18 +265,25 @@ describe('AgentPromptSchema', () => {
   const folderId = '1b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
 
   it.each([
+    ['CREATE_WORKFLOW без папки', { kind: 'CREATE_WORKFLOW' }],
     ['CREATE_ROUTINE без папки', { kind: 'CREATE_ROUTINE' }],
-    ['EDIT_NODE без nodeId', { kind: 'EDIT_NODE', routineId: folderId }],
-    ['CREATE_ELEMENT без elementKind', { kind: 'CREATE_ELEMENT' }],
+    ['EDIT_NODE без nodeId', { kind: 'EDIT_NODE', workflowId: folderId }],
+    ['CREATE_NODE без nodeKind/elementKind', { kind: 'CREATE_NODE' }],
     ['пустой текст', { kind: 'ADD_SETTING', text: '' }],
   ])('отклоняет: %s', (_name, overrides) => {
     expect(AgentPromptSchema.safeParse({ ...base, ...overrides }).success).toBe(false);
   });
 
-  it('принимает CREATE_ROUTINE с папкой и ADD_SETTING без привязок', () => {
+  it('принимает CREATE_WORKFLOW/CREATE_ROUTINE с папкой, CREATE_NODE и ADD_SETTING без привязок', () => {
+    expect(
+      AgentPromptSchema.safeParse({ ...base, kind: 'CREATE_WORKFLOW', folderId }).success,
+    ).toBe(true);
     expect(AgentPromptSchema.safeParse({ ...base, kind: 'CREATE_ROUTINE', folderId }).success).toBe(
       true,
     );
+    expect(
+      AgentPromptSchema.safeParse({ ...base, kind: 'CREATE_NODE', nodeKind: 'ACTION' }).success,
+    ).toBe(true);
     expect(AgentPromptSchema.safeParse({ ...base, kind: 'ADD_SETTING' }).success).toBe(true);
   });
 
@@ -291,7 +298,7 @@ describe('AgentPromptSchema', () => {
     ).toBe(false);
   });
 
-  it('allowlist CHAT_FILE_WRITE — только скиллы, docs, README и отчёты', () => {
+  it('allowlist CHAT_FILE_WRITE — только скиллы, docs, README и отчёты; задачи кода — V3 nodes/** и skills/workflows/**', () => {
     expect(agentPathAllowlist('CHAT_FILE_WRITE')).toEqual([
       '.claude/skills/**',
       'docs/**',
@@ -299,8 +306,10 @@ describe('AgentPromptSchema', () => {
       'reports/**',
     ]);
     expect(agentPathAllowlist('CHAT_FILE_WRITE')).toBe(CHAT_FILE_WRITE_PATH_ALLOWLIST);
-    expect(agentPathAllowlist('CREATE_ELEMENT')).toContain('apps/server/src/elements/**');
-    expect(agentPathAllowlist('CREATE_ELEMENT')).not.toContain('docs/**');
+    expect(agentPathAllowlist('CREATE_NODE')).toContain('apps/server/src/nodes/**');
+    expect(agentPathAllowlist('CREATE_NODE')).toContain('.claude/skills/workflows/**');
+    expect(agentPathAllowlist('CREATE_NODE')).not.toContain('apps/server/src/elements/**');
+    expect(agentPathAllowlist('CREATE_NODE')).not.toContain('docs/**');
   });
 });
 

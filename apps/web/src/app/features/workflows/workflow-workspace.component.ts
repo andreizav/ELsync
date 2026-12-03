@@ -561,16 +561,17 @@ export class WorkflowWorkspaceComponent {
   readonly editing = signal(false);
   editPrompt = '';
 
-  /** Правка опубликованного сценария: новый worktree и `EDIT_ROUTINE`, мастер сразу на Этапе 2. */
+  /** Правка опубликованного сценария: новый worktree и `EDIT_WORKFLOW`, мастер сразу на Этапе 2. */
   async startEdit(): Promise<void> {
     const current = this.detail();
     const text = this.editPrompt.trim();
     if (!current || !text) return;
     try {
       await this.api.createAgentJob({
-        kind: 'EDIT_ROUTINE',
+        kind: 'EDIT_WORKFLOW',
         text,
         inputMode: 'text',
+        workflowId: current.workflow.id,
         routineId: current.workflow.id,
         model: { agent: 'claude_cli' },
       });

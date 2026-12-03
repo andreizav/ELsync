@@ -179,7 +179,7 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
                       class="rounded border border-[var(--el-border)] px-1.5 py-0.5 text-[10px] text-[var(--el-text-muted)]"
                     >
                       {{
-                        (draft.goal === 'ROUTINE'
+                        (draft.goal === 'WORKFLOW' || draft.goal === 'ROUTINE'
                           ? 'CHAT.DRAFT_PROMPT.GOAL_WORKFLOW'
                           : 'CHAT.DRAFT_PROMPT.GOAL_NODE'
                         ) | translate
@@ -589,7 +589,9 @@ export class ChatPanelComponent {
 
   createNodeFromDraft(draft: DraftPrompt): void {
     this.dialogs.openAddNode({
-      kind: draft.elementKind ? nodeKindFromElementKind(draft.elementKind) : undefined,
+      kind:
+        draft.nodeKind ??
+        (draft.elementKind ? nodeKindFromElementKind(draft.elementKind) : undefined),
       promptText: draft.text,
     });
   }

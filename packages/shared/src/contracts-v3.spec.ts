@@ -201,11 +201,12 @@ describe('agent.ts V3', () => {
     expect(agentBranchName('WORKFLOW', 'Ч/б фото bw')).toBe('feat/workflow-bw');
   });
 
-  it('allowlist: V3-пути + V2 на переходе; CHAT_FILE_WRITE без кода', () => {
+  it('allowlist V3-08: только V3-пути (без elements/** и skills/routines/**); CHAT_FILE_WRITE без кода', () => {
     for (const kind of ['CREATE_NODE', 'CREATE_ELEMENT'] as const) {
       const list = agentPathAllowlist(kind);
       for (const p of AGENT_V3_PATH_ALLOWLIST) expect(list).toContain(p);
-      expect(list).toContain('apps/server/src/elements/**');
+      expect(list).not.toContain('apps/server/src/elements/**');
+      expect(list).not.toContain('.claude/skills/routines/**');
       expect(new Set(list).size).toBe(list.length);
     }
     expect(agentPathAllowlist('CHAT_FILE_WRITE')).not.toContain('apps/server/src/nodes/**');

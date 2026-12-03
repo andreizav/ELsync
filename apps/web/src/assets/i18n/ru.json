@@ -395,9 +395,12 @@
       "ADD_SETTING": "Добавление настройки",
       "CHAT_FILE_WRITE": "Создание файлов из чата",
       "CREATE_ELEMENT": "Создание узла",
+      "CREATE_NODE": "Создание узла",
       "CREATE_ROUTINE": "Создание сценария",
+      "CREATE_WORKFLOW": "Создание сценария",
       "EDIT_NODE": "Правка узла",
-      "EDIT_ROUTINE": "Правка сценария"
+      "EDIT_ROUTINE": "Правка сценария",
+      "EDIT_WORKFLOW": "Правка сценария"
     },
     "NODE_CHAT": "Чат узла «{{label}}»",
     "NODE_DONE": "Готово",
@@ -579,7 +582,20 @@
       "API_V3_PROBE": {
         "TITLE": "API V3 Probe",
         "DESC": "Живые ответы /workflows, /nodes, /workflows/:id/runs и алиасов V2 (Deprecation)"
+      },
+      "AGENT_WORKTREE_V3": {
+        "TITLE": "Агенты и worktree V3",
+        "DESC": "Ветки feat/workflow-* и feat/node-*, path-allowlist V3, дифф"
       }
+    },
+    "WORKTREE_V3": {
+      "WORKFLOW_BRANCH": "Ветка сценария",
+      "NODE_BRANCH": "Ветка узла",
+      "ALLOWLIST": "Path-allowlist V3",
+      "DIFF": "Файлы в worktree",
+      "ALLOWED": "allowlist",
+      "OUTSIDE": "нужен CONFIRM",
+      "EMPTY": "Нет активных worktree"
     },
     "TENANT": {
       "TENANT": "Tenant",

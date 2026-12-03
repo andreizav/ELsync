@@ -7,10 +7,11 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   AgentPromptSchema,
   SettingDefinitionSchema,
+  agentJobKindToV3,
   agentPathAllowlist,
-  worktreeKindFromV3,
   type AgentGatesResult,
   type AgentJobKind,
+  type AgentJobKindV3,
   type AgentJobStatus,
   type AgentJobView,
   type AgentMessage,
@@ -132,13 +133,13 @@ function slugifyBranchPart(input: string): string {
   return cleaned || `job-${randomUUID().slice(0, 8)}`;
 }
 
-function kindToWorktreeKind(kind: AgentJobKind): WorktreeKind {
-  switch (kind) {
-    case 'CREATE_ROUTINE':
-    case 'EDIT_ROUTINE':
+function kindToWorktreeKind(kind: AgentJobKind | AgentJobKindV3): WorktreeKind {
+  switch (agentJobKindToV3(kind)) {
+    case 'CREATE_WORKFLOW':
+    case 'EDIT_WORKFLOW':
     case 'EDIT_NODE':
       return 'WORKFLOW';
-    case 'CREATE_ELEMENT':
+    case 'CREATE_NODE':
       return 'NODE';
     case 'ADD_SETTING':
       return 'SETTING';
@@ -147,9 +148,9 @@ function kindToWorktreeKind(kind: AgentJobKind): WorktreeKind {
   }
 }
 
-/** Префикс ветки V2 (`feat/routine-*`, `feat/element-*`) — до перевода агентов на V3 в V3-08. */
+/** Префикс ветки V3 (`feat/workflow-*`, `feat/node-*`, `feat/setting-*`, `feat/chat-*`). */
 function kindToBranchPrefix(wtKind: WorktreeKind): string {
-  return worktreeKindFromV3(wtKind).toLowerCase();
+  return wtKind.toLowerCase();
 }
 
 export function createPnpmCommandRunner(): WorktreeCommandRunner {
@@ -300,6 +301,7 @@ export class WorktreeService {
     await this.ensureWorktreeGitExclude(wtPath, '.elsync/');
 
     const job = await this.prisma.$transaction(async (tx) => {
+      const workflowId = prompt.workflowId ?? prompt.routineId;
       const wt = await tx.worktree.create({
         data: {
           tenantId,
@@ -310,7 +312,7 @@ export class WorktreeService {
           baseCommit,
           headCommit: baseCommit,
           status: options.initialWorktreeStatus ?? 'READY',
-          ...(prompt.routineId && { workflowId: prompt.routineId }),
+          ...(workflowId && { workflowId }),
         },
       });
       const createdJob = await tx.agentJob.create({
@@ -377,7 +379,7 @@ export class WorktreeService {
   ): Promise<{ approved: true; nodeId: string }> {
     const job = await this.loadJobWithWorktree(tenantId, jobId);
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.workflowId;
+    const routineId = prompt.workflowId ?? prompt.routineId ?? job.worktree?.workflowId;
     if (!routineId) {
       throw new ElsyncError(
         'ROUTINE_NOT_ATTACHED',
@@ -701,7 +703,7 @@ export class WorktreeService {
     const job = await this.loadJobWithWorktree(tenantId, jobId);
     const wt = this.requireWorktree(job);
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? wt.workflowId;
+    const routineId = prompt.workflowId ?? prompt.routineId ?? wt.workflowId;
     const repoReal = await realpath(this.repoDir);
 
     const emitStage = (stage: PublishStage, ok: boolean, message?: string): void => {
@@ -713,12 +715,11 @@ export class WorktreeService {
       );
     };
 
-    // 1) Проверяем подтверждение узлов DEMO-рутины (§10.6 #4)
+    // 1) Проверяем подтверждение узлов DEMO-сценария (§10.6 #4)
+    const v3Kind = agentJobKindToV3(prompt.kind);
     if (
       routineId &&
-      (prompt.kind === 'CREATE_ROUTINE' ||
-        prompt.kind === 'EDIT_ROUTINE' ||
-        prompt.kind === 'EDIT_NODE')
+      (v3Kind === 'CREATE_WORKFLOW' || v3Kind === 'EDIT_WORKFLOW' || v3Kind === 'EDIT_NODE')
     ) {
       const routineRow = await this.prisma.workflow.findFirst({
         where: { id: routineId, tenantId },
@@ -773,7 +774,7 @@ export class WorktreeService {
         wt.slug)
       : wt.slug;
 
-    const mergeType = prompt.kind === 'CHAT_FILE_WRITE' ? 'chat' : 'routine';
+    const mergeType = wt.kind.toLowerCase();
     const mergeMessage = `feat(${mergeType}): ${routineName} [elsync-job:${job.id}]`;
 
     let mergeCommit: string;
@@ -1066,7 +1067,7 @@ export class WorktreeService {
 
     const md = [
       '---',
-      `name: routine-${routine.slug}`,
+      `name: workflow-${routine.slug}`,
       `description: ${routine.description ?? routine.name}`,
       '---',
       `# ${routine.name}`,
@@ -1074,11 +1075,11 @@ export class WorktreeService {
       `- Граф: ${graphSummary}`,
       `- Триггеры: ${triggerList}`,
       '',
-      '## Элементы и настройки',
+      '## Узлы и настройки',
       nodeLines || '- (нет узлов)',
       '',
       '## Как изменять',
-      'Правки — только через AgentJob EDIT_ROUTINE/EDIT_NODE (worktree → гейты → publish). Исходный промпт и правки из чата:',
+      'Правки — только через AgentJob EDIT_WORKFLOW/EDIT_NODE (worktree → гейты → publish). Исходный промпт и правки из чата:',
       originalPrompt,
       '',
       '## Как проверять',
@@ -1086,7 +1087,7 @@ export class WorktreeService {
       '',
     ].join('\n');
 
-    const relPath = `.claude/skills/routines/${routine.slug}/SKILL.md`;
+    const relPath = `.claude/skills/workflows/${routine.slug}/SKILL.md`;
     const absPath = path.join(repoDir, relPath);
     await mkdir(path.dirname(absPath), { recursive: true });
     await writeFile(absPath, md, 'utf8');
@@ -1094,7 +1095,7 @@ export class WorktreeService {
     const commitHash = await this.gitAndHead(repoDir, [
       'commit',
       '-m',
-      `chore(skills): routine ${routine.slug}`,
+      `chore(skills): workflow ${routine.slug}`,
     ]);
     return { relPath, commitHash };
   }
@@ -1306,7 +1307,7 @@ export class WorktreeService {
     wtPath: string,
     baseCommit: string,
     headCommit: string,
-    kind: AgentJobKind,
+    kind: AgentJobKind | AgentJobKindV3,
   ): Promise<{ files: DiffFile[]; patch?: string; truncated: boolean; secretFindings: string[] }> {
     const allowlist = agentPathAllowlist(kind);
     const numstatRaw = await this.git(wtPath, [

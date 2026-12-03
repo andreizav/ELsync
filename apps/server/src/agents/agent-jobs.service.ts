@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AgentPromptSchema,
+  agentJobKindToV3,
   type AgentJobKind,
   type AgentJobView,
   type AgentMessage,
@@ -96,10 +97,11 @@ export class AgentJobsService {
       actor,
     });
 
-    let routineId = body.routineId;
+    let workflowId = body.workflowId ?? body.routineId;
     let effectivePrompt = body;
+    const v3Kind = agentJobKindToV3(body.kind);
 
-    if (body.kind === 'CREATE_ROUTINE' && !routineId && body.folderId) {
+    if (v3Kind === 'CREATE_WORKFLOW' && !workflowId && body.folderId) {
       const draftDetail = await this.routines.create(
         tenantId,
         {
@@ -111,22 +113,22 @@ export class AgentJobsService {
         },
         { ...actor, agentJobId: createdJob.id },
       );
-      routineId = draftDetail.routine.id;
-      effectivePrompt = { ...body, routineId };
+      workflowId = draftDetail.routine.id;
+      effectivePrompt = { ...body, workflowId, routineId: workflowId };
     }
 
-    const nodeKey = body.kind === 'EDIT_NODE' ? (body.nodeId ?? null) : null;
+    const nodeKey = v3Kind === 'EDIT_NODE' ? (body.nodeId ?? null) : null;
 
     const updatedJob = await this.prisma.$transaction(async (tx) => {
-      if (routineId) {
+      if (workflowId) {
         await tx.workflow.update({
-          where: { id: routineId },
+          where: { id: workflowId },
           data: { worktreeJobId: createdJob.id },
         });
         if (createdJob.worktreeId) {
           await tx.worktree.update({
             where: { id: createdJob.worktreeId },
-            data: { workflowId: routineId },
+            data: { workflowId },
           });
         }
       }
@@ -174,7 +176,7 @@ export class AgentJobsService {
       tenantId,
       'agent.job.status',
       { jobId: createdJob.id, status: 'QUEUED' },
-      { jobId: createdJob.id, ...(routineId && { workflowId: routineId }) },
+      { jobId: createdJob.id, ...(workflowId && { workflowId }) },
     );
 
     try {
@@ -263,7 +265,7 @@ export class AgentJobsService {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.workflowId;
+    const routineId = prompt.workflowId ?? prompt.routineId ?? job.worktree?.workflowId;
     const nodeKey = body.nodeId ?? null;
 
     const msgRow = await this.prisma.$transaction(async (tx) => {

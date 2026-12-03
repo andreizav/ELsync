@@ -117,4 +117,14 @@ describe('LabPageComponent (/lab, V3-01)', () => {
     expect(root.querySelector('[data-testid="lab-no-mock"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="lab-realtime-simulator"]')).toBeNull();
   });
+
+  it('V3-08: секция agent-worktree-v3 показывает ветки feat/workflow-* / feat/node-* и allowlist V3', async () => {
+    const { root } = await open('/lab?ticket=V3-08');
+    expect(sectionsIn(root)).toEqual(['agent-worktree-v3']);
+    const text = root.querySelector('[data-testid="agent-worktree-v3"]')?.textContent ?? '';
+    expect(text).toContain('feat/workflow-bw-photos');
+    expect(text).toContain('feat/node-image.grayscale.action');
+    expect(text).toContain('apps/server/src/nodes/**');
+    expect(text).toContain('.claude/skills/workflows/**');
+  });
 });

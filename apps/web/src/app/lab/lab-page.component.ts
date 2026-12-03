@@ -1,4 +1,10 @@
-import { DEFAULT_NAMESPACE, DEFAULT_TENANT_ID } from '@elsync/shared';
+import {
+  AGENT_V3_PATH_ALLOWLIST,
+  DEFAULT_NAMESPACE,
+  DEFAULT_TENANT_ID,
+  agentBranchName,
+  type DiffFile,
+} from '@elsync/shared';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -365,6 +371,75 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                   @case ('api-v3-probe') {
                     <els-api-probe />
                   }
+                  @case ('agent-worktree-v3') {
+                    <div class="flex flex-col gap-3 text-xs" data-testid="agent-worktree-v3">
+                      <dl class="grid max-w-2xl grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+                        <dt class="text-[var(--el-text-muted)]">
+                          {{ 'LAB.WORKTREE_V3.WORKFLOW_BRANCH' | translate }}
+                        </dt>
+                        <dd class="font-mono text-[var(--el-text)]">
+                          {{ filled(s) ? worktreeSample.workflowBranch : '—' }}
+                        </dd>
+                        <dt class="text-[var(--el-text-muted)]">
+                          {{ 'LAB.WORKTREE_V3.NODE_BRANCH' | translate }}
+                        </dt>
+                        <dd class="font-mono text-[var(--el-text)]">
+                          {{ filled(s) ? worktreeSample.nodeBranch : '—' }}
+                        </dd>
+                        <dt class="text-[var(--el-text-muted)]">
+                          {{ 'LAB.WORKTREE_V3.ALLOWLIST' | translate }}
+                        </dt>
+                        <dd class="flex flex-wrap gap-1">
+                          @for (glob of filled(s) ? worktreeAllowlist : []; track glob) {
+                            <span
+                              class="rounded border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-1.5 py-0.5 font-mono text-[11px]"
+                            >
+                              {{ glob }}
+                            </span>
+                          } @empty {
+                            <span class="text-[var(--el-text-muted)]">{{
+                              'LAB.WORKTREE_V3.EMPTY' | translate
+                            }}</span>
+                          }
+                        </dd>
+                      </dl>
+
+                      <div>
+                        <div class="mb-1 text-[var(--el-text-muted)]">
+                          {{ 'LAB.WORKTREE_V3.DIFF' | translate }}
+                        </div>
+                        <ul class="flex max-w-2xl flex-col gap-1 font-mono text-[11px]">
+                          @for (f of filled(s) ? worktreeDiffFiles : []; track f.path) {
+                            <li
+                              class="flex items-center justify-between gap-2 rounded border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1"
+                            >
+                              <span class="truncate">{{ f.path }}</span>
+                              <span
+                                class="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                                [class]="
+                                  f.outsideAllowlist
+                                    ? 'border border-[var(--el-demo)] text-[var(--el-demo)]'
+                                    : 'border border-[var(--el-success)] text-[var(--el-success)]'
+                                "
+                              >
+                                +{{ f.additions }} −{{ f.deletions }} ·
+                                {{
+                                  (f.outsideAllowlist
+                                    ? 'LAB.WORKTREE_V3.OUTSIDE'
+                                    : 'LAB.WORKTREE_V3.ALLOWED'
+                                  ) | translate
+                                }}
+                              </span>
+                            </li>
+                          } @empty {
+                            <li class="text-[var(--el-text-muted)]">
+                              {{ 'LAB.WORKTREE_V3.EMPTY' | translate }}
+                            </li>
+                          }
+                        </ul>
+                      </div>
+                    </div>
+                  }
                   @case ('user-input-card') {
                     <div class="max-w-md">
                       <els-user-input-card [request]="userInput" />
@@ -438,6 +513,35 @@ export class LabPageComponent implements OnDestroy {
     ['runs', 'workflow_runs'],
     ['run_items', 'workflow_run_items'],
     ['run_steps', 'workflow_run_steps'],
+  ];
+  /** V3-08: ветки, allowlist и предпросмотр диффа worktree V3. */
+  readonly worktreeAllowlist = AGENT_V3_PATH_ALLOWLIST;
+  readonly worktreeSample = {
+    workflowBranch: agentBranchName('WORKFLOW', 'bw-photos'),
+    nodeBranch: agentBranchName('NODE', 'image.grayscale.action'),
+  };
+  readonly worktreeDiffFiles: readonly DiffFile[] = [
+    {
+      path: 'apps/server/src/nodes/actions/image.grayscale.action/handler.ts',
+      status: 'added',
+      additions: 48,
+      deletions: 0,
+      outsideAllowlist: false,
+    },
+    {
+      path: '.claude/skills/workflows/bw-photos/SKILL.md',
+      status: 'added',
+      additions: 22,
+      deletions: 0,
+      outsideAllowlist: false,
+    },
+    {
+      path: 'apps/server/src/app/app.module.ts',
+      status: 'modified',
+      additions: 2,
+      deletions: 0,
+      outsideAllowlist: true,
+    },
   ];
   readonly buttonClass =
     'rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 hover:border-[var(--el-accent)]';

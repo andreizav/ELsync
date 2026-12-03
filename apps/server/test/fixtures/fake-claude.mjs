@@ -445,6 +445,7 @@ const SCENARIOS = {
         'Read',
         'Edit',
         'Write',
+        'mcp__elsync__update_workflow_graph',
         'mcp__elsync__update_routine_graph',
         'mcp__elsync__ask_user',
       ],
@@ -502,67 +503,60 @@ const SCENARIOS = {
         summary = 'Поле telegram.botToken добавлено в Настройки → Дополнительные';
       } else if (/запускай при добавлении/i.test(ctx.prompt) && existsSync(graphFile)) {
         const graph = JSON.parse(readFileSync(graphFile, 'utf8'));
-        const source = graph.nodes.find((n) => n.elementKey === 'gdrive.folder.source');
-        graph.triggers = [
-          {
-            id: randomUUID(),
-            type: 'DRIVE_CHANGES',
-            enabled: true,
-            sourceNodeId: source.id,
-            config: { pollSec: 60 },
-          },
-        ];
-        await call('update_routine_graph', { graph });
+        const source = graph.nodes.find((n) => n.nodeType === 'gdrive.folder.trigger');
+        source.activation = { mode: 'poll', pollSec: 60 };
+        await call('update_workflow_graph', { graph });
         writeFileSync(graphFile, JSON.stringify(graph), 'utf8');
-        summary = 'Добавлен триггер DRIVE_CHANGES: рутина запускается при появлении нового фото';
+        summary = 'Добавлен триггер DRIVE_CHANGES: сценарий запускается при появлении нового фото';
       } else {
         const account = 'google:e2e@example.com';
-        const node = (elementKey, label, config, x) => ({
+        const node = (nodeType, label, config, x) => ({
           id: randomUUID(),
-          elementKey,
-          elementVersion: '1.0.0',
+          nodeType,
+          nodeVersion: '1.0.0',
           label,
           config,
+          ...(nodeType.endsWith('.trigger') ? { activation: { mode: 'manual' } } : {}),
           contextMode: 'result_only',
           status: 'DEMO',
           approved: false,
           position: { x, y: 80 },
         });
         const src = node(
-          'gdrive.folder.source',
+          'gdrive.folder.trigger',
           'GDrive: Фото',
           { accountId: account, folderId: 'e2e-photos' },
           40,
         );
         const bw = node(
-          'image.grayscale',
+          'image.grayscale.action',
           'Ч/б (sharp)',
           { provider: 'local', nameTemplate: '{name}_bw{ext}' },
           340,
         );
         const dst = node(
-          'gdrive.folder.receiver',
+          'gdrive.folder.destination',
           'GDrive: Фото ЧБ',
           { accountId: account, folderId: 'e2e-photos-bw' },
           640,
         );
         const graph = {
-          schemaVersion: 1,
+          schemaVersion: 2,
           nodes: [src, bw, dst],
           edges: [
-            { id: randomUUID(), from: src.id, to: bw.id },
-            { id: randomUUID(), from: bw.id, to: dst.id },
+            { id: randomUUID(), from: src.id, fromPort: 'main', to: bw.id, toPort: 'main' },
+            { id: randomUUID(), from: bw.id, to: dst.id, toPort: 'main' },
           ],
-          triggers: [],
         };
-        await call('update_routine_graph', { graph });
+        await call('update_workflow_graph', { graph });
         mkdirSync(path.dirname(graphFile), { recursive: true });
         writeFileSync(graphFile, JSON.stringify(graph), 'utf8');
         // Правка в allowlist, чтобы у ветки был коммит для merge.
-        const notes = path.join(ctx.cwd, 'apps', 'server', 'src', 'elements', 'E2E_NOTES.md');
+        const notes = path.join(ctx.cwd, 'apps', 'server', 'src', 'nodes', 'E2E_NOTES.md');
         mkdirSync(path.dirname(notes), { recursive: true });
         writeFileSync(notes, '# Ч/б фото\nСобрано фейковым CLI для e2e.\n', 'utf8');
-        summary = 'Граф собран: gdrive.folder.source → image.grayscale → gdrive.folder.receiver';
+        summary =
+          'Граф собран: gdrive.folder.trigger → image.grayscale.action → gdrive.folder.destination';
       }
       say(summary);
       ctx.emitResult({ resultText: summary });
