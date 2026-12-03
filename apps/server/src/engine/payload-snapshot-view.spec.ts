@@ -9,7 +9,7 @@ const RUN_ID = '0193a5b0-0000-7000-8000-000000000002';
 function storedPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     payloadId: SNAPSHOT_ID,
-    origin: { tenantId: 'local', namespace: 'routine:x', runId: RUN_ID, sourceType: 'routine' },
+    origin: { tenantId: 'owner', namespace: 'routine:x', runId: RUN_ID, sourceType: 'routine' },
     kind: 'text',
     itemKey: 'item-1',
     meta: { name: 'a.txt' },
@@ -28,7 +28,7 @@ describe('toPayloadSnapshotView', () => {
   it('отдаёт поля конверта без origin, маленький data — как есть', () => {
     const view = toPayloadSnapshotView({
       id: SNAPSHOT_ID,
-      runId: RUN_ID,
+      workflowRunId: RUN_ID,
       payload: storedPayload({ data: { text: 'привет' } }),
     });
     expect(PayloadSnapshotViewSchema.parse(view)).toEqual(view);
@@ -49,7 +49,7 @@ describe('toPayloadSnapshotView', () => {
     };
     const view = toPayloadSnapshotView({
       id: SNAPSHOT_ID,
-      runId: RUN_ID,
+      workflowRunId: RUN_ID,
       payload: storedPayload({ kind: 'image', files: [file] }),
     });
     expect(view.data).toBeUndefined();
@@ -61,7 +61,7 @@ describe('toPayloadSnapshotView', () => {
     const big = 'ж'.repeat(SNAPSHOT_DATA_PREVIEW_BYTES); // 2 байта на символ
     const view = toPayloadSnapshotView({
       id: SNAPSHOT_ID,
-      runId: RUN_ID,
+      workflowRunId: RUN_ID,
       payload: storedPayload({ data: big }),
     });
     expect(view.dataTruncated).toBe(true);
@@ -77,7 +77,7 @@ describe('toPayloadSnapshotView', () => {
     const data = { rows: Array.from({ length: 2000 }, (_, i) => ({ i, v: 'x'.repeat(10) })) };
     const view = toPayloadSnapshotView({
       id: SNAPSHOT_ID,
-      runId: RUN_ID,
+      workflowRunId: RUN_ID,
       payload: storedPayload({ data }),
     });
     expect(view.dataTruncated).toBe(true);
@@ -86,11 +86,11 @@ describe('toPayloadSnapshotView', () => {
 
   it('битый снапшот → RUN_SNAPSHOT_INVALID, а не пустой ответ', () => {
     expect(() =>
-      toPayloadSnapshotView({ id: SNAPSHOT_ID, runId: RUN_ID, payload: { kind: 'nope' } }),
+      toPayloadSnapshotView({ id: SNAPSHOT_ID, workflowRunId: RUN_ID, payload: { kind: 'nope' } }),
     ).toThrow(ElsyncError);
     let caught: unknown = null;
     try {
-      toPayloadSnapshotView({ id: SNAPSHOT_ID, runId: RUN_ID, payload: null });
+      toPayloadSnapshotView({ id: SNAPSHOT_ID, workflowRunId: RUN_ID, payload: null });
     } catch (error) {
       caught = error;
     }

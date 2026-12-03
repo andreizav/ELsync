@@ -8,6 +8,7 @@ import {
   AgentPromptSchema,
   SettingDefinitionSchema,
   agentPathAllowlist,
+  worktreeKindFromV3,
   type AgentGatesResult,
   type AgentJobKind,
   type AgentJobStatus,
@@ -136,9 +137,9 @@ function kindToWorktreeKind(kind: AgentJobKind): WorktreeKind {
     case 'CREATE_ROUTINE':
     case 'EDIT_ROUTINE':
     case 'EDIT_NODE':
-      return 'ROUTINE';
+      return 'WORKFLOW';
     case 'CREATE_ELEMENT':
-      return 'ELEMENT';
+      return 'NODE';
     case 'ADD_SETTING':
       return 'SETTING';
     case 'CHAT_FILE_WRITE':
@@ -146,8 +147,9 @@ function kindToWorktreeKind(kind: AgentJobKind): WorktreeKind {
   }
 }
 
+/** Префикс ветки V2 (`feat/routine-*`, `feat/element-*`) — до перевода агентов на V3 в V3-08. */
 function kindToBranchPrefix(wtKind: WorktreeKind): string {
-  return wtKind.toLowerCase();
+  return worktreeKindFromV3(wtKind).toLowerCase();
 }
 
 export function createPnpmCommandRunner(): WorktreeCommandRunner {
@@ -308,7 +310,7 @@ export class WorktreeService {
           baseCommit,
           headCommit: baseCommit,
           status: options.initialWorktreeStatus ?? 'READY',
-          ...(prompt.routineId && { routineId: prompt.routineId }),
+          ...(prompt.routineId && { workflowId: prompt.routineId }),
         },
       });
       const createdJob = await tx.agentJob.create({
@@ -375,7 +377,7 @@ export class WorktreeService {
   ): Promise<{ approved: true; nodeId: string }> {
     const job = await this.loadJobWithWorktree(tenantId, jobId);
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.routineId;
+    const routineId = prompt.routineId ?? job.worktree?.workflowId;
     if (!routineId) {
       throw new ElsyncError(
         'ROUTINE_NOT_ATTACHED',
@@ -385,7 +387,7 @@ export class WorktreeService {
       );
     }
 
-    const routine = await this.prisma.routine.findFirst({
+    const routine = await this.prisma.workflow.findFirst({
       where: { id: routineId, tenantId },
       select: { draftVersionId: true },
     });
@@ -401,14 +403,14 @@ export class WorktreeService {
 
     await this.prisma.$transaction(async (tx) => {
       const node = await tx.nodeInstance.findFirst({
-        where: { routineVersionId: draftVersionId, tenantId, nodeKey },
+        where: { workflowVersionId: draftVersionId, tenantId, nodeKey },
       });
       if (!node) {
         throw new ElsyncError('NODE_NOT_FOUND', 'Узел не найден', { nodeKey }, { status: 404 });
       }
       await tx.nodeInstance.update({ where: { id: node.id }, data: { approvedAt: new Date() } });
 
-      const ver = await tx.routineVersion.findUniqueOrThrow({
+      const ver = await tx.workflowVersion.findUniqueOrThrow({
         where: { id: draftVersionId },
       });
       const graph = ver.graph as unknown as RoutineGraph;
@@ -416,7 +418,7 @@ export class WorktreeService {
         ...graph,
         nodes: graph.nodes.map((n) => (n.id === nodeKey ? { ...n, approved: true } : n)),
       };
-      await tx.routineVersion.update({
+      await tx.workflowVersion.update({
         where: { id: ver.id },
         data: { graph: updatedGraph as unknown as Prisma.InputJsonValue },
       });
@@ -669,7 +671,7 @@ export class WorktreeService {
         where: { id: job.id },
         data: { status: 'DISCARDED', finishedAt: new Date() },
       });
-      await this.prisma.routine.updateMany({
+      await this.prisma.workflow.updateMany({
         where: { tenantId, worktreeJobId: job.id },
         data: { worktreeJobId: null },
       });
@@ -699,7 +701,7 @@ export class WorktreeService {
     const job = await this.loadJobWithWorktree(tenantId, jobId);
     const wt = this.requireWorktree(job);
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? wt.routineId;
+    const routineId = prompt.routineId ?? wt.workflowId;
     const repoReal = await realpath(this.repoDir);
 
     const emitStage = (stage: PublishStage, ok: boolean, message?: string): void => {
@@ -718,13 +720,13 @@ export class WorktreeService {
         prompt.kind === 'EDIT_ROUTINE' ||
         prompt.kind === 'EDIT_NODE')
     ) {
-      const routineRow = await this.prisma.routine.findFirst({
+      const routineRow = await this.prisma.workflow.findFirst({
         where: { id: routineId, tenantId },
         select: { draftVersionId: true },
       });
       if (routineRow?.draftVersionId) {
         const unapproved = await this.prisma.nodeInstance.findMany({
-          where: { routineVersionId: routineRow.draftVersionId, tenantId, approvedAt: null },
+          where: { workflowVersionId: routineRow.draftVersionId, tenantId, approvedAt: null },
           select: { nodeKey: true },
         });
         if (unapproved.length > 0) {
@@ -767,7 +769,7 @@ export class WorktreeService {
 
     // 3) Merge в main с 1 автоматической попыткой rebase при конфликте
     const routineName = routineId
-      ? ((await this.prisma.routine.findFirst({ where: { id: routineId, tenantId } }))?.name ??
+      ? ((await this.prisma.workflow.findFirst({ where: { id: routineId, tenantId } }))?.name ??
         wt.slug)
       : wt.slug;
 
@@ -857,17 +859,17 @@ export class WorktreeService {
 
       let alertId: string | undefined;
       if (routineId) {
-        const latestStep = await this.prisma.runStep.findFirst({
-          where: { tenantId, run: { routineId } },
+        const latestStep = await this.prisma.workflowRunStep.findFirst({
+          where: { tenantId, run: { workflowId: routineId } },
           orderBy: { startedAt: 'desc' },
-          select: { id: true, runId: true },
+          select: { id: true, workflowRunId: true },
         });
         if (latestStep) {
           const alert = await this.prisma.alert.create({
             data: {
               tenantId,
-              routineId,
-              runId: latestStep.runId,
+              workflowId: routineId,
+              workflowRunId: latestStep.workflowRunId,
               stepId: latestStep.id,
               severity: 'error',
               title: 'Откат публикации: сломанная сборка main',
@@ -881,13 +883,13 @@ export class WorktreeService {
           alertId = alert.id;
           this.realtime.publish(tenantId, 'alert.created', {
             id: alert.id,
-            runId: latestStep.runId,
+            runId: latestStep.workflowRunId,
             stepId: latestStep.id,
             routineId,
             origin: {
               tenantId,
               namespace: `routine:${routineId}`,
-              runId: latestStep.runId,
+              runId: latestStep.workflowRunId,
               sourceType: 'api',
               triggeredAt: new Date().toISOString(),
             },
@@ -955,7 +957,7 @@ export class WorktreeService {
 
     // 6) Публикация БД + индексация в Qdrant + restart signal + cleanup worktree
     if (routineId) {
-      const rRow = await this.prisma.routine.findFirst({
+      const rRow = await this.prisma.workflow.findFirst({
         where: { id: routineId, tenantId },
         select: { draftVersionId: true },
       });
@@ -985,7 +987,7 @@ export class WorktreeService {
         data: { status: 'PUBLISHED', finishedAt: new Date() },
       });
       // Задача больше не активна: рутина и тред чата отвязываются (можно начать новую правку).
-      await tx.routine.updateMany({
+      await tx.workflow.updateMany({
         where: { tenantId, worktreeJobId: job.id },
         data: { worktreeJobId: null },
       });
@@ -1027,20 +1029,20 @@ export class WorktreeService {
     mergeCommit: string,
     originalPrompt: string,
   ): Promise<{ relPath: string; commitHash: string } | null> {
-    const routine = await this.prisma.routine.findFirst({
+    const routine = await this.prisma.workflow.findFirst({
       where: { id: routineId, tenantId },
       include: {
         folder: true,
         draftVersion: {
           include: {
-            nodeInstances: { include: { elementDefinition: true } },
+            nodeInstances: { include: { nodeDefinition: true } },
             edges: true,
             triggers: true,
           },
         },
         publishedVersion: {
           include: {
-            nodeInstances: { include: { elementDefinition: true } },
+            nodeInstances: { include: { nodeDefinition: true } },
             edges: true,
             triggers: true,
           },
@@ -1050,7 +1052,7 @@ export class WorktreeService {
     if (!routine) return null;
     const version = routine.draftVersion ?? routine.publishedVersion;
     const nodes = sortNodesTopologically(version?.nodeInstances ?? [], version?.edges ?? []);
-    const graphSummary = nodes.map((n) => n.elementDefinition.key).join(' → ') || '(пусто)';
+    const graphSummary = nodes.map((n) => n.nodeDefinition.key).join(' → ') || '(пусто)';
     const triggerList =
       (version?.triggers ?? []).map((t) => `${t.type}${t.enabled ? '' : ' (off)'}`).join(', ') ||
       'MANUAL';
@@ -1058,7 +1060,7 @@ export class WorktreeService {
     const nodeLines = nodes
       .map(
         (n) =>
-          `- \`${n.elementDefinition.key}@${n.elementDefinition.version}\` (\`${n.nodeKey}\`): mode=${n.contextMode}`,
+          `- \`${n.nodeDefinition.key}@${n.nodeDefinition.version}\` (\`${n.nodeKey}\`): mode=${n.contextMode}`,
       )
       .join('\n');
 
@@ -1106,11 +1108,11 @@ export class WorktreeService {
   ): Promise<void> {
     if (!routineId) return;
     try {
-      const routine = await this.prisma.routine.findFirst({
+      const routine = await this.prisma.workflow.findFirst({
         where: { id: routineId, tenantId },
         include: {
           publishedVersion: {
-            include: { nodeInstances: { include: { elementDefinition: true } }, edges: true },
+            include: { nodeInstances: { include: { nodeDefinition: true } }, edges: true },
           },
         },
       });
@@ -1119,7 +1121,7 @@ export class WorktreeService {
         routine.publishedVersion?.nodeInstances ?? [],
         routine.publishedVersion?.edges ?? [],
       );
-      const graphSummary = nodes.map((n) => n.elementDefinition.key).join(' → ');
+      const graphSummary = nodes.map((n) => n.nodeDefinition.key).join(' → ');
       const now = new Date().toISOString();
 
       await this.memory.upsertTexts({

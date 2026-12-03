@@ -31,12 +31,12 @@ export class RunRecoveryService implements OnApplicationBootstrap {
     const previewJobId = isPreview ? process.env['PREVIEW_JOB_ID']?.trim() || null : null;
     if (isPreview && !previewJobId) return 0;
 
-    const candidates = await this.prisma.run.findMany({
+    const candidates = await this.prisma.workflowRun.findMany({
       where: {
         status: { in: ['RUNNING', 'QUEUED'] },
         previewJobId: isPreview ? previewJobId : null,
       },
-      select: { id: true, tenantId: true, routineId: true, previewJobId: true, status: true },
+      select: { id: true, tenantId: true, workflowId: true, previewJobId: true, status: true },
     });
 
     const orphaned = candidates.filter((r) => !this.queue.isRunActiveLocally(r.id));
@@ -44,15 +44,15 @@ export class RunRecoveryService implements OnApplicationBootstrap {
 
     const orphanedIds = orphaned.map((r) => r.id);
     await this.prisma.$transaction(async (tx) => {
-      await tx.runStep.updateMany({
-        where: { runId: { in: orphanedIds }, status: 'RUNNING' },
+      await tx.workflowRunStep.updateMany({
+        where: { workflowRunId: { in: orphanedIds }, status: 'RUNNING' },
         data: { status: 'PENDING' },
       });
-      await tx.runItem.updateMany({
-        where: { runId: { in: orphanedIds }, status: 'RUNNING' },
+      await tx.workflowRunItem.updateMany({
+        where: { workflowRunId: { in: orphanedIds }, status: 'RUNNING' },
         data: { status: 'PENDING' },
       });
-      await tx.run.updateMany({
+      await tx.workflowRun.updateMany({
         where: { id: { in: orphanedIds }, status: 'RUNNING' },
         data: { status: 'QUEUED' },
       });
@@ -63,9 +63,9 @@ export class RunRecoveryService implements OnApplicationBootstrap {
       { tenantId: string; routineId: string; previewJobId: string | null }
     >();
     for (const r of orphaned) {
-      routines.set(`${r.tenantId}:${r.routineId}:${r.previewJobId ?? 'main'}`, {
+      routines.set(`${r.tenantId}:${r.workflowId}:${r.previewJobId ?? 'main'}`, {
         tenantId: r.tenantId,
-        routineId: r.routineId,
+        routineId: r.workflowId,
         previewJobId: r.previewJobId,
       });
     }

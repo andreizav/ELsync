@@ -12,7 +12,7 @@ const fileRef = { name: 'a.jpg', mime: 'image/jpeg' } as unknown as FileRef;
 
 function makeCtx(): ElementContext {
   return {
-    origin: { tenantId: 'local', namespace: 'routine:r', runId: randomUUID() },
+    origin: { tenantId: 'owner', namespace: 'routine:r', runId: randomUUID() },
     node: { config: { accountId: 'acc', folderId: 'fold' } },
     artifacts: { read: () => Readable.from([DATA]) },
     ledger: { expectWrite: vi.fn(async () => {}) },
@@ -43,7 +43,7 @@ describe('gdrive.folder.receiver — квитанция Verify-Before-Delete (U0
       })),
     } as unknown as GoogleDriveClientService;
     const out = await createGdriveFolderReceiverHandler(drive).deliver(input, makeCtx());
-    expect(drive.downloadFile).toHaveBeenCalledWith('local', 'acc', 'f2');
+    expect(drive.downloadFile).toHaveBeenCalledWith('owner', 'acc', 'f2');
     expect(out.receipt?.verified).toBe(false);
   });
 });

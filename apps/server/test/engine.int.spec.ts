@@ -16,6 +16,7 @@ import {
   type NodeInput,
   type PipelineDataPayload,
   type RunProgress,
+  nodeKindFromElementKind,
 } from '@elsync/shared';
 import { io, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vitest';
@@ -206,7 +207,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     recovery = app.get(RunRecoveryService);
 
     for (const def of [fakeSource, fakeManip, fakeHistoryManip, fakeNoApiManip, fakeReceiver]) {
-      await prisma.elementDefinition.upsert({
+      await prisma.nodeDefinition.upsert({
         where: {
           tenantId_key_version: {
             tenantId: LOCAL_TENANT_ID,
@@ -218,7 +219,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
           tenantId: LOCAL_TENANT_ID,
           key: def.manifest.key,
           version: def.manifest.version,
-          kind: def.manifest.kind,
+          kind: nodeKindFromElementKind(def.manifest.kind),
           origin: 'BUILTIN',
           status: 'PUBLISHED',
           name: def.manifest.name,
@@ -321,12 +322,12 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
 
   afterAll(async () => {
     try {
-      await prisma?.run.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflowRun.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.trigger.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.routine.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.triggerState.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflow.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.tokenUsage.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.elementDefinition.deleteMany({
+      await prisma?.nodeDefinition.deleteMany({
         where: { tenantId: LOCAL_TENANT_ID, key: { startsWith: 'test.' } },
       });
     } finally {
@@ -688,15 +689,15 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
 
     // Пока run1 держит слот concurrency=1, ставим в очередь CRON (приоритет 10), затем MANUAL (приоритет 1)
     const cronRunId = randomUUID();
-    await prisma.run.create({
+    await prisma.workflowRun.create({
       data: {
         id: cronRunId,
         tenantId: LOCAL_TENANT_ID,
-        routineId,
-        routineVersionId: versionId,
+        workflowId: routineId,
+        workflowVersionId: versionId,
         status: 'QUEUED',
         target: 'MAIN',
-        triggerType: 'CRON',
+        triggerType: 'SCHEDULE',
         reprocess: true,
         priority: computeRunPriority('CRON', 0),
         origin: {
@@ -716,7 +717,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
 
     // Снимаем паузу с run1 (и отключаем gate для следующих)
     await prisma.nodeInstance.updateMany({
-      where: { routineVersionId: versionId, elementDefinition: { key: 'test.work.manip' } },
+      where: { workflowVersionId: versionId, nodeDefinition: { key: 'test.work.manip' } },
       data: { config: { suffix: '-ok', useLlm: false, holdGate: false } },
     });
     gateForRun = null;
@@ -818,7 +819,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       snapSteps.json as Array<{ nodeId: string; outputSnapshotId: string | null }>
     ).find((s) => s.nodeId === dstId);
     if (!receiverStep?.outputSnapshotId) throw new Error('Нет outputSnapshotId у приёмника');
-    const receiverSnap = await prisma.payloadSnapshot.findUniqueOrThrow({
+    const receiverSnap = await prisma.executionSnapshot.findUniqueOrThrow({
       where: { id: receiverStep.outputSnapshotId },
     });
     expect((receiverSnap.payload as { lineage: string[] }).lineage).toHaveLength(2);
@@ -869,7 +870,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       name: 'Восстановление',
       count: 10,
     });
-    const version = await prisma.routineVersion.findUniqueOrThrow({
+    const version = await prisma.workflowVersion.findUniqueOrThrow({
       where: { id: versionId },
       include: { nodeInstances: true },
     });
@@ -887,12 +888,12 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       sourceType: 'manual' as const,
       triggeredAt: new Date().toISOString(),
     };
-    await prisma.run.create({
+    await prisma.workflowRun.create({
       data: {
         id: crashedRunId,
         tenantId: LOCAL_TENANT_ID,
-        routineId,
-        routineVersionId: versionId,
+        workflowId: routineId,
+        workflowVersionId: versionId,
         status: 'RUNNING',
         target: 'MAIN',
         triggerType: 'MANUAL',
@@ -906,21 +907,21 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
 
     for (let i = 1; i <= 10; i++) {
       const done = i <= 4;
-      const item = await prisma.runItem.create({
+      const item = await prisma.workflowRunItem.create({
         data: {
           tenantId: LOCAL_TENANT_ID,
-          runId: crashedRunId,
+          workflowRunId: crashedRunId,
           itemKey: `item-${i}`,
           label: `item-${i}`,
           status: done ? 'SUCCEEDED' : i === 5 ? 'RUNNING' : 'PENDING',
         },
       });
       const srcSnapId = randomUUID();
-      await prisma.payloadSnapshot.create({
+      await prisma.executionSnapshot.create({
         data: {
           id: srcSnapId,
           tenantId: LOCAL_TENANT_ID,
-          runId: crashedRunId,
+          workflowRunId: crashedRunId,
           payload: {
             payloadId: srcSnapId,
             origin,
@@ -934,10 +935,10 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
           },
         },
       });
-      await prisma.runStep.create({
+      await prisma.workflowRunStep.create({
         data: {
           tenantId: LOCAL_TENANT_ID,
-          runId: crashedRunId,
+          workflowRunId: crashedRunId,
           runItemId: item.id,
           nodeInstanceId: srcNode.id,
           nodeKey: srcId,
@@ -946,10 +947,10 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
           outputSnapshotId: srcSnapId,
         },
       });
-      await prisma.runStep.create({
+      await prisma.workflowRunStep.create({
         data: {
           tenantId: LOCAL_TENANT_ID,
-          runId: crashedRunId,
+          workflowRunId: crashedRunId,
           runItemId: item.id,
           nodeInstanceId: manipNode.id,
           nodeKey: manipId,
@@ -958,10 +959,10 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
           inputSnapshotId: srcSnapId,
         },
       });
-      await prisma.runStep.create({
+      await prisma.workflowRunStep.create({
         data: {
           tenantId: LOCAL_TENANT_ID,
-          runId: crashedRunId,
+          workflowRunId: crashedRunId,
           runItemId: item.id,
           nodeInstanceId: dstNode.id,
           nodeKey: dstId,
@@ -997,7 +998,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       name: 'Обрыв перечисления',
       count: 10,
     });
-    const version = await prisma.routineVersion.findUniqueOrThrow({
+    const version = await prisma.workflowVersion.findUniqueOrThrow({
       where: { id: versionId },
       include: { nodeInstances: true },
     });
@@ -1011,12 +1012,12 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       triggeredAt: new Date().toISOString(),
     };
     // RUNNING-запуск, оборванный после 3 из 10 items источника (enumeratedAt = null)
-    await prisma.run.create({
+    await prisma.workflowRun.create({
       data: {
         id: crashedRunId,
         tenantId: LOCAL_TENANT_ID,
-        routineId,
-        routineVersionId: versionId,
+        workflowId: routineId,
+        workflowVersionId: versionId,
         status: 'RUNNING',
         target: 'MAIN',
         triggerType: 'MANUAL',
@@ -1026,21 +1027,21 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       },
     });
     for (let i = 1; i <= 3; i++) {
-      const item = await prisma.runItem.create({
+      const item = await prisma.workflowRunItem.create({
         data: {
           tenantId: LOCAL_TENANT_ID,
-          runId: crashedRunId,
+          workflowRunId: crashedRunId,
           itemKey: `item-${i}`,
           label: `item-${i}`,
           status: 'PENDING',
         },
       });
       const srcSnapId = randomUUID();
-      await prisma.payloadSnapshot.create({
+      await prisma.executionSnapshot.create({
         data: {
           id: srcSnapId,
           tenantId: LOCAL_TENANT_ID,
-          runId: crashedRunId,
+          workflowRunId: crashedRunId,
           payload: {
             payloadId: srcSnapId,
             origin,
@@ -1059,10 +1060,10 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
         [manipId, false],
         [dstId, false],
       ] as const) {
-        await prisma.runStep.create({
+        await prisma.workflowRunStep.create({
           data: {
             tenantId: LOCAL_TENANT_ID,
-            runId: crashedRunId,
+            workflowRunId: crashedRunId,
             runItemId: item.id,
             nodeInstanceId: nodeIdByKey.get(nodeKey) ?? '',
             nodeKey,
@@ -1086,7 +1087,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     expect(sourceEnumerateCalls).toBe(1);
     expect(finished.itemsTotal).toBe(10);
     expect(finished.itemsDone).toBe(10);
-    expect(await prisma.runItem.count({ where: { runId: crashedRunId } })).toBe(10);
+    expect(await prisma.workflowRunItem.count({ where: { workflowRunId: crashedRunId } })).toBe(10);
     expect([...deliveredItems].sort()).toEqual(
       Array.from({ length: 10 }, (_, i) => `item-${i + 1}`).sort(),
     );
@@ -1141,7 +1142,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     await waitUntil(() => Promise.resolve(entered));
 
     // Как превью-инстанс видит отмену из основного сервера: только статус в БД, без abortActiveRun
-    await prisma.run.update({ where: { id: run.id }, data: { status: 'ABORTED' } });
+    await prisma.workflowRun.update({ where: { id: run.id }, data: { status: 'ABORTED' } });
     await new Promise((r) => setTimeout(r, 1_500));
     gateForRun = null;
 
@@ -1220,7 +1221,7 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     expect(body.outputs[0]?.data).toBe('llm:ping-api');
 
     const usage = await prisma.tokenUsage.findFirst({
-      where: { tenantId: LOCAL_TENANT_ID, runId: body.invocationId },
+      where: { tenantId: LOCAL_TENANT_ID, workflowRunId: body.invocationId },
     });
     expect(usage).not.toBeNull();
     expect(usage?.inputTokens).toBe(12);

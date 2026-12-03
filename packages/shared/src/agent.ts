@@ -90,6 +90,14 @@ export function worktreeKindToV3(kind: WorktreeKind): WorktreeKindV3 {
   return WORKTREE_KIND_V2_TO_V3[kind];
 }
 
+/** Обратный мост (enum БД уже V3 с 🔒 V3-05, API — V2 до V3-08). */
+export function worktreeKindFromV3(kind: WorktreeKindV3): WorktreeKind {
+  const found = (Object.keys(WORKTREE_KIND_V2_TO_V3) as WorktreeKind[]).find(
+    (k) => WORKTREE_KIND_V2_TO_V3[k] === kind,
+  );
+  return found ?? 'CHAT';
+}
+
 /** Имя ветки агента V3: `feat/workflow-<slug>`, `feat/node-<key>`, `feat/setting-<key>`, `feat/chat-<slug>`. */
 export function agentBranchName(kind: WorktreeKindV3, slug: string): string {
   const safe = slug

@@ -298,8 +298,8 @@ export class LlmGatewayService implements LlmGateway {
               (provider.type === 'OLLAMA' || provider.type === 'LM_STUDIO') && source === 'api'
                 ? provider.type.toLowerCase()
                 : source,
-            routineId: request.routineId ?? null,
-            runId: request.runId ?? null,
+            workflowId: request.routineId ?? null,
+            workflowRunId: request.runId ?? null,
             nodeKey: request.nodeId ?? null,
             inputTokens: raw.usage.inputTokens,
             outputTokens: raw.usage.outputTokens,

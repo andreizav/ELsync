@@ -7,12 +7,14 @@ import {
   type ElementManifest,
   type ElementsQuery,
   type JsonSchema,
+  elementKindFromNodeKind,
+  nodeKindFromElementKind,
   type PayloadKind,
 } from '@elsync/shared';
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
-import type { ElementDefinition } from '../generated/prisma/client.js';
+import type { NodeDefinition as ElementDefinition } from '../generated/prisma/client.js';
 import type { DefinedElement } from './define-element.js';
 import type { ManipulatorHandler, ReceiverHandler, SourceHandler } from './element-handler.js';
 import { BUILTIN_ELEMENTS } from './index.js';
@@ -76,10 +78,10 @@ export class ElementRegistry {
   }
 
   async listCatalog(tenantId: string, query: ElementsQuery = {}): Promise<ElementCatalogItem[]> {
-    const rows = await this.prisma.elementDefinition.findMany({
+    const rows = await this.prisma.nodeDefinition.findMany({
       where: {
         tenantId,
-        ...(query.kind !== undefined && { kind: query.kind }),
+        ...(query.kind !== undefined && { kind: nodeKindFromElementKind(query.kind) }),
         ...(query.status !== undefined && { status: query.status }),
       },
       orderBy: [{ kind: 'asc' }, { key: 'asc' }, { version: 'desc' }],
@@ -92,7 +94,7 @@ export class ElementRegistry {
     key: string,
     version: string,
   ): Promise<ElementCatalogItem> {
-    const row = await this.prisma.elementDefinition.findUnique({
+    const row = await this.prisma.nodeDefinition.findUnique({
       where: { tenantId_key_version: { tenantId, key, version } },
     });
     if (!row) {
@@ -114,7 +116,7 @@ export class ElementRegistry {
     if (version !== undefined) {
       return this.getCatalogItem(tenantId, key, version);
     }
-    const row = await this.prisma.elementDefinition.findFirst({
+    const row = await this.prisma.nodeDefinition.findFirst({
       where: { tenantId, key, status: 'PUBLISHED' },
       orderBy: { createdAt: 'desc' },
     });
@@ -200,7 +202,7 @@ export class ElementRegistry {
     const manifest = ElementManifestSchema.parse({
       key: row.key,
       version: row.version,
-      kind: row.kind,
+      kind: elementKindFromNodeKind(row.kind),
       name: row.name,
       description: row.description,
       configSchema: row.configSchema,

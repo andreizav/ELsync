@@ -1,3 +1,4 @@
+import { DEFAULT_NAMESPACE, DEFAULT_TENANT_ID } from '@elsync/shared';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -250,6 +251,7 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
                   @case ('top-bar') {
                     <els-top-bar
                       [coreStatus]="topBarStatus(stateFor(s))"
+                      [tenantId]="filled(s) ? tenantId : null"
                       [activeRoutineId]="stateFor(s) === 'populated' ? routineId : null"
                       [sources]="filled(s) ? sources : []"
                       [manipulators]="filled(s) ? manipulators : []"
@@ -321,6 +323,38 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
                       }
                     </div>
                   }
+                  @case ('tenant-status') {
+                    <dl
+                      class="grid max-w-xl grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs"
+                      data-testid="tenant-status"
+                    >
+                      <dt class="text-[var(--el-text-muted)]">
+                        {{ 'LAB.TENANT.TENANT' | translate }}
+                      </dt>
+                      <dd class="font-mono">{{ filled(s) ? tenantId : '—' }}</dd>
+                      <dt class="text-[var(--el-text-muted)]">
+                        {{ 'LAB.TENANT.NAMESPACE' | translate }}
+                      </dt>
+                      <dd class="font-mono">{{ filled(s) ? defaultNamespace : '—' }}</dd>
+                      <dt class="text-[var(--el-text-muted)]">
+                        {{ 'LAB.TENANT.SCHEMA' | translate }}
+                      </dt>
+                      <dd>
+                        @for (row of filled(s) ? dbRenames : []; track row[0]) {
+                          <div class="font-mono">
+                            <span class="text-[var(--el-text-muted)] line-through">{{
+                              row[0]
+                            }}</span>
+                            → {{ row[1] }}
+                          </div>
+                        } @empty {
+                          <span class="text-[var(--el-text-muted)]">{{
+                            'LAB.TENANT.EMPTY' | translate
+                          }}</span>
+                        }
+                      </dd>
+                    </dl>
+                  }
                   @case ('user-input-card') {
                     <div class="max-w-md">
                       <els-user-input-card [request]="userInput" />
@@ -381,6 +415,20 @@ export class LabPageComponent implements OnDestroy {
   readonly userInput = MOCK_USER_INPUT;
   readonly executionItems = EXECUTION_ITEMS;
   readonly nodeCards = NODE_CARDS;
+  readonly tenantId = DEFAULT_TENANT_ID;
+  readonly defaultNamespace = DEFAULT_NAMESPACE;
+  /** V3-05: переименования миграции `v3_domain_rename` (spec §8.1). */
+  readonly dbRenames: ReadonlyArray<readonly [string, string]> = [
+    ['routines', 'workflows'],
+    ['routine_versions', 'workflow_versions'],
+    ['element_definitions', 'node_definitions'],
+    ['element_states', 'node_states'],
+    ['payload_snapshots', 'execution_snapshots'],
+    ['triggers', 'trigger_states'],
+    ['runs', 'workflow_runs'],
+    ['run_items', 'workflow_run_items'],
+    ['run_steps', 'workflow_run_steps'],
+  ];
   readonly buttonClass =
     'rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 hover:border-[var(--el-accent)]';
 

@@ -25,7 +25,7 @@ const StoredSnapshotPayloadSchema = z.object({
 
 export interface PayloadSnapshotRow {
   id: string;
-  runId: string;
+  workflowRunId: string;
   payload: unknown;
 }
 
@@ -49,7 +49,7 @@ export function toPayloadSnapshotView(row: PayloadSnapshotRow): PayloadSnapshotV
   }
   const { data, files, ...rest } = parsed.data;
 
-  const base = { id: row.id, runId: row.runId, ...rest, files: files ?? [] };
+  const base = { id: row.id, runId: row.workflowRunId, ...rest, files: files ?? [] };
   if (data === undefined) {
     return { ...base, dataBytes: 0, dataTruncated: false };
   }

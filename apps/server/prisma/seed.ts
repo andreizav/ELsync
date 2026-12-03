@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   try {
     const summary = await seedDatabase(prisma, { settingDefinitions, serverName: hostname() });
     console.log(
-      `seed: tenant local, OWNER, SERVER device, папка «Входящие»; элементов ${summary.elementDefinitions}, ` +
+      `seed: tenant owner, OWNER, SERVER device, папка «Входящие»; элементов ${summary.elementDefinitions}, ` +
         `настроек ${summary.settingDefinitions}, профилей моделей ${summary.modelProfiles}`,
     );
   } finally {

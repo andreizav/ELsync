@@ -5,6 +5,8 @@ import {
   type CreateMcpAccessTokenResponse,
   type McpAccessTokenView,
   type McpTokenKind,
+  mcpTokenKindFromV3,
+  mcpTokenKindToV3,
 } from '@elsync/shared';
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -36,11 +38,11 @@ export function toMcpAccessTokenView(row: McpAccessTokenRow): McpAccessTokenView
   return {
     id: row.id,
     tenantId: row.tenantId,
-    kind: row.kind,
+    kind: mcpTokenKindFromV3(row.kind),
     label: row.label,
     last4: row.last4,
     jobId: row.jobId,
-    elementKeys: row.elementKeys,
+    elementKeys: row.nodeKeys,
     namespace: row.namespace,
     scopes: row.scopes,
     createdAt: row.createdAt.toISOString(),
@@ -78,7 +80,7 @@ export class McpTokenService {
         tokenHash,
         last4,
         jobId,
-        elementKeys: [],
+        nodeKeys: [],
         label: options.label ?? `job:${jobId}`,
         createdByUserId: options.createdByUserId ?? null,
         expiresAt,
@@ -116,11 +118,11 @@ export class McpTokenService {
       const created = await tx.mcpAccessToken.create({
         data: {
           tenantId,
-          kind: 'ELEMENT',
+          kind: 'NODE',
           tokenHash,
           last4,
           jobId: null,
-          elementKeys: uniqueKeys,
+          nodeKeys: uniqueKeys,
           label: input.label,
           createdByUserId: actor.userId ?? null,
           expiresAt,
@@ -152,7 +154,7 @@ export class McpTokenService {
     const rows = await this.prisma.mcpAccessToken.findMany({
       where: {
         tenantId,
-        ...(kind !== undefined && { kind }),
+        ...(kind !== undefined && { kind: mcpTokenKindToV3(kind) }),
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
@@ -178,9 +180,9 @@ export class McpTokenService {
     return {
       id: row.id,
       tenantId: row.tenantId,
-      kind: row.kind,
+      kind: mcpTokenKindFromV3(row.kind),
       jobId: row.jobId,
-      elementKeys: row.elementKeys,
+      elementKeys: row.nodeKeys,
       label: row.label,
       last4: row.last4,
       createdByUserId: row.createdByUserId,

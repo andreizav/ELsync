@@ -40,7 +40,7 @@ export class PreviewRunnerService implements McpPreviewRunner {
   async runPreview(input: McpPreviewRunInput): Promise<McpPreviewRunResult> {
     const job = await this.prisma.agentJob.findFirst({
       where: { id: input.jobId, tenantId: input.tenantId },
-      include: { worktree: { select: { routineId: true, previewPort: true, status: true } } },
+      include: { worktree: { select: { workflowId: true, previewPort: true, status: true } } },
     });
     if (!job) {
       return {
@@ -65,7 +65,7 @@ export class PreviewRunnerService implements McpPreviewRunner {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.routineId ?? null;
+    const routineId = prompt.routineId ?? job.worktree?.workflowId ?? null;
     if (!routineId) {
       return {
         ok: false,
@@ -94,13 +94,13 @@ export class PreviewRunnerService implements McpPreviewRunner {
     const timeoutMs = this.resolveRunTimeoutMs();
     const deadline = Date.now() + timeoutMs;
 
-    let latest = await this.prisma.run.findFirst({
+    let latest = await this.prisma.workflowRun.findFirst({
       where: { id: startedRun.id, tenantId: input.tenantId },
     });
 
     while (latest && !STOP_WAIT_STATUSES.has(latest.status) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, RUN_POLL_INTERVAL_MS));
-      latest = await this.prisma.run.findFirst({
+      latest = await this.prisma.workflowRun.findFirst({
         where: { id: startedRun.id, tenantId: input.tenantId },
       });
     }
@@ -132,8 +132,8 @@ export class PreviewRunnerService implements McpPreviewRunner {
       };
     }
 
-    const failedSteps = await this.prisma.runStep.findMany({
-      where: { runId: latest.id, tenantId: input.tenantId, status: 'FAILED' },
+    const failedSteps = await this.prisma.workflowRunStep.findMany({
+      where: { workflowRunId: latest.id, tenantId: input.tenantId, status: 'FAILED' },
       select: { nodeKey: true, error: true },
       take: 10,
     });

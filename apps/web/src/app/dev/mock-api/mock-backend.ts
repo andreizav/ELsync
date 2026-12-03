@@ -28,6 +28,7 @@ import {
   MOCK_EXPERIENCE,
   MOCK_GOOGLE_ACCOUNTS,
   MOCK_HEALTH,
+  MOCK_ME,
   MOCK_LOCAL_DISCOVERY,
   MOCK_MODEL_PRICES,
   MOCK_MODEL_PROFILES,
@@ -62,7 +63,7 @@ declare global {
 }
 
 const BASE = `/${API_PREFIX}`;
-const TENANT = 'local';
+const TENANT = 'owner';
 
 type Json = unknown;
 interface MockError {
@@ -292,6 +293,7 @@ export class MockBackend {
 
     return [
       { method: 'GET', pattern: /^\/health$/, populated: () => MOCK_HEALTH },
+      { method: 'GET', pattern: /^\/me$/, populated: () => MOCK_ME },
       { method: 'GET', pattern: /^\/folders\/tree$/, populated: () => FOLDER_TREE },
       { method: 'GET', pattern: /^\/elements$/, populated: () => CATALOG },
       {

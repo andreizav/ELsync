@@ -13,7 +13,7 @@ const providers = [
 
 const agent = {
   id: '01937a5e-00cc-7000-8000-0000000000cc',
-  tenantId: 'local',
+  tenantId: 'owner',
   type: 'CLAUDE_CLI',
   binPath: '/usr/local/bin/claude',
   version: '2.1.330',

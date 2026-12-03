@@ -43,6 +43,7 @@ import { apiErrorMessage } from './core/api-error';
 
       <els-top-bar
         [coreStatus]="store.coreStatus()"
+        [tenantId]="store.tenantId()"
         [activeRoutineId]="store.activeRoutineId()"
         [sources]="store.sources()"
         [manipulators]="store.manipulators()"

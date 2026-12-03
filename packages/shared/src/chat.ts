@@ -120,6 +120,14 @@ export function chatScopeTypeToV3(scope: ChatScopeType): ChatScopeTypeV3 {
   return SCOPE_V2_TO_V3[scope];
 }
 
+/** Обратный мост (enum БД уже V3 с 🔒 V3-05, API — V2 до V3-07). */
+export function chatScopeTypeFromV3(scope: ChatScopeTypeV3): ChatScopeType {
+  const found = (Object.keys(SCOPE_V2_TO_V3) as ChatScopeType[]).find(
+    (k) => SCOPE_V2_TO_V3[k] === scope,
+  );
+  return found ?? 'PROJECT';
+}
+
 /** Карточка ленты пульта (§16.3): ссылки на сущности, данные подгружает UI. */
 export const ChatCardSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('workflow'), workflowId: IdSchema }),

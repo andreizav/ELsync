@@ -64,7 +64,7 @@ export class GraphValidatorService {
 
     for (const node of graph.nodes) {
       nodeMap.set(node.id, node);
-      const def = await this.prisma.elementDefinition.findUnique({
+      const def = await this.prisma.nodeDefinition.findUnique({
         where: {
           tenantId_key_version: {
             tenantId,
@@ -230,6 +230,21 @@ export class GraphValidatorService {
     }
 
     // Валидация триггеров
+    // V3 (🔒 V3-05): состояние триггера уникально по (workflowVersionId, nodeKey), где
+    // nodeKey = sourceNodeId ?? id — у одного узла-источника не больше одного триггера.
+    const triggerNodeKeys = new Set<string>();
+    for (const trigger of graph.triggers) {
+      const nodeKey = trigger.sourceNodeId ?? trigger.id;
+      if (triggerNodeKeys.has(nodeKey)) {
+        throw new ElsyncError(
+          'GRAPH_TRIGGER_INVALID',
+          'У узла-источника может быть только один триггер',
+          { triggerId: trigger.id, sourceNodeId: trigger.sourceNodeId },
+          { status: 400 },
+        );
+      }
+      triggerNodeKeys.add(nodeKey);
+    }
     for (const trigger of graph.triggers) {
       if (trigger.type === 'FILE_WATCH' || trigger.type === 'DRIVE_CHANGES') {
         const sourceId = trigger.sourceNodeId;

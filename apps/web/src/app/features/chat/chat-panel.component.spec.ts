@@ -23,7 +23,7 @@ const provider = {
 
 const cliAgent = {
   id: '01937a5e-00cc-7000-8000-0000000000cc',
-  tenantId: 'local',
+  tenantId: 'owner',
   type: 'CLAUDE_CLI',
   binPath: '/usr/local/bin/claude',
   version: null,
@@ -39,7 +39,7 @@ const cliAgent = {
 
 const thread: ChatThread = {
   id: THREAD_ID,
-  tenantId: 'local',
+  tenantId: 'owner',
   title: 'Архитектура',
   mode: 'CHAT_ONLY',
   target: { type: 'provider', providerId: PROVIDER_ID, modelId: 'model-from-list' },
@@ -49,7 +49,7 @@ const thread: ChatThread = {
 
 const draftReply: ChatMessage = {
   id: '01937a5e-00dd-7000-8000-0000000000dd',
-  tenantId: 'local',
+  tenantId: 'owner',
   threadId: THREAD_ID,
   role: 'assistant',
   content: 'Предлагаю такой промпт:',

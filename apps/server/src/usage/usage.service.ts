@@ -216,7 +216,7 @@ export class UsageService {
           bucketKey = `${row.provider}:${row.modelId}`;
           break;
         case 'routine':
-          bucketKey = row.routineId ?? 'unassigned';
+          bucketKey = row.workflowId ?? 'unassigned';
           break;
         case 'day':
           bucketKey = row.at.toISOString().slice(0, 10);
@@ -281,8 +281,8 @@ export class UsageService {
         provider: input.provider,
         modelId: input.modelId,
         source: input.source,
-        routineId: input.routineId ?? null,
-        runId: input.runId ?? null,
+        workflowId: input.routineId ?? null,
+        workflowRunId: input.runId ?? null,
         agentJobId: input.agentJobId ?? null,
         nodeKey: input.nodeKey ?? null,
         inputTokens,

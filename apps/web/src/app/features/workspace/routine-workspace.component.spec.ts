@@ -18,7 +18,7 @@ function progressEnvelope(done: number): RealtimeEnvelope<'run.progress'> {
   return {
     type: 'run.progress',
     ts: '2026-11-29T10:00:00.000Z',
-    tenantId: 'local',
+    tenantId: 'owner',
     data: {
       runId: RUN_ID,
       status: done === 100 ? 'SUCCEEDED' : 'RUNNING',

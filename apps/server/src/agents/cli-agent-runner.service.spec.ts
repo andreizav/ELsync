@@ -138,7 +138,7 @@ describe('parseStreamJsonLine', () => {
 describe('CliAgentRunner', () => {
   const baseAgent: CliAgent = {
     id: 'agent-1',
-    tenantId: 'local',
+    tenantId: 'owner',
     type: 'CLAUDE_CLI',
     binPath: '/usr/bin/claude',
     version: null,
@@ -245,7 +245,7 @@ describe('CliAgentRunner', () => {
     );
 
     const out = await runner.run({
-      tenantId: 'local',
+      tenantId: 'owner',
       jobId: '01937a5e-0001-7000-8000-000000000099',
       cliAgent: baseAgent,
       cwd: '/tmp/wt',
@@ -269,7 +269,7 @@ describe('CliAgentRunner', () => {
     );
     expect(mocks.messages).toHaveLength(1);
     expect(mocks.realtime.publish).toHaveBeenCalledWith(
-      'local',
+      'owner',
       'agent.message',
       expect.objectContaining({ role: 'agent', kind: 'progress' }),
       { jobId: '01937a5e-0001-7000-8000-000000000099' },
@@ -303,7 +303,7 @@ describe('CliAgentRunner', () => {
     );
 
     const out = await runner.run({
-      tenantId: 'local',
+      tenantId: 'owner',
       jobId: 'job-timeout',
       cliAgent: { ...baseAgent, authMode: 'subscription_login', secretId: null },
       cwd: '/tmp/wt',
@@ -368,7 +368,7 @@ describe('CliAgentRunner', () => {
     );
 
     const out = await runner.runReadOnlyChat({
-      tenantId: 'local',
+      tenantId: 'owner',
       cliAgent: { ...baseAgent, authMode: 'subscription_login', secretId: null },
       cwd: '/tmp/repo',
       args: ['-p', 'вопрос', '--permission-mode', 'plan'],
@@ -457,7 +457,7 @@ describe('CliAgentRunner', () => {
       );
 
       const out = await runner.run({
-        tenantId: 'local',
+        tenantId: 'owner',
         jobId: 'job-local',
         cliAgent: localAgent,
         cwd: '/tmp/wt',
@@ -518,7 +518,7 @@ describe('CliAgentRunner', () => {
       );
 
       await runner.runReadOnlyChat({
-        tenantId: 'local',
+        tenantId: 'owner',
         cliAgent: localAgent,
         cwd: '/tmp/repo',
         args: ['-p', 'hi', '--output-format', 'stream-json', '--verbose'],
@@ -548,7 +548,7 @@ describe('CliAgentRunner', () => {
           spawnFn,
         );
         const out = await runner.run({
-          tenantId: 'local',
+          tenantId: 'owner',
           jobId: 'job-x',
           cliAgent: localAgent,
           cwd: '/tmp/wt',

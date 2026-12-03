@@ -15,6 +15,10 @@
       "RU": "Русский",
       "EN": "English",
       "SWITCH_ARIA": "Переключить язык интерфейса"
+    },
+    "TENANT": {
+      "LABEL": "tenant: {{tenant}}",
+      "HINT": "Арендатор данных (V3: единственный — owner)"
     }
   },
   "NAV": {
@@ -567,7 +571,17 @@
       "NODE_CARDS_V3": {
         "TITLE": "Карточки узлов V3",
         "DESC": "TRIGGER, ACTION (MCP/API), DESTINATION с квитанцией, порты If/Merge"
+      },
+      "TENANT_STATUS": {
+        "TITLE": "Tenant и схема БД V3",
+        "DESC": "Tenant owner, namespace и переименования миграции v3_domain_rename"
       }
+    },
+    "TENANT": {
+      "TENANT": "Tenant",
+      "NAMESPACE": "Namespace по умолчанию",
+      "SCHEMA": "Таблицы (V2 → V3)",
+      "EMPTY": "Нет данных о схеме"
     }
   },
   "EXEC_DATA": {

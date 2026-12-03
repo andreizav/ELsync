@@ -48,7 +48,7 @@ describe('CliAgentsService', () => {
 
     const agentRow = {
       id: '01937a5e-0001-7000-8000-000000000001',
-      tenantId: 'local',
+      tenantId: 'owner',
       type: 'CLAUDE_CLI',
       binPath: '/usr/local/bin/claude',
       version: null,
@@ -79,7 +79,7 @@ describe('CliAgentsService', () => {
     vi.stubEnv('ELSYNC_MASTER_KEY', 'should-not-leak');
     try {
       const svc = new CliAgentsService(prisma, audit, execMock);
-      const res = await svc.check('local', agentRow.id, { userId: 'u1' });
+      const res = await svc.check('owner', agentRow.id, { userId: 'u1' });
 
       expect(res.ok).toBe(true);
       expect(res.version).toBe('2.1.330');
@@ -87,7 +87,7 @@ describe('CliAgentsService', () => {
       expect(capturedEnv?.['ELSYNC_MASTER_KEY']).toBeUndefined();
       expect(audit.record).toHaveBeenCalledWith(
         expect.objectContaining({
-          tenantId: 'local',
+          tenantId: 'owner',
           actor: { userId: 'u1' },
           action: 'cli_agent.check',
         }),
@@ -102,7 +102,7 @@ describe('CliAgentsService', () => {
     const PROVIDER_ID = '01937a5e-0001-7000-8000-0000000000aa';
     const agentRow = {
       id: '01937a5e-0001-7000-8000-000000000002',
-      tenantId: 'local',
+      tenantId: 'owner',
       type: 'CLAUDE_CLI',
       binPath: '/usr/local/bin/claude',
       version: null,
@@ -140,7 +140,7 @@ describe('CliAgentsService', () => {
     it('сохраняет провайдер LM Studio и модель', async () => {
       const { svc } = makeSvc({ type: 'LM_STUDIO' });
       const view = await svc.patch(
-        'local',
+        'owner',
         agentRow.id,
         { authMode: 'local_provider', localProviderId: PROVIDER_ID, localModelId: 'qwen' },
         { userId: 'u1' },
@@ -155,7 +155,7 @@ describe('CliAgentsService', () => {
     it('без модели, с нелокальным провайдером или для Gemini CLI — ошибка', async () => {
       await expect(
         makeSvc({ type: 'LM_STUDIO' }).svc.patch(
-          'local',
+          'owner',
           agentRow.id,
           { authMode: 'local_provider', localProviderId: PROVIDER_ID },
           {},
@@ -163,7 +163,7 @@ describe('CliAgentsService', () => {
       ).rejects.toMatchObject({ code: 'CLI_LOCAL_MODEL_REQUIRED' });
       await expect(
         makeSvc({ type: 'ANTHROPIC' }).svc.patch(
-          'local',
+          'owner',
           agentRow.id,
           { authMode: 'local_provider', localProviderId: PROVIDER_ID, localModelId: 'm' },
           {},
@@ -171,7 +171,7 @@ describe('CliAgentsService', () => {
       ).rejects.toMatchObject({ code: 'CLI_LOCAL_PROVIDER_NOT_FOUND' });
       await expect(
         makeSvc({ type: 'LM_STUDIO' }, { ...agentRow, type: 'GEMINI_CLI' }).svc.patch(
-          'local',
+          'owner',
           agentRow.id,
           { authMode: 'local_provider', localProviderId: PROVIDER_ID, localModelId: 'm' },
           {},
@@ -189,10 +189,10 @@ describe('CliAgentsService', () => {
           localModelId: 'a',
         },
       );
-      const view = await svc.patch('local', agentRow.id, { localModelId: 'b' }, {});
+      const view = await svc.patch('owner', agentRow.id, { localModelId: 'b' }, {});
       expect(view.localModelId).toBe('b');
       expect(prisma.aiProvider.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: PROVIDER_ID, tenantId: 'local' } }),
+        expect.objectContaining({ where: { id: PROVIDER_ID, tenantId: 'owner' } }),
       );
     });
   });

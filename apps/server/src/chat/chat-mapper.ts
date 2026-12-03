@@ -2,6 +2,8 @@ import {
   ChatTargetSchema,
   DraftPromptSchema,
   WorktreeDiffSchema,
+  chatScopeTypeFromV3,
+  type ChatScopeTypeV3,
   type ChatMessage,
   type ChatThread,
 } from '@elsync/shared';
@@ -12,11 +14,11 @@ export function toChatThreadDto(row: {
   title: string;
   mode: 'CHAT_ONLY' | 'FILE_WRITE';
   target: unknown;
-  routineId: string | null;
+  workflowId: string | null;
   folderId: string | null;
   worktreeJobId: string | null;
   /** V2 (U02): необязательны — запросы с узким `select` их не выбирают. */
-  scopeType?: 'PROJECT' | 'ROUTINE' | 'ELEMENT';
+  scopeType?: ChatScopeTypeV3;
   scopeId?: string | null;
   rollingSummary?: string | null;
   createdAt: Date;
@@ -28,10 +30,10 @@ export function toChatThreadDto(row: {
     title: row.title,
     mode: row.mode,
     target: ChatTargetSchema.parse(row.target),
-    ...(row.routineId !== null && { routineId: row.routineId }),
+    ...(row.workflowId !== null && { routineId: row.workflowId }),
     ...(row.folderId !== null && { folderId: row.folderId }),
     ...(row.worktreeJobId !== null && { worktreeJobId: row.worktreeJobId }),
-    ...(row.scopeType !== undefined && { scopeType: row.scopeType }),
+    ...(row.scopeType !== undefined && { scopeType: chatScopeTypeFromV3(row.scopeType) }),
     ...(row.scopeId != null && { scopeId: row.scopeId }),
     ...(row.rollingSummary != null && { rollingSummary: row.rollingSummary }),
     createdAt: row.createdAt.toISOString(),
@@ -45,7 +47,7 @@ export function toChatMessageDto(row: {
   threadId: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  draftPrompt: unknown;
+  draftWorkflow: unknown;
   fileDiff: unknown;
   tokenUsageId: string | null;
   /** V2 (U02): outbox и учёт модели на сообщение. */
@@ -61,8 +63,8 @@ export function toChatMessageDto(row: {
     threadId: row.threadId,
     role: row.role,
     content: row.content,
-    ...(row.draftPrompt !== null && {
-      draftPrompt: DraftPromptSchema.parse(row.draftPrompt),
+    ...(row.draftWorkflow !== null && {
+      draftPrompt: DraftPromptSchema.parse(row.draftWorkflow),
     }),
     ...(row.fileDiff !== null && {
       fileDiff: WorktreeDiffSchema.parse(row.fileDiff),

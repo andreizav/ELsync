@@ -83,9 +83,9 @@ describe('pino + redact + SecretScrubber', () => {
   it('внутри запроса строки получают requestId/tenantId/userId', () => {
     const out = capture();
     const logger = createLogger({ destination: out.stream });
-    requestContext.run({ requestId: 'r-1', tenantId: 'local', userId: 'u-1' }, () => {
+    requestContext.run({ requestId: 'r-1', tenantId: 'owner', userId: 'u-1' }, () => {
       logger.info('внутри запроса');
     });
-    expect(out.lines()[0]).toMatchObject({ requestId: 'r-1', tenantId: 'local', userId: 'u-1' });
+    expect(out.lines()[0]).toMatchObject({ requestId: 'r-1', tenantId: 'owner', userId: 'u-1' });
   });
 });

@@ -27,15 +27,15 @@ export class ElementStateService {
     key: string,
     scope: string = MAIN_STATE_SCOPE,
   ): Promise<unknown> {
-    const direct = await this.prisma.elementState.findFirst({
-      where: { tenantId, routineId, nodeKey, scope, key },
+    const direct = await this.prisma.nodeState.findFirst({
+      where: { tenantId, workflowId: routineId, nodeKey, scope, key },
       select: { value: true },
     });
     if (direct) return direct.value;
 
     if (scope !== MAIN_STATE_SCOPE) {
-      const fromMain = await this.prisma.elementState.findFirst({
-        where: { tenantId, routineId, nodeKey, scope: MAIN_STATE_SCOPE, key },
+      const fromMain = await this.prisma.nodeState.findFirst({
+        where: { tenantId, workflowId: routineId, nodeKey, scope: MAIN_STATE_SCOPE, key },
         select: { value: true },
       });
       if (fromMain) {
@@ -57,16 +57,16 @@ export class ElementStateService {
     value: Prisma.InputJsonValue | typeof Prisma.JsonNull,
     scope: string = MAIN_STATE_SCOPE,
   ): Promise<void> {
-    await this.prisma.elementState.upsert({
-      where: { routineId_nodeKey_scope_key: { routineId, nodeKey, scope, key } },
-      create: { tenantId, routineId, nodeKey, scope, key, value },
+    await this.prisma.nodeState.upsert({
+      where: { workflowId_nodeKey_scope_key: { workflowId: routineId, nodeKey, scope, key } },
+      create: { tenantId, workflowId: routineId, nodeKey, scope, key, value },
       update: { tenantId, value },
     });
   }
 
   async clearPreviewScope(tenantId: string, routineId: string, jobId: string): Promise<void> {
-    await this.prisma.elementState.deleteMany({
-      where: { tenantId, routineId, scope: previewStateScope(jobId) },
+    await this.prisma.nodeState.deleteMany({
+      where: { tenantId, workflowId: routineId, scope: previewStateScope(jobId) },
     });
   }
 
@@ -77,8 +77,8 @@ export class ElementStateService {
     reason: string,
     tx: Prisma.TransactionClient = this.prisma,
   ): Promise<void> {
-    const { count } = await tx.elementState.deleteMany({
-      where: { tenantId, routineId, nodeKey, scope: MAIN_STATE_SCOPE },
+    const { count } = await tx.nodeState.deleteMany({
+      where: { tenantId, workflowId: routineId, nodeKey, scope: MAIN_STATE_SCOPE },
     });
     if (count > 0) {
       await this.audit.record(

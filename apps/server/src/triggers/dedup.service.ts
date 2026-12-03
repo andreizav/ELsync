@@ -70,7 +70,7 @@ export class DedupService {
           namespace,
           dedupKey,
           status: 'IN_PROGRESS',
-          runId,
+          workflowRunId: runId,
         },
       });
       return true;
@@ -82,13 +82,13 @@ export class DedupService {
         where: { tenantId_namespace_dedupKey: { tenantId, namespace, dedupKey } },
       });
       if (!existing) return false;
-      if (existing.status === 'IN_PROGRESS' && existing.runId === runId) {
+      if (existing.status === 'IN_PROGRESS' && existing.workflowRunId === runId) {
         return true;
       }
       if (existing.status === 'FAILED') {
         const { count } = await this.prisma.dedupEntry.updateMany({
           where: { id: existing.id, status: 'FAILED' },
-          data: { status: 'IN_PROGRESS', runId, finalizedAt: null },
+          data: { status: 'IN_PROGRESS', workflowRunId: runId, finalizedAt: null },
         });
         return count > 0;
       }

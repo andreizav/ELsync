@@ -62,3 +62,30 @@ export const TriggerTypeSchema = z.enum([
   'EVENT',
 ]);
 export type TriggerType = z.infer<typeof TriggerTypeSchema>;
+
+/**
+ * Тип триггера V3 (enum БД `trigger_type` после 🔒 V3-05, spec §8.1): `CRON → SCHEDULE`,
+ * + `WEBHOOK`, `CHAT_COMMAND`; `CALENDAR` — до V3-28.
+ */
+export const TriggerTypeV3Schema = z.enum([
+  'MANUAL',
+  'SCHEDULE',
+  'CALENDAR',
+  'FILE_WATCH',
+  'DRIVE_CHANGES',
+  'WEBHOOK',
+  'CHAT_COMMAND',
+  'EVENT',
+]);
+export type TriggerTypeV3 = z.infer<typeof TriggerTypeV3Schema>;
+
+export function triggerTypeToV3(type: TriggerType): TriggerTypeV3 {
+  return type === 'CRON' ? 'SCHEDULE' : type;
+}
+
+/** V3 → V2 для API до V3-13: `SCHEDULE → CRON`; `WEBHOOK`/`CHAT_COMMAND` в V2 нет — `EVENT`. */
+export function triggerTypeFromV3(type: TriggerTypeV3): TriggerType {
+  if (type === 'SCHEDULE') return 'CRON';
+  if (type === 'WEBHOOK' || type === 'CHAT_COMMAND') return 'EVENT';
+  return type;
+}

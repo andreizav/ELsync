@@ -33,13 +33,13 @@ describe('FsRootsService', () => {
       ElsyncError,
     );
     await expect(service.assertInsideRoots('relative/path')).rejects.toThrow(ElsyncError);
-    await expect(service.browse('local', { path: `${rootDir}/../../` })).rejects.toMatchObject({
+    await expect(service.browse('owner', { path: `${rootDir}/../../` })).rejects.toMatchObject({
       status: 403,
     });
   });
 
   it('возвращает папки и файлы внутри корня, скрывая временные файлы', async () => {
-    const res = await service.browse('local', {});
+    const res = await service.browse('owner', {});
     expect(res.entries.map((e) => e.name)).toEqual(['photos', 'a.txt']);
     expect(res.parentPath).toBeNull();
   });

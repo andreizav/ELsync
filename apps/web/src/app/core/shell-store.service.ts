@@ -25,6 +25,8 @@ export class ShellStoreService {
   private initialized = false;
 
   readonly coreStatus = signal<CoreUiStatus>('offline');
+  /** Tenant из конверта realtime-событий (V3-05: `owner`). */
+  readonly tenantId = signal<string | null>(null);
   readonly health = signal<HealthResponse | null>(null);
   readonly folders = signal<FolderTreeNode[]>([]);
   readonly elements = signal<ElementCatalogItem[]>([]);
@@ -45,9 +47,11 @@ export class ShellStoreService {
     this.realtime.connect();
 
     this.realtime
-      .on('core.status')
+      .onEnvelope('core.status')
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((statusEvent) => {
+      .subscribe((envelope) => {
+        const statusEvent = envelope.data;
+        this.tenantId.set(envelope.tenantId);
         this.coreStatus.set(statusEvent.status);
         const prev = this.health();
         if (prev) {
@@ -92,10 +96,21 @@ export class ShellStoreService {
   async refreshAll(): Promise<void> {
     await Promise.allSettled([
       this.refreshHealth(),
+      this.refreshMe(),
       this.refreshTree(),
       this.refreshElements(),
       this.refreshOpenAlerts(),
     ]);
+  }
+
+  /** V3-05: tenant для бейджа верхней панели; ошибка `/me` не мешает оболочке. */
+  async refreshMe(): Promise<void> {
+    try {
+      const me = await this.api.getMe();
+      if (typeof me?.tenantId === 'string') this.tenantId.set(me.tenantId);
+    } catch {
+      // tenant уточнится из конверта `core.status`
+    }
   }
 
   async refreshHealth(): Promise<void> {

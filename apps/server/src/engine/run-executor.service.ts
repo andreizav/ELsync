@@ -17,6 +17,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { LOCAL_OWNER_USER_ID } from '../database/seed-database.js';
 import { ArtifactsService } from '../elements/artifacts.service.js';
 import type {
   ElementContext,
@@ -111,7 +112,7 @@ export class RunExecutorService {
   }
 
   async execute(runId: string): Promise<void> {
-    const run = await this.prisma.run.findUnique({ where: { id: runId } });
+    const run = await this.prisma.workflowRun.findUnique({ where: { id: runId } });
     if (!run) return;
     if (
       run.status === 'SUCCEEDED' ||
@@ -122,13 +123,13 @@ export class RunExecutorService {
       return;
     }
 
-    const routine = await this.prisma.routine.findFirst({
-      where: { id: run.routineId, tenantId: run.tenantId },
+    const routine = await this.prisma.workflow.findFirst({
+      where: { id: run.workflowId, tenantId: run.tenantId },
     });
-    const version = await this.prisma.routineVersion.findFirst({
-      where: { id: run.routineVersionId, tenantId: run.tenantId },
+    const version = await this.prisma.workflowVersion.findFirst({
+      where: { id: run.workflowVersionId, tenantId: run.tenantId },
       include: {
-        nodeInstances: { include: { elementDefinition: true } },
+        nodeInstances: { include: { nodeDefinition: true } },
         edges: true,
       },
     });
@@ -136,7 +137,7 @@ export class RunExecutorService {
       await this.failRunConfig(
         run.tenantId,
         run.id,
-        run.routineId,
+        run.workflowId,
         run.target,
         'Версия рутины не найдена',
       );
@@ -147,7 +148,7 @@ export class RunExecutorService {
     this.activeAbortControllers.set(runId, ac);
     // Отмена из другого процесса (основной сервер ↔ превью-инстанс): следим за статусом в БД
     const abortWatch = setInterval(() => {
-      void this.prisma.run
+      void this.prisma.workflowRun
         .findFirst({ where: { id: runId, tenantId: run.tenantId }, select: { status: true } })
         .then((row) => {
           if (row?.status === 'ABORTED') ac.abort();
@@ -160,15 +161,15 @@ export class RunExecutorService {
 
     try {
       if (run.status === 'QUEUED') {
-        await this.prisma.run.update({
+        await this.prisma.workflowRun.update({
           where: { id: runId },
           data: { status: 'RUNNING', startedAt: run.startedAt ?? new Date() },
         });
         this.realtime.publish(
           run.tenantId,
           'run.started',
-          { runId, routineId: run.routineId, status: 'RUNNING', target: run.target },
-          { routineId: run.routineId, runId },
+          { runId, routineId: run.workflowId, status: 'RUNNING', target: run.target },
+          { routineId: run.workflowId, runId },
         );
       }
 
@@ -209,9 +210,9 @@ export class RunExecutorService {
       const confirmScope = await this.loadConfirmScope(run.tenantId);
 
       // Загружаем только незавершённые items (SUCCEEDED и SKIPPED при retry/recovery не трогаем)
-      const pendingItems = await this.prisma.runItem.findMany({
+      const pendingItems = await this.prisma.workflowRunItem.findMany({
         where: {
-          runId,
+          workflowRunId: runId,
           tenantId: run.tenantId,
           status: { notIn: ['SUCCEEDED', 'SKIPPED'] },
         },
@@ -225,7 +226,7 @@ export class RunExecutorService {
         lastProgressAt = now;
         const progress = await this.computeAndSyncProgress(run.tenantId, runId);
         this.realtime.publish(run.tenantId, 'run.progress', progress, {
-          routineId: run.routineId,
+          routineId: run.workflowId,
           runId,
         });
       };
@@ -251,7 +252,7 @@ export class RunExecutorService {
       await this.finalizePass(run.tenantId, runId, routine.id, run.target, ac.signal.aborted);
     } catch (error) {
       const errorBody = toErrorBody(error);
-      await this.prisma.run.update({
+      await this.prisma.workflowRun.update({
         where: { id: runId },
         data: {
           status: 'FAILED',
@@ -262,8 +263,8 @@ export class RunExecutorService {
       this.realtime.publish(
         run.tenantId,
         'run.finished',
-        { runId, routineId: run.routineId, status: 'FAILED', target: run.target },
-        { routineId: run.routineId, runId },
+        { runId, routineId: run.workflowId, status: 'FAILED', target: run.target },
+        { routineId: run.workflowId, runId },
       );
     } finally {
       clearInterval(abortWatch);
@@ -283,20 +284,20 @@ export class RunExecutorService {
       config: unknown;
       contextMode: 'result_only' | 'full_history';
       preserveIncomingKind: boolean;
-      elementDefinition: { key: string; version: string; kind: string };
+      nodeDefinition: { key: string; version: string; kind: string };
     }>,
     topoKeys: string[],
     incomingByKey: Map<string, string | null>,
     outgoingByKey: Map<string, string[]>,
     signal: AbortSignal,
   ): Promise<void> {
-    const sourceNodes = nodeInstances.filter((n) => n.elementDefinition.kind === 'SOURCE');
+    const sourceNodes = nodeInstances.filter((n) => n.nodeDefinition.kind === 'TRIGGER');
     const nodeByKey = new Map(nodeInstances.map((n) => [n.nodeKey, n]));
     // Items, созданные до обрыва перечисления (рестарт процесса), — не дублируем
     const existingItems = new Map(
       (
-        await this.prisma.runItem.findMany({
-          where: { runId, tenantId },
+        await this.prisma.workflowRunItem.findMany({
+          where: { workflowRunId: runId, tenantId },
           select: { itemKey: true, status: true },
         })
       ).map((i) => [i.itemKey, i.status]),
@@ -306,13 +307,13 @@ export class RunExecutorService {
     let totalHint: number | null = null;
     for (const src of sourceNodes) {
       const handler = this.registry.getHandler(
-        src.elementDefinition.key,
-        src.elementDefinition.version,
+        src.nodeDefinition.key,
+        src.nodeDefinition.version,
       ) as SourceHandler | undefined;
       if (!handler) {
         throw new ElsyncError(
           'ELEMENT_HANDLER_MISSING',
-          `Обработчик источника ${src.elementDefinition.key}@${src.elementDefinition.version} не найден`,
+          `Обработчик источника ${src.nodeDefinition.key}@${src.nodeDefinition.version} не найден`,
         );
       }
       if (handler.countHint) {
@@ -323,7 +324,10 @@ export class RunExecutorService {
     }
 
     if (totalHint !== null && existingItems.size === 0) {
-      await this.prisma.run.update({ where: { id: runId }, data: { itemsTotal: totalHint } });
+      await this.prisma.workflowRun.update({
+        where: { id: runId },
+        data: { itemsTotal: totalHint },
+      });
       const initialProgress = await this.computeAndSyncProgress(tenantId, runId);
       this.realtime.publish(tenantId, 'run.progress', initialProgress, { routineId, runId });
     }
@@ -331,8 +335,8 @@ export class RunExecutorService {
     for (const src of sourceNodes) {
       if (signal.aborted) break;
       const handler = this.registry.getHandler(
-        src.elementDefinition.key,
-        src.elementDefinition.version,
+        src.nodeDefinition.key,
+        src.nodeDefinition.version,
       ) as SourceHandler;
       const ctx = this.buildContext(tenantId, runId, routineId, src, origin, signal);
       const reachable = collectReachableDownstream(src.nodeKey, topoKeys, outgoingByKey);
@@ -378,30 +382,30 @@ export class RunExecutorService {
         existingItems.set(payload.itemKey, reachable.length === 0 ? 'SUCCEEDED' : 'PENDING');
 
         await this.prisma.$transaction(async (tx) => {
-          const item = await tx.runItem.create({
+          const item = await tx.workflowRunItem.create({
             data: {
               tenantId,
-              runId,
+              workflowRunId: runId,
               itemKey: payload.itemKey,
               label: extractItemLabel(payload),
               status: reachable.length === 0 ? 'SUCCEEDED' : 'PENDING',
             },
           });
-          await tx.payloadSnapshot.upsert({
+          await tx.executionSnapshot.upsert({
             where: { id: payload.payloadId },
             create: {
               id: payload.payloadId,
               tenantId,
-              runId,
+              workflowRunId: runId,
               payload: payload as unknown as Prisma.InputJsonValue,
             },
             update: {},
           });
           const now = new Date();
-          await tx.runStep.create({
+          await tx.workflowRunStep.create({
             data: {
               tenantId,
-              runId,
+              workflowRunId: runId,
               runItemId: item.id,
               nodeInstanceId: src.id,
               nodeKey: src.nodeKey,
@@ -417,10 +421,10 @@ export class RunExecutorService {
             const targetNode = nodeByKey.get(targetKey);
             if (!targetNode) continue;
             const parentKey = incomingByKey.get(targetKey);
-            await tx.runStep.create({
+            await tx.workflowRunStep.create({
               data: {
                 tenantId,
-                runId,
+                workflowRunId: runId,
                 runItemId: item.id,
                 nodeInstanceId: targetNode.id,
                 nodeKey: targetKey,
@@ -438,7 +442,7 @@ export class RunExecutorService {
     }
 
     if (signal.aborted) return;
-    await this.prisma.run.update({
+    await this.prisma.workflowRun.update({
       where: { id: runId },
       data: { itemsTotal: existingItems.size, enumeratedAt: new Date() },
     });
@@ -463,7 +467,7 @@ export class RunExecutorService {
         config: unknown;
         contextMode: 'result_only' | 'full_history';
         preserveIncomingKind: boolean;
-        elementDefinition: {
+        nodeDefinition: {
           key: string;
           version: string;
           kind: string;
@@ -489,8 +493,8 @@ export class RunExecutorService {
       signal,
     } = params;
 
-    const steps = await this.prisma.runStep.findMany({
-      where: { runId, runItemId: item.id, tenantId },
+    const steps = await this.prisma.workflowRunStep.findMany({
+      where: { workflowRunId: runId, runItemId: item.id, tenantId },
     });
     const stepByNodeKey = new Map(steps.map((s) => [s.nodeKey, s]));
     const outputsByNodeKey = new Map<string, PipelineDataPayload>();
@@ -498,7 +502,7 @@ export class RunExecutorService {
     /** Квитанции приёмников этого прохода — для записи TransferReceipt в аудит (§5.4). */
     const receiptsByNodeKey = new Map<string, TransferReceipt>();
 
-    await this.prisma.runItem.update({
+    await this.prisma.workflowRunItem.update({
       where: { id: item.id },
       data: { status: 'RUNNING' },
     });
@@ -512,8 +516,8 @@ export class RunExecutorService {
       if (!node) continue;
       if (step.status === 'SUCCEEDED') {
         if (step.outputSnapshotId) {
-          const snap = await this.prisma.payloadSnapshot.findFirst({
-            where: { id: step.outputSnapshotId, tenantId, runId },
+          const snap = await this.prisma.executionSnapshot.findFirst({
+            where: { id: step.outputSnapshotId, tenantId, workflowRunId: runId },
           });
           if (snap) {
             outputsByNodeKey.set(nodeKey, PipelineDataPayloadSchema.parse(snap.payload));
@@ -529,7 +533,7 @@ export class RunExecutorService {
 
       const parentKey = incomingByKey.get(nodeKey) ?? null;
       if (parentKey && skippedBranches.has(parentKey)) {
-        await this.prisma.runStep.update({
+        await this.prisma.workflowRunStep.update({
           where: { id: step.id },
           data: { status: 'SKIPPED', finishedAt: new Date() },
         });
@@ -540,8 +544,8 @@ export class RunExecutorService {
       // Получаем входной payload (либо из сохранённого inputSnapshotId при retry/recovery, либо от родителя)
       let inputPayload: PipelineDataPayload | undefined;
       if (step.inputSnapshotId) {
-        const snap = await this.prisma.payloadSnapshot.findFirst({
-          where: { id: step.inputSnapshotId, tenantId, runId },
+        const snap = await this.prisma.executionSnapshot.findFirst({
+          where: { id: step.inputSnapshotId, tenantId, workflowRunId: runId },
         });
         if (snap) inputPayload = PipelineDataPayloadSchema.parse(snap.payload);
       }
@@ -549,7 +553,7 @@ export class RunExecutorService {
         inputPayload = outputsByNodeKey.get(parentKey);
       }
       if (!inputPayload) {
-        await this.prisma.runStep.update({
+        await this.prisma.workflowRunStep.update({
           where: { id: step.id },
           data: { status: 'SKIPPED', finishedAt: new Date() },
         });
@@ -558,17 +562,17 @@ export class RunExecutorService {
       }
 
       if (!step.inputSnapshotId) {
-        await this.prisma.payloadSnapshot.upsert({
+        await this.prisma.executionSnapshot.upsert({
           where: { id: inputPayload.payloadId },
           create: {
             id: inputPayload.payloadId,
             tenantId,
-            runId,
+            workflowRunId: runId,
             payload: inputPayload as unknown as Prisma.InputJsonValue,
           },
           update: {},
         });
-        await this.prisma.runStep.update({
+        await this.prisma.workflowRunStep.update({
           where: { id: step.id },
           data: { inputSnapshotId: inputPayload.payloadId },
         });
@@ -585,20 +589,23 @@ export class RunExecutorService {
         );
         if (decision === 'defer') {
           // Подтверждение этого узла уже ждёт другой item — этот item ждёт решения (шаг остаётся PENDING)
-          await this.prisma.runItem.update({ where: { id: item.id }, data: { status: 'PENDING' } });
+          await this.prisma.workflowRunItem.update({
+            where: { id: item.id },
+            data: { status: 'PENDING' },
+          });
           return;
         }
         if (decision === 'pause') {
-          await this.prisma.runStep.update({
+          await this.prisma.workflowRunStep.update({
             where: { id: step.id },
             data: { status: 'AWAITING_CONFIRM', inputSnapshotId: inputPayload.payloadId },
           });
           // Не перетираем QUEUED, выставленный параллельным подтверждением/retry
-          await this.prisma.run.updateMany({
+          await this.prisma.workflowRun.updateMany({
             where: { id: runId, status: 'RUNNING' },
             data: { status: 'AWAITING_CONFIRM' },
           });
-          await this.prisma.runItem.update({
+          await this.prisma.workflowRunItem.update({
             where: { id: item.id },
             data: { status: 'AWAITING_CONFIRM' },
           });
@@ -638,8 +645,8 @@ export class RunExecutorService {
       // Собираем NodeInput (для contextMode = 'full_history' подгружаем всю цепочку lineage)
       const nodeInput: NodeInput = { current: inputPayload };
       if (node.contextMode === 'full_history' && inputPayload.lineage.length > 0) {
-        const snaps = await this.prisma.payloadSnapshot.findMany({
-          where: { tenantId, runId, id: { in: inputPayload.lineage } },
+        const snaps = await this.prisma.executionSnapshot.findMany({
+          where: { tenantId, workflowRunId: runId, id: { in: inputPayload.lineage } },
         });
         const snapMap = new Map(
           snaps.map((s) => [s.id, PipelineDataPayloadSchema.parse(s.payload)]),
@@ -662,7 +669,7 @@ export class RunExecutorService {
         ctx,
         signal,
         requireReceipt:
-          node.elementDefinition.kind === 'RECEIVER' &&
+          node.nodeDefinition.kind === 'DESTINATION' &&
           itemTransferMode(outputsByNodeKey, nodeByKey) === 'MOVE_TO_CLOUD',
       });
 
@@ -680,8 +687,8 @@ export class RunExecutorService {
     }
 
     // Проверяем финальный статус всех шагов этого item
-    const refreshedSteps = await this.prisma.runStep.findMany({
-      where: { runId, runItemId: item.id, tenantId },
+    const refreshedSteps = await this.prisma.workflowRunStep.findMany({
+      where: { workflowRunId: runId, runItemId: item.id, tenantId },
       select: { status: true },
     });
     const anyFailed = refreshedSteps.some((s) => s.status === 'FAILED');
@@ -691,7 +698,7 @@ export class RunExecutorService {
 
     if (!anyFailed && !anyWaiting && !anyPending) {
       const nextStatus = anySkipped ? 'SKIPPED' : 'SUCCEEDED';
-      await this.prisma.runItem.update({
+      await this.prisma.workflowRunItem.update({
         where: { id: item.id },
         data: { status: nextStatus },
       });
@@ -732,7 +739,7 @@ export class RunExecutorService {
       id: string;
       nodeKey: string;
       preserveIncomingKind: boolean;
-      elementDefinition: {
+      nodeDefinition: {
         key: string;
         version: string;
         kind: string;
@@ -757,7 +764,7 @@ export class RunExecutorService {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (signal.aborted) return { ok: false };
 
-      await this.prisma.runStep.update({
+      await this.prisma.workflowRunStep.update({
         where: { id: stepId },
         data: { status: 'RUNNING', attempt, startedAt },
       });
@@ -770,13 +777,13 @@ export class RunExecutorService {
 
       try {
         const handler = this.registry.getHandler(
-          node.elementDefinition.key,
-          node.elementDefinition.version,
+          node.nodeDefinition.key,
+          node.nodeDefinition.version,
         );
         if (!handler) {
           throw new ElsyncError(
             'ELEMENT_HANDLER_MISSING',
-            `Обработчик элемента ${node.elementDefinition.key}@${node.elementDefinition.version} не подключён`,
+            `Обработчик элемента ${node.nodeDefinition.key}@${node.nodeDefinition.version} не подключён`,
           );
         }
 
@@ -784,12 +791,12 @@ export class RunExecutorService {
         let outputSnapshotId: string | null = null;
         let receipt: TransferReceipt | undefined;
 
-        if (node.elementDefinition.kind === 'MANIPULATOR') {
+        if (node.nodeDefinition.kind === 'ACTION') {
           const adapter = PipelineManipulatorAdapter.wrap(
             {
-              key: node.elementDefinition.key,
-              version: node.elementDefinition.version,
-              outputKinds: node.elementDefinition.outputKinds as PayloadKind[],
+              key: node.nodeDefinition.key,
+              version: node.nodeDefinition.version,
+              outputKinds: node.nodeDefinition.outputKinds as PayloadKind[],
             },
             handler as UnifiedManipulatorHandler,
           );
@@ -803,7 +810,7 @@ export class RunExecutorService {
             // Фаза 1: узел графа — один выход на item (fan-out — рёбрами); массив допустим только в invoke
             throw new ElsyncError(
               'ELEMENT_OUTPUT_INVALID',
-              `Манипулятор ${node.elementDefinition.key} вернул ${list.length} payload; в графе ожидается один`,
+              `Манипулятор ${node.nodeDefinition.key} вернул ${list.length} payload; в графе ожидается один`,
               { outputs: list.length },
             );
           }
@@ -816,36 +823,36 @@ export class RunExecutorService {
               ? parsed.lineage
               : [...current.lineage, current.payloadId];
           outputPayload = { ...parsed, lineage };
-          await this.prisma.payloadSnapshot.upsert({
+          await this.prisma.executionSnapshot.upsert({
             where: { id: outputPayload.payloadId },
             create: {
               id: outputPayload.payloadId,
               tenantId,
-              runId,
+              workflowRunId: runId,
               payload: outputPayload as unknown as Prisma.InputJsonValue,
             },
             update: {},
           });
           outputSnapshotId = outputPayload.payloadId;
-        } else if (node.elementDefinition.kind === 'RECEIVER') {
+        } else if (node.nodeDefinition.kind === 'DESTINATION') {
           if (
             node.preserveIncomingKind &&
-            !node.elementDefinition.inputKinds.includes(nodeInput.current.kind)
+            !node.nodeDefinition.inputKinds.includes(nodeInput.current.kind)
           ) {
             throw new ElsyncError(
               'RECEIVER_KIND_MISMATCH',
-              `Приёмник ${node.elementDefinition.key} не поддерживает вид ${nodeInput.current.kind}`,
+              `Приёмник ${node.nodeDefinition.key} не поддерживает вид ${nodeInput.current.kind}`,
             );
           }
           const delivery = await (handler as ReceiverHandler).deliver(nodeInput, ctx);
           if (params.requireReceipt) {
-            receipt = requireVerifiedReceipt(delivery, node.elementDefinition.key);
+            receipt = requireVerifiedReceipt(delivery, node.nodeDefinition.key);
           }
           outputSnapshotId = nodeInput.current.payloadId;
         }
 
         const finishedAt = new Date();
-        await this.prisma.runStep.update({
+        await this.prisma.workflowRunStep.update({
           where: { id: stepId },
           data: {
             status: 'SUCCEEDED',
@@ -887,11 +894,11 @@ export class RunExecutorService {
     const errorBody = toErrorBody(lastError);
     const deviceLabel = origin.deviceId ?? '—';
     const accountLabel = origin.accountId ?? '—';
-    const alertTitle = `Ошибка шага ${node.elementDefinition.key}`;
+    const alertTitle = `Ошибка шага ${node.nodeDefinition.key}`;
     const alertMessage = `Устройство: ${deviceLabel} · Аккаунт: ${accountLabel} · Элемент: ${item.label} — ${errorBody.message}`;
 
     const alertRow = await this.prisma.$transaction(async (tx) => {
-      await tx.runStep.update({
+      await tx.workflowRunStep.update({
         where: { id: stepId },
         data: {
           status: 'FAILED',
@@ -900,20 +907,20 @@ export class RunExecutorService {
           durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
         },
       });
-      await tx.runItem.update({
+      await tx.workflowRunItem.update({
         where: { id: item.id },
         data: { status: 'FAILED' },
       });
-      await tx.run.updateMany({
+      await tx.workflowRun.updateMany({
         where: { id: runId, status: { in: ['RUNNING', 'AWAITING_CONFIRM'] } },
         data: { status: 'PAUSED_ALERT' },
       });
       return tx.alert.create({
         data: {
           tenantId,
-          runId,
+          workflowRunId: runId,
           stepId,
-          routineId,
+          workflowId: routineId,
           severity: 'error',
           title: alertTitle,
           message: alertMessage,
@@ -993,7 +1000,8 @@ export class RunExecutorService {
     }
     await this.audit.record({
       tenantId,
-      actor: {},
+      // Запуск сценария — от имени владельца (единственный пользователь; журнал требует актора).
+      actor: { userId: LOCAL_OWNER_USER_ID },
       action: decision.action === 'delete' ? 'transfer.move_to_cloud' : 'transfer.kept',
       target: `run:${runId}`,
       details: {
@@ -1016,10 +1024,14 @@ export class RunExecutorService {
     this.realtime.publish(tenantId, 'run.progress', progress, { routineId, runId });
 
     const [openAlerts, awaitingSteps, skippedCount, runRow] = await Promise.all([
-      this.prisma.alert.count({ where: { tenantId, runId, status: 'OPEN' } }),
-      this.prisma.runStep.count({ where: { tenantId, runId, status: 'AWAITING_CONFIRM' } }),
-      this.prisma.runItem.count({ where: { tenantId, runId, status: 'SKIPPED' } }),
-      this.prisma.run.findUnique({ where: { id: runId }, select: { status: true } }),
+      this.prisma.alert.count({ where: { tenantId, workflowRunId: runId, status: 'OPEN' } }),
+      this.prisma.workflowRunStep.count({
+        where: { tenantId, workflowRunId: runId, status: 'AWAITING_CONFIRM' },
+      }),
+      this.prisma.workflowRunItem.count({
+        where: { tenantId, workflowRunId: runId, status: 'SKIPPED' },
+      }),
+      this.prisma.workflowRun.findUnique({ where: { id: runId }, select: { status: true } }),
     ]);
 
     if (runRow?.status === 'QUEUED' && !aborted) {
@@ -1028,7 +1040,7 @@ export class RunExecutorService {
     }
 
     if (runRow?.status === 'ABORTED' || aborted) {
-      await this.prisma.run.update({
+      await this.prisma.workflowRun.update({
         where: { id: runId },
         data: { status: 'ABORTED', finishedAt: new Date() },
       });
@@ -1045,12 +1057,15 @@ export class RunExecutorService {
     const notRequeued = { id: runId, status: { not: 'QUEUED' as const } };
 
     if (openAlerts > 0) {
-      await this.prisma.run.updateMany({ where: notRequeued, data: { status: 'PAUSED_ALERT' } });
+      await this.prisma.workflowRun.updateMany({
+        where: notRequeued,
+        data: { status: 'PAUSED_ALERT' },
+      });
       return;
     }
 
     if (awaitingSteps > 0) {
-      await this.prisma.run.updateMany({
+      await this.prisma.workflowRun.updateMany({
         where: notRequeued,
         data: { status: 'AWAITING_CONFIRM' },
       });
@@ -1060,7 +1075,7 @@ export class RunExecutorService {
     const finalStatus: RunStatus =
       skippedCount > 0 ? 'PARTIAL' : progress.itemsFailed > 0 ? 'FAILED' : 'SUCCEEDED';
 
-    const { count: finalized } = await this.prisma.run.updateMany({
+    const { count: finalized } = await this.prisma.workflowRun.updateMany({
       where: notRequeued,
       data: { status: finalStatus, finishedAt: new Date() },
     });
@@ -1077,13 +1092,13 @@ export class RunExecutorService {
 
   async computeAndSyncProgress(tenantId: string, runId: string): Promise<RunProgress> {
     const [run, items, steps] = await Promise.all([
-      this.prisma.run.findFirstOrThrow({ where: { id: runId, tenantId } }),
-      this.prisma.runItem.findMany({
-        where: { runId, tenantId },
+      this.prisma.workflowRun.findFirstOrThrow({ where: { id: runId, tenantId } }),
+      this.prisma.workflowRunItem.findMany({
+        where: { workflowRunId: runId, tenantId },
         select: { status: true },
       }),
-      this.prisma.runStep.findMany({
-        where: { runId, tenantId },
+      this.prisma.workflowRunStep.findMany({
+        where: { workflowRunId: runId, tenantId },
         select: { nodeKey: true, status: true },
       }),
     ]);
@@ -1104,7 +1119,7 @@ export class RunExecutorService {
       else if (step.status === 'FAILED') bucket.failed++;
     }
 
-    await this.prisma.run.update({
+    await this.prisma.workflowRun.update({
       where: { id: runId },
       data: { itemsDone, itemsFailed, itemsSkipped },
     });
@@ -1126,7 +1141,7 @@ export class RunExecutorService {
     target: 'MAIN' | 'PREVIEW',
     message: string,
   ): Promise<void> {
-    await this.prisma.run.update({
+    await this.prisma.workflowRun.update({
       where: { id: runId },
       data: {
         status: 'FAILED',
@@ -1161,8 +1176,8 @@ export class RunExecutorService {
     });
     if (confirmedThisStep) return 'run';
 
-    const nodeSteps = await this.prisma.runStep.findMany({
-      where: { tenantId, runId, nodeKey },
+    const nodeSteps = await this.prisma.workflowRunStep.findMany({
+      where: { tenantId, workflowRunId: runId, nodeKey },
       select: { id: true, status: true },
     });
 
@@ -1201,7 +1216,7 @@ export class RunExecutorService {
       config: unknown;
       contextMode: 'result_only' | 'full_history';
       preserveIncomingKind: boolean;
-      elementDefinition: { key: string };
+      nodeDefinition: { key: string };
     },
     origin: OriginContext,
     signal: AbortSignal,
@@ -1239,10 +1254,7 @@ export class RunExecutorService {
         delegate: this.llmDelegate,
       }),
       progress: () => {},
-      log: createScopedLogger(
-        this.logger,
-        `[run:${runId.slice(0, 8)}:${node.elementDefinition.key}]`,
-      ),
+      log: createScopedLogger(this.logger, `[run:${runId.slice(0, 8)}:${node.nodeDefinition.key}]`),
       signal,
     };
   }
@@ -1319,11 +1331,11 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 /** Режим передачи источника, породившего item (`producedBy` payload источника с `dedupKey`). */
 function itemTransferMode(
   outputsByNodeKey: ReadonlyMap<string, PipelineDataPayload>,
-  nodeByKey: ReadonlyMap<string, { config: unknown; elementDefinition: { kind: string } }>,
+  nodeByKey: ReadonlyMap<string, { config: unknown; nodeDefinition: { kind: string } }>,
 ): TransferMode {
   for (const [nodeKey, payload] of outputsByNodeKey) {
     const node = nodeByKey.get(nodeKey);
-    if (node?.elementDefinition.kind === 'SOURCE' && typeof payload.meta['dedupKey'] === 'string') {
+    if (node?.nodeDefinition.kind === 'TRIGGER' && typeof payload.meta['dedupKey'] === 'string') {
       return readTransferMode(node.config);
     }
   }

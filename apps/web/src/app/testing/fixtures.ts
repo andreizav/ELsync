@@ -54,7 +54,7 @@ export const SCENARIO_GRAPH: RoutineGraph = {
 export const ROUTINE_DETAIL: RoutineDetail = RoutineDetailSchema.parse({
   routine: {
     id: ROUTINE_ID,
-    tenantId: 'local',
+    tenantId: 'owner',
     folderId: FOLDER_ID,
     slug: 'bw-photos',
     name: 'Ч/б фото',

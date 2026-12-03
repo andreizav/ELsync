@@ -90,10 +90,10 @@ export class AlertsService {
       where: { id: alertId, tenantId },
       include: {
         run: true,
-        routine: true,
+        workflow: true,
         step: {
           include: {
-            nodeInstance: { include: { elementDefinition: true } },
+            nodeInstance: { include: { nodeDefinition: true } },
           },
         },
       },
@@ -111,15 +111,15 @@ export class AlertsService {
     }
 
     if (body.patchConfig !== undefined) {
-      if (!effectiveActions(auth, [`routine:${alertRow.routineId}`]).has('edit')) {
+      if (!effectiveActions(auth, [`routine:${alertRow.workflowId}`]).has('edit')) {
         throw new ElsyncError(
           'FORBIDDEN',
           'Правка config узла требует права «edit»',
-          { action: 'edit', routineId: alertRow.routineId },
+          { action: 'edit', routineId: alertRow.workflowId },
           { status: 403 },
         );
       }
-      const catalogItem = this.registry.toCatalogItem(alertRow.step.nodeInstance.elementDefinition);
+      const catalogItem = this.registry.toCatalogItem(alertRow.step.nodeInstance.nodeDefinition);
       const currentCfg =
         typeof alertRow.step.nodeInstance.config === 'object' &&
         alertRow.step.nodeInstance.config !== null &&
@@ -155,7 +155,7 @@ export class AlertsService {
           resolvedAt: new Date(),
         },
       });
-      await this.runs.cancel(tenantId, alertRow.runId, actor);
+      await this.runs.cancel(tenantId, alertRow.workflowRunId, actor);
       const dto = toAlertDto(resolved, alertRow.run.origin);
       this.realtime.publish(tenantId, 'alert.updated', dto);
       return dto;
@@ -172,23 +172,23 @@ export class AlertsService {
           },
         });
         // Возобновляем строго с упавшего шага, сохраняя inputSnapshotId (§4.4)
-        await tx.runStep.update({
+        await tx.workflowRunStep.update({
           where: { id: alertRow.stepId },
           data: { status: 'PENDING', attempt: 0, error: Prisma.DbNull },
         });
-        await tx.runItem.update({
+        await tx.workflowRunItem.update({
           where: { id: alertRow.step.runItemId },
           data: { status: 'PENDING' },
         });
         const remainingOpen = await tx.alert.count({
-          where: { tenantId, runId: alertRow.runId, status: 'OPEN' },
+          where: { tenantId, workflowRunId: alertRow.workflowRunId, status: 'OPEN' },
         });
         if (remainingOpen === 0) {
-          await tx.run.update({
-            where: { id: alertRow.runId },
+          await tx.workflowRun.update({
+            where: { id: alertRow.workflowRunId },
             data: {
               status: 'QUEUED',
-              priority: computeRunPriority('alert_retry', alertRow.routine.priority),
+              priority: computeRunPriority('alert_retry', alertRow.workflow.priority),
             },
           });
         }
@@ -198,7 +198,7 @@ export class AlertsService {
             actor,
             action: 'alert.retry',
             target: `alert:${alertId}`,
-            details: { runId: alertRow.runId, stepId: alertRow.stepId },
+            details: { runId: alertRow.workflowRunId, stepId: alertRow.stepId },
           },
           tx,
         );
@@ -207,7 +207,7 @@ export class AlertsService {
 
       const dto = toAlertDto(resolved, alertRow.run.origin);
       this.realtime.publish(tenantId, 'alert.updated', dto);
-      await this.queue.dispatchRoutine(tenantId, alertRow.routineId, alertRow.run.previewJobId);
+      await this.queue.dispatchRoutine(tenantId, alertRow.workflowId, alertRow.run.previewJobId);
       return dto;
     }
 
@@ -224,14 +224,14 @@ export class AlertsService {
         });
 
         const versionEdges = await tx.edge.findMany({
-          where: { routineVersionId: alertRow.run.routineVersionId, tenantId },
+          where: { workflowVersionId: alertRow.run.workflowVersionId, tenantId },
         });
         const downstreamKeys = collectDownstreamNodeKeys(alertRow.step.nodeKey, versionEdges);
         const keysToSkip = [alertRow.step.nodeKey, ...downstreamKeys];
 
-        await tx.runStep.updateMany({
+        await tx.workflowRunStep.updateMany({
           where: {
-            runId: alertRow.runId,
+            workflowRunId: alertRow.workflowRunId,
             runItemId: alertRow.step.runItemId,
             tenantId,
             nodeKey: { in: keysToSkip },
@@ -239,18 +239,18 @@ export class AlertsService {
           },
           data: { status: 'SKIPPED', finishedAt: new Date() },
         });
-        await tx.runItem.update({
+        await tx.workflowRunItem.update({
           where: { id: alertRow.step.runItemId },
           data: { status: 'SKIPPED' },
         });
 
         const remainingOpen = await tx.alert.count({
-          where: { tenantId, runId: alertRow.runId, status: 'OPEN' },
+          where: { tenantId, workflowRunId: alertRow.workflowRunId, status: 'OPEN' },
         });
-        const remainingPending = await tx.runItem.count({
+        const remainingPending = await tx.workflowRunItem.count({
           where: {
             tenantId,
-            runId: alertRow.runId,
+            workflowRunId: alertRow.workflowRunId,
             status: { in: ['PENDING', 'RUNNING', 'AWAITING_CONFIRM'] },
           },
         });
@@ -259,11 +259,14 @@ export class AlertsService {
         let dispatchNow = false;
         if (remainingOpen === 0) {
           if (remainingPending > 0) {
-            await tx.run.update({ where: { id: alertRow.runId }, data: { status: 'QUEUED' } });
+            await tx.workflowRun.update({
+              where: { id: alertRow.workflowRunId },
+              data: { status: 'QUEUED' },
+            });
             dispatchNow = true;
           } else {
-            await tx.run.update({
-              where: { id: alertRow.runId },
+            await tx.workflowRun.update({
+              where: { id: alertRow.workflowRunId },
               data: { status: 'PARTIAL', finishedAt: new Date() },
             });
             finalizeNow = true;
@@ -276,7 +279,7 @@ export class AlertsService {
             actor,
             action: 'alert.skip_step',
             target: `alert:${alertId}`,
-            details: { runId: alertRow.runId, stepId: alertRow.stepId },
+            details: { runId: alertRow.workflowRunId, stepId: alertRow.stepId },
           },
           tx,
         );
@@ -292,25 +295,25 @@ export class AlertsService {
     this.realtime.publish(tenantId, 'alert.updated', dto);
 
     if (shouldFinalize) {
-      const progress = await this.executor.computeAndSyncProgress(tenantId, alertRow.runId);
+      const progress = await this.executor.computeAndSyncProgress(tenantId, alertRow.workflowRunId);
       this.realtime.publish(tenantId, 'run.progress', progress, {
-        routineId: alertRow.routineId,
-        runId: alertRow.runId,
+        routineId: alertRow.workflowId,
+        runId: alertRow.workflowRunId,
       });
       this.realtime.publish(
         tenantId,
         'run.finished',
         {
-          runId: alertRow.runId,
-          routineId: alertRow.routineId,
+          runId: alertRow.workflowRunId,
+          routineId: alertRow.workflowId,
           status: 'PARTIAL',
           target: alertRow.run.target,
         },
-        { routineId: alertRow.routineId, runId: alertRow.runId },
+        { routineId: alertRow.workflowId, runId: alertRow.workflowRunId },
       );
-      await this.queue.dispatchRoutine(tenantId, alertRow.routineId, alertRow.run.previewJobId);
+      await this.queue.dispatchRoutine(tenantId, alertRow.workflowId, alertRow.run.previewJobId);
     } else if (shouldDispatch) {
-      await this.queue.dispatchRoutine(tenantId, alertRow.routineId, alertRow.run.previewJobId);
+      await this.queue.dispatchRoutine(tenantId, alertRow.workflowId, alertRow.run.previewJobId);
     }
 
     return dto;
@@ -361,12 +364,16 @@ export class AlertsService {
 
     const alertRow = await this.prisma.alert.findFirst({
       where: { id: alertId, tenantId },
-      include: { step: { include: { nodeInstance: { include: { elementDefinition: true } } } } },
+      include: { step: { include: { nodeInstance: { include: { nodeDefinition: true } } } } },
     });
     if (!alertRow) return null;
     const snapshot = alertRow.step.inputSnapshotId
-      ? await this.prisma.payloadSnapshot.findFirst({
-          where: { id: alertRow.step.inputSnapshotId, tenantId, runId: alertRow.runId },
+      ? await this.prisma.executionSnapshot.findFirst({
+          where: {
+            id: alertRow.step.inputSnapshotId,
+            tenantId,
+            workflowRunId: alertRow.workflowRunId,
+          },
         })
       : null;
 
@@ -379,7 +386,7 @@ export class AlertsService {
           alertId,
           title: alertRow.title,
           message: alertRow.message,
-          elementKey: alertRow.step.nodeInstance.elementDefinition.key,
+          elementKey: alertRow.step.nodeInstance.nodeDefinition.key,
           deviceId: alertRow.deviceId,
           accountId: alertRow.accountId,
           nodeConfig: alertRow.step.nodeInstance.config,
@@ -388,14 +395,14 @@ export class AlertsService {
           replyText,
         }),
         schema: ALERT_DECISION_JSON_SCHEMA,
-        routineId: alertRow.routineId,
-        runId: alertRow.runId,
+        routineId: alertRow.workflowId,
+        runId: alertRow.workflowRunId,
         nodeId: alertRow.step.nodeKey,
       });
       const decision = parseAlertDecision(result.data, result.text);
       if (decision) {
         // Правка config требует «edit»; без права ИИ может только повторить/пропустить/прервать.
-        const canEdit = effectiveActions(auth, [`routine:${alertRow.routineId}`]).has('edit');
+        const canEdit = effectiveActions(auth, [`routine:${alertRow.workflowId}`]).has('edit');
         const dropPatch = decision.patchConfig !== undefined && !canEdit;
         const note = [decision.note, dropPatch ? 'patchConfig отброшен: нет права edit' : null]
           .filter((part): part is string => Boolean(part))
@@ -461,9 +468,9 @@ function collectDownstreamNodeKeys(
 function toAlertDto(row: AlertRow, rawOrigin: unknown): Alert {
   return AlertSchema.parse({
     id: row.id,
-    runId: row.runId,
+    runId: row.workflowRunId,
     stepId: row.stepId,
-    routineId: row.routineId,
+    routineId: row.workflowId,
     origin: OriginContextSchema.parse(rawOrigin),
     severity: AlertSeveritySchema.parse(row.severity),
     title: row.title,

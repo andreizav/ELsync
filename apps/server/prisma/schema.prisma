@@ -36,19 +36,27 @@ enum Lifecycle {
   @@map("lifecycle")
 }
 
-enum ElementKind {
-  SOURCE
-  MANIPULATOR
-  RECEIVER
+enum NodeKind {
+  TRIGGER
+  ACTION
+  DESTINATION
 
-  @@map("element_kind")
+  @@map("node_kind")
 }
 
-enum ElementOrigin {
+enum NodeOrigin {
   BUILTIN
   GENERATED
 
-  @@map("element_origin")
+  @@map("node_origin")
+}
+
+/// Видимость узла (§3.3): opt-in публикация в маркетплейс.
+enum NodeVisibility {
+  private
+  marketplace
+
+  @@map("node_visibility")
 }
 
 enum ExecutionMode {
@@ -67,10 +75,13 @@ enum ContextMode {
 
 enum TriggerType {
   MANUAL
-  CRON
+  SCHEDULE
+  /// Остаётся до V3-28.
   CALENDAR
   FILE_WATCH
   DRIVE_CHANGES
+  WEBHOOK
+  CHAT_COMMAND
   EVENT
 
   @@map("trigger_type")
@@ -144,8 +155,8 @@ enum CliAgentType {
 }
 
 enum WorktreeKind {
-  ROUTINE
-  ELEMENT
+  WORKFLOW
+  NODE
   SETTING
   /// Режим FILE_WRITE Чата проекта (AgentJob CHAT_FILE_WRITE, §3.7).
   CHAT
@@ -230,7 +241,7 @@ enum DedupStatus {
 /// Тип токена доступа MCP (§10.3, T08b).
 enum McpTokenKind {
   JOB
-  ELEMENT
+  NODE
 
   @@map("mcp_token_kind")
 }
@@ -238,8 +249,8 @@ enum McpTokenKind {
 /// Контекст треда Чата / инструкции агенту (V2 U02): весь проект, рутина или элемент.
 enum ChatScopeType {
   PROJECT
-  ROUTINE
-  ELEMENT
+  WORKFLOW
+  NODE
 
   @@map("chat_scope_type")
 }
@@ -283,7 +294,7 @@ enum BudgetLimitAction {
 
 // ── Tenant ──────────────────────────────────────────────────────────
 
-/// seed: id = 'local'
+/// seed: id = 'owner' (V3-05; переход с 'local' — `tenant:migrate-owner`)
 model Tenant {
   id        String   @id
   name      String
@@ -293,17 +304,17 @@ model Tenant {
   accessGrants       AccessGrant[]
   authSessions       AuthSession[]
   folders            Folder[]
-  routines           Routine[]
-  routineVersions    RoutineVersion[]
+  workflows          Workflow[]
+  workflowVersions   WorkflowVersion[]
   nodeInstances      NodeInstance[]
   edges              Edge[]
-  triggers           Trigger[]
-  elementDefinitions ElementDefinition[]
-  elementStates      ElementState[]
-  runs               Run[]
-  runItems           RunItem[]
-  runSteps           RunStep[]
-  payloadSnapshots   PayloadSnapshot[]
+  triggerStates      TriggerState[]
+  nodeDefinitions    NodeDefinition[]
+  nodeStates         NodeState[]
+  workflowRuns       WorkflowRun[]
+  workflowRunItems   WorkflowRunItem[]
+  workflowRunSteps   WorkflowRunStep[]
+  executionSnapshots ExecutionSnapshot[]
   dedupEntries       DedupEntry[]
   alerts             Alert[]
   secrets            Secret[]
@@ -403,7 +414,7 @@ model Folder {
   /// Удаление только пустой папки (§8.2) — поэтому Restrict.
   parent      Folder?      @relation("FolderTree", fields: [parentId], references: [id], onDelete: Restrict)
   children    Folder[]     @relation("FolderTree")
-  routines    Routine[]
+  workflows   Workflow[]
   chatThreads ChatThread[]
 
   /// NULL в parent_id не участвует в уникальности (PostgreSQL): уникальность имён корневых
@@ -413,10 +424,12 @@ model Folder {
   @@map("folders")
 }
 
-model Routine {
+model Workflow {
   id                 String        @id @default(uuid())
   tenantId           String        @map("tenant_id")
   folderId           String        @map("folder_id")
+  /// V3: 'default' | 'workflow:<id>' | …
+  namespace          String        @default("default")
   slug               String
   name               String
   description        String?
@@ -433,16 +446,16 @@ model Routine {
   createdAt          DateTime      @default(now()) @map("created_at")
   updatedAt          DateTime      @updatedAt @map("updated_at")
 
-  tenant           Tenant           @relation(fields: [tenantId], references: [id])
-  folder           Folder           @relation(fields: [folderId], references: [id], onDelete: Restrict)
-  draftVersion     RoutineVersion?  @relation("RoutineDraftVersion", fields: [draftVersionId], references: [id], onDelete: SetNull)
-  publishedVersion RoutineVersion?  @relation("RoutinePublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
-  worktreeJob      AgentJob?        @relation(fields: [worktreeJobId], references: [id], onDelete: SetNull)
-  versions         RoutineVersion[] @relation("RoutineVersions")
+  tenant           Tenant            @relation(fields: [tenantId], references: [id])
+  folder           Folder            @relation(fields: [folderId], references: [id], onDelete: Restrict)
+  draftVersion     WorkflowVersion?  @relation("WorkflowDraftVersion", fields: [draftVersionId], references: [id], onDelete: SetNull)
+  publishedVersion WorkflowVersion?  @relation("WorkflowPublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+  worktreeJob      AgentJob?         @relation(fields: [worktreeJobId], references: [id], onDelete: SetNull)
+  versions         WorkflowVersion[] @relation("WorkflowVersions")
   nodeInstances    NodeInstance[]
-  triggers         Trigger[]
-  elementStates    ElementState[]
-  runs             Run[]
+  triggers         TriggerState[]
+  nodeStates       NodeState[]
+  runs             WorkflowRun[]
   alerts           Alert[]
   worktrees        Worktree[]
   chatThreads      ChatThread[]
@@ -450,45 +463,45 @@ model Routine {
   @@unique([tenantId, slug])
   @@index([folderId])
   @@index([worktreeJobId])
-  @@map("routines")
+  @@map("workflows")
 }
 
-/// Неизменяемый снимок графа. Каждая версия имеет свои строки NodeInstance/Edge/Trigger (§6.1).
-model RoutineVersion {
-  id        String    @id @default(uuid())
-  tenantId  String    @map("tenant_id")
-  routineId String    @map("routine_id")
-  version   Int
-  status    Lifecycle
+/// Неизменяемый снимок графа. Каждая версия имеет свои строки NodeInstance/Edge/TriggerState (§6.1).
+model WorkflowVersion {
+  id         String    @id @default(uuid())
+  tenantId   String    @map("tenant_id")
+  workflowId String    @map("workflow_id")
+  version    Int
+  status     Lifecycle
   /// RoutineGraph (каноническая копия для экспорта/diff)
-  graph     Json
+  graph      Json
   /// DEMO — ветка worktree; PUBLISHED — merge-коммит
-  gitBranch String?   @map("git_branch")
-  gitCommit String?   @map("git_commit")
-  createdBy String    @map("created_by")
-  createdAt DateTime  @default(now()) @map("created_at")
+  gitBranch  String?   @map("git_branch")
+  gitCommit  String?   @map("git_commit")
+  createdBy  String    @map("created_by")
+  createdAt  DateTime  @default(now()) @map("created_at")
 
   tenant        Tenant         @relation(fields: [tenantId], references: [id])
-  routine       Routine        @relation("RoutineVersions", fields: [routineId], references: [id], onDelete: Cascade)
-  draftOf       Routine?       @relation("RoutineDraftVersion")
-  publishedOf   Routine?       @relation("RoutinePublishedVersion")
+  workflow      Workflow       @relation("WorkflowVersions", fields: [workflowId], references: [id], onDelete: Cascade)
+  draftOf       Workflow?      @relation("WorkflowDraftVersion")
+  publishedOf   Workflow?      @relation("WorkflowPublishedVersion")
   nodeInstances NodeInstance[]
   edges         Edge[]
-  triggers      Trigger[]
-  runs          Run[]
+  triggers      TriggerState[]
+  runs          WorkflowRun[]
 
-  @@unique([routineId, version])
+  @@unique([workflowId, version])
   @@index([tenantId])
-  @@map("routine_versions")
+  @@map("workflow_versions")
 }
 
 /// Проекция graph.nodes одной версии (FK, прогресс, чат). Суррогатный id наружу не отдаётся.
 model NodeInstance {
   id                   String      @id @default(uuid())
   tenantId             String      @map("tenant_id")
-  routineId            String      @map("routine_id")
-  routineVersionId     String      @map("routine_version_id")
-  elementDefinitionId  String      @map("element_definition_id")
+  workflowId           String      @map("workflow_id")
+  workflowVersionId    String      @map("workflow_version_id")
+  nodeDefinitionId     String      @map("node_definition_id")
   /// = GraphNode.id, стабилен между версиями рутины (§6.1)
   nodeKey              String      @map("node_key")
   label                String
@@ -500,41 +513,41 @@ model NodeInstance {
   positionX            Float       @map("position_x")
   positionY            Float       @map("position_y")
 
-  tenant            Tenant            @relation(fields: [tenantId], references: [id])
-  routine           Routine           @relation(fields: [routineId], references: [id], onDelete: NoAction)
-  routineVersion    RoutineVersion    @relation(fields: [routineVersionId], references: [id], onDelete: Cascade)
-  elementDefinition ElementDefinition @relation(fields: [elementDefinitionId], references: [id], onDelete: Restrict)
-  runSteps          RunStep[]
+  tenant           Tenant            @relation(fields: [tenantId], references: [id])
+  workflow         Workflow          @relation(fields: [workflowId], references: [id], onDelete: NoAction)
+  workflowVersion  WorkflowVersion   @relation(fields: [workflowVersionId], references: [id], onDelete: Cascade)
+  nodeDefinition   NodeDefinition    @relation(fields: [nodeDefinitionId], references: [id], onDelete: Restrict)
+  workflowRunSteps WorkflowRunStep[]
 
-  @@unique([routineVersionId, nodeKey])
-  @@index([routineId, nodeKey])
+  @@unique([workflowVersionId, nodeKey])
+  @@index([workflowId, nodeKey])
   @@index([tenantId])
-  @@index([elementDefinitionId])
+  @@index([nodeDefinitionId])
   @@map("node_instances")
 }
 
 model Edge {
-  id               String  @id @default(uuid())
-  tenantId         String  @map("tenant_id")
-  routineVersionId String  @map("routine_version_id")
-  fromNodeKey      String  @map("from_node_key")
-  toNodeKey        String  @map("to_node_key")
-  fromPort         String? @map("from_port")
-  toPort           String? @map("to_port")
+  id                String  @id @default(uuid())
+  tenantId          String  @map("tenant_id")
+  workflowVersionId String  @map("workflow_version_id")
+  fromNodeKey       String  @map("from_node_key")
+  toNodeKey         String  @map("to_node_key")
+  fromPort          String? @map("from_port")
+  toPort            String? @map("to_port")
 
-  tenant         Tenant         @relation(fields: [tenantId], references: [id])
-  routineVersion RoutineVersion @relation(fields: [routineVersionId], references: [id], onDelete: Cascade)
+  tenant          Tenant          @relation(fields: [tenantId], references: [id])
+  workflowVersion WorkflowVersion @relation(fields: [workflowVersionId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
-  @@index([routineVersionId])
+  @@index([workflowVersionId])
   @@map("edges")
 }
 
-model Trigger {
+model TriggerState {
   id                String      @id @default(uuid())
   tenantId          String      @map("tenant_id")
-  routineId         String      @map("routine_id")
-  routineVersionId  String      @map("routine_version_id")
+  workflowId        String      @map("workflow_id")
+  workflowVersionId String      @map("workflow_version_id")
   /// = TriggerSpec.id, стабилен между версиями
   triggerKey        String      @map("trigger_key")
   type              TriggerType
@@ -545,136 +558,148 @@ model Trigger {
   cursor            Json?
   /// SHA-256 полей, идентифицирующих источник (folderId/path/glob) — условие переноса cursor (§6.1)
   cursorFingerprint String?     @map("cursor_fingerprint")
+  /// V3: ключ TRIGGER-узла графа (V2 — COALESCE(sourceNodeKey, triggerKey)).
+  nodeKey           String      @map("node_key")
+  /// V3 (V3-15): SHA-256 токена вебхука.
+  secretHash        String?     @map("secret_hash")
 
-  tenant         Tenant         @relation(fields: [tenantId], references: [id])
-  routine        Routine        @relation(fields: [routineId], references: [id], onDelete: NoAction)
-  routineVersion RoutineVersion @relation(fields: [routineVersionId], references: [id], onDelete: Cascade)
-  runs           Run[]
+  tenant          Tenant          @relation(fields: [tenantId], references: [id])
+  workflow        Workflow        @relation(fields: [workflowId], references: [id], onDelete: NoAction)
+  workflowVersion WorkflowVersion @relation(fields: [workflowVersionId], references: [id], onDelete: Cascade)
+  runs            WorkflowRun[]
 
-  @@unique([routineVersionId, triggerKey])
-  @@index([routineId, triggerKey])
+  @@unique([workflowVersionId, triggerKey])
+  @@unique([workflowVersionId, nodeKey])
+  @@index([workflowId, triggerKey])
   @@index([tenantId])
-  @@map("triggers")
+  @@map("trigger_states")
 }
 
-model ElementDefinition {
-  id                 String        @id @default(uuid())
-  tenantId           String        @map("tenant_id")
+model NodeDefinition {
+  id                 String         @id @default(uuid())
+  tenantId           String         @map("tenant_id")
   key                String
   version            String
-  kind               ElementKind
-  origin             ElementOrigin
+  kind               NodeKind
+  origin             NodeOrigin
   status             Lifecycle
   name               Json
   description        Json
-  configSchema       Json          @map("config_schema")
-  inputKinds         String[]      @map("input_kinds")
-  outputKinds        String[]      @map("output_kinds")
-  requiredSecrets    String[]      @map("required_secrets")
+  configSchema       Json           @map("config_schema")
+  inputKinds         String[]       @map("input_kinds")
+  outputKinds        String[]       @map("output_kinds")
+  requiredSecrets    String[]       @map("required_secrets")
   /// Только MANIPULATOR: JSON Schema `input`/`data` результата для вызова через API/MCP (§3.2.1).
-  inputSchema        Json?         @map("input_schema")
-  outputSchema       Json?         @map("output_schema")
+  inputSchema        Json?          @map("input_schema")
+  outputSchema       Json?          @map("output_schema")
   /// ElementManifest.exposure: `POST /elements/:key/invoke` и MCP `element__<key>` (§3.2.1).
-  exposeApi          Boolean       @default(false) @map("expose_api")
-  exposeMcp          Boolean       @default(false) @map("expose_mcp")
+  exposeApi          Boolean        @default(false) @map("expose_api")
+  exposeMcp          Boolean        @default(false) @map("expose_mcp")
+  /// V3: NodeManifest.exposure (всё opt-in).
+  namespace          String         @default("default")
+  visibility         NodeVisibility @default(private)
+  mcpToolName        String?        @map("mcp_tool_name")
+  scopes             String[]       @default([])
+  inputPorts         Json?          @map("input_ports")
+  outputPorts        Json?          @map("output_ports")
   /// apps/server/src/elements/<kind>/<key>/
-  implementationPath String        @map("implementation_path")
-  gitBranch          String?       @map("git_branch")
-  gitCommit          String?       @map("git_commit")
-  createdAt          DateTime      @default(now()) @map("created_at")
+  implementationPath String         @map("implementation_path")
+  gitBranch          String?        @map("git_branch")
+  gitCommit          String?        @map("git_commit")
+  createdAt          DateTime       @default(now()) @map("created_at")
 
   tenant        Tenant         @relation(fields: [tenantId], references: [id])
   nodeInstances NodeInstance[]
   worktrees     Worktree[]
 
   @@unique([tenantId, key, version])
-  @@map("element_definitions")
+  @@map("node_definitions")
 }
 
 /// Персистентное состояние узла; не зависит от версии рутины (§6.1).
-model ElementState {
-  id        String   @id @default(uuid())
-  tenantId  String   @map("tenant_id")
-  routineId String   @map("routine_id")
-  nodeKey   String   @map("node_key")
+model NodeState {
+  id         String   @id @default(uuid())
+  tenantId   String   @map("tenant_id")
+  workflowId String   @map("workflow_id")
+  nodeKey    String   @map("node_key")
   /// 'main' | 'preview:<jobId>'
-  scope     String   @default("main")
-  key       String
-  value     Json
-  updatedAt DateTime @updatedAt @map("updated_at")
+  scope      String   @default("main")
+  key        String
+  value      Json
+  updatedAt  DateTime @updatedAt @map("updated_at")
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id])
-  routine Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  tenant   Tenant   @relation(fields: [tenantId], references: [id])
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 
-  @@unique([routineId, nodeKey, scope, key])
+  @@unique([workflowId, nodeKey, scope, key])
   @@index([tenantId])
-  @@map("element_states")
+  @@map("node_states")
 }
 
 // ── Запуски ─────────────────────────────────────────────────────────
 
-model Run {
-  id               String      @id @default(uuid())
-  tenantId         String      @map("tenant_id")
-  routineId        String      @map("routine_id")
-  routineVersionId String      @map("routine_version_id")
-  status           RunStatus   @default(QUEUED)
-  target           RunTarget   @default(MAIN)
-  previewJobId     String?     @map("preview_job_id")
-  triggerType      TriggerType @map("trigger_type")
-  triggerId        String?     @map("trigger_id")
-  priority         Int
+model WorkflowRun {
+  id                String      @id @default(uuid())
+  tenantId          String      @map("tenant_id")
+  workflowId        String      @map("workflow_id")
+  workflowVersionId String      @map("workflow_version_id")
+  status            RunStatus   @default(QUEUED)
+  target            RunTarget   @default(MAIN)
+  previewJobId      String?     @map("preview_job_id")
+  triggerType       TriggerType @map("trigger_type")
+  triggerId         String?     @map("trigger_id")
+  priority          Int
   /// OriginContext без runId-рекурсии
-  origin           Json
-  itemsTotal       Int?        @map("items_total")
-  itemsDone        Int         @default(0) @map("items_done")
-  itemsFailed      Int         @default(0) @map("items_failed")
-  itemsSkipped     Int         @default(0) @map("items_skipped")
-  reprocess        Boolean     @default(false)
+  origin            Json
+  itemsTotal        Int?        @map("items_total")
+  itemsDone         Int         @default(0) @map("items_done")
+  itemsFailed       Int         @default(0) @map("items_failed")
+  itemsSkipped      Int         @default(0) @map("items_skipped")
+  reprocess         Boolean     @default(false)
   /// Источники полностью перечислены (items созданы); null — перечисление не начато или оборвано рестартом
-  enumeratedAt     DateTime?   @map("enumerated_at")
-  queuedAt         DateTime    @default(now()) @map("queued_at")
-  startedAt        DateTime?   @map("started_at")
-  finishedAt       DateTime?   @map("finished_at")
-  error            Json?
+  enumeratedAt      DateTime?   @map("enumerated_at")
+  queuedAt          DateTime    @default(now()) @map("queued_at")
+  startedAt         DateTime?   @map("started_at")
+  finishedAt        DateTime?   @map("finished_at")
+  error             Json?
 
-  tenant           Tenant            @relation(fields: [tenantId], references: [id])
-  routine          Routine           @relation(fields: [routineId], references: [id], onDelete: Cascade)
-  routineVersion   RoutineVersion    @relation(fields: [routineVersionId], references: [id], onDelete: NoAction)
-  trigger          Trigger?          @relation(fields: [triggerId], references: [id], onDelete: SetNull)
-  items            RunItem[]
-  steps            RunStep[]
-  payloadSnapshots PayloadSnapshot[]
-  alerts           Alert[]
+  tenant             Tenant              @relation(fields: [tenantId], references: [id])
+  workflow           Workflow            @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  workflowVersion    WorkflowVersion     @relation(fields: [workflowVersionId], references: [id], onDelete: NoAction)
+  trigger            TriggerState?       @relation(fields: [triggerId], references: [id], onDelete: SetNull)
+  items              WorkflowRunItem[]
+  steps              WorkflowRunStep[]
+  executionSnapshots ExecutionSnapshot[]
+  alerts             Alert[]
 
-  @@index([routineId, queuedAt])
+  @@index([workflowId, queuedAt])
   @@index([tenantId, status])
-  @@index([routineVersionId])
+  @@index([workflowVersionId])
   @@index([triggerId])
-  @@map("runs")
+  @@map("workflow_runs")
 }
 
-model RunItem {
-  id       String     @id @default(uuid())
-  tenantId String     @map("tenant_id")
-  runId    String     @map("run_id")
-  itemKey  String     @map("item_key")
-  label    String
-  status   StepStatus
+model WorkflowRunItem {
+  id            String     @id @default(uuid())
+  tenantId      String     @map("tenant_id")
+  workflowRunId String     @map("workflow_run_id")
+  itemKey       String     @map("item_key")
+  label         String
+  status        StepStatus
 
-  tenant Tenant    @relation(fields: [tenantId], references: [id])
-  run    Run       @relation(fields: [runId], references: [id], onDelete: Cascade)
-  steps  RunStep[]
+  tenant Tenant            @relation(fields: [tenantId], references: [id])
+  run    WorkflowRun       @relation(fields: [workflowRunId], references: [id], onDelete: Cascade)
+  steps  WorkflowRunStep[]
 
-  @@unique([runId, itemKey])
+  @@unique([workflowRunId, itemKey])
   @@index([tenantId])
-  @@map("run_items")
+  @@map("workflow_run_items")
 }
 
-model RunStep {
+model WorkflowRunStep {
   id               String     @id @default(uuid())
   tenantId         String     @map("tenant_id")
-  runId            String     @map("run_id")
+  workflowRunId    String     @map("workflow_run_id")
   runItemId        String     @map("run_item_id")
   /// Точная версия узла …
   nodeInstanceId   String     @map("node_instance_id")
@@ -689,45 +714,45 @@ model RunStep {
   finishedAt       DateTime?  @map("finished_at")
   durationMs       Int?       @map("duration_ms")
 
-  tenant       Tenant       @relation(fields: [tenantId], references: [id])
-  run          Run          @relation(fields: [runId], references: [id], onDelete: Cascade)
-  runItem      RunItem      @relation(fields: [runItemId], references: [id], onDelete: Cascade)
-  nodeInstance NodeInstance @relation(fields: [nodeInstanceId], references: [id], onDelete: NoAction)
+  tenant       Tenant          @relation(fields: [tenantId], references: [id])
+  run          WorkflowRun     @relation(fields: [workflowRunId], references: [id], onDelete: Cascade)
+  runItem      WorkflowRunItem @relation(fields: [runItemId], references: [id], onDelete: Cascade)
+  nodeInstance NodeInstance    @relation(fields: [nodeInstanceId], references: [id], onDelete: NoAction)
   alerts       Alert[]
 
-  @@index([runId, status])
+  @@index([workflowRunId, status])
   @@index([tenantId])
   @@index([runItemId])
   @@index([nodeInstanceId])
-  @@map("run_steps")
+  @@map("workflow_run_steps")
 }
 
 /// id = payloadId
-model PayloadSnapshot {
-  id        String   @id
-  tenantId  String   @map("tenant_id")
-  runId     String   @map("run_id")
-  payload   Json
-  createdAt DateTime @default(now()) @map("created_at")
+model ExecutionSnapshot {
+  id            String   @id
+  tenantId      String   @map("tenant_id")
+  workflowRunId String   @map("workflow_run_id")
+  payload       Json
+  createdAt     DateTime @default(now()) @map("created_at")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id])
-  run    Run    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  tenant Tenant      @relation(fields: [tenantId], references: [id])
+  run    WorkflowRun @relation(fields: [workflowRunId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
-  @@index([runId])
-  @@map("payload_snapshots")
+  @@index([workflowRunId])
+  @@map("execution_snapshots")
 }
 
 /// Без FK на runs: запись дедупа переживает удаление запуска, иначе файл обработается повторно (§5.3).
 model DedupEntry {
-  id          String      @id @default(uuid())
-  tenantId    String      @map("tenant_id")
-  namespace   String
-  dedupKey    String      @map("dedup_key")
-  status      DedupStatus
-  runId       String      @map("run_id")
-  createdAt   DateTime    @default(now()) @map("created_at")
-  finalizedAt DateTime?   @map("finalized_at")
+  id            String      @id @default(uuid())
+  tenantId      String      @map("tenant_id")
+  namespace     String
+  dedupKey      String      @map("dedup_key")
+  status        DedupStatus
+  workflowRunId String      @map("workflow_run_id")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  finalizedAt   DateTime?   @map("finalized_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
@@ -738,9 +763,9 @@ model DedupEntry {
 model Alert {
   id            String      @id @default(uuid())
   tenantId      String      @map("tenant_id")
-  runId         String      @map("run_id")
+  workflowRunId String      @map("workflow_run_id")
   stepId        String      @map("step_id")
-  routineId     String      @map("routine_id")
+  workflowId    String      @map("workflow_id")
   severity      String
   title         String
   message       String
@@ -755,15 +780,15 @@ model Alert {
   createdAt     DateTime    @default(now()) @map("created_at")
   resolvedAt    DateTime?   @map("resolved_at")
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id])
-  run     Run     @relation(fields: [runId], references: [id], onDelete: Cascade)
-  step    RunStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
-  routine Routine @relation(fields: [routineId], references: [id], onDelete: NoAction)
+  tenant   Tenant          @relation(fields: [tenantId], references: [id])
+  run      WorkflowRun     @relation(fields: [workflowRunId], references: [id], onDelete: Cascade)
+  step     WorkflowRunStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  workflow Workflow        @relation(fields: [workflowId], references: [id], onDelete: NoAction)
 
   @@index([tenantId, status])
-  @@index([runId])
+  @@index([workflowRunId])
   @@index([stepId])
-  @@index([routineId])
+  @@index([workflowId])
   @@map("alerts")
 }
 
@@ -775,6 +800,7 @@ model Secret {
   tenantId   String   @map("tenant_id")
   /// 'anthropic.apiKey', 'google.oauth.refresh:<email>', 'setting:<key>'
   name       String
+  namespace  String   @default("default")
   ciphertext Bytes
   iv         Bytes
   authTag    Bytes    @map("auth_tag")
@@ -794,8 +820,8 @@ model Secret {
 }
 
 model SettingDefinition {
-  id       String        @id @default(uuid())
-  tenantId String        @map("tenant_id")
+  id       String     @id @default(uuid())
+  tenantId String     @map("tenant_id")
   key      String
   group    String
   label    Json
@@ -804,7 +830,7 @@ model SettingDefinition {
   type     String
   options  String[]
   required Boolean
-  origin   ElementOrigin
+  origin   NodeOrigin
 
   tenant Tenant        @relation(fields: [tenantId], references: [id])
   value  SettingValue?
@@ -891,8 +917,8 @@ model TokenUsage {
   modelId            String       @map("model_id")
   /// 'api' | 'claude_cli' | 'gemini_cli' | 'ollama'
   source             String
-  routineId          String?      @map("routine_id")
-  runId              String?      @map("run_id")
+  workflowId         String?      @map("workflow_id")
+  workflowRunId      String?      @map("workflow_run_id")
   agentJobId         String?      @map("agent_job_id")
   nodeKey            String?      @map("node_key")
   inputTokens        Int          @map("input_tokens")
@@ -913,7 +939,7 @@ model TokenUsage {
   chatMessages     ChatMessage[]
 
   @@index([tenantId, at])
-  @@index([routineId, at])
+  @@index([workflowId, at])
   @@index([agentInstructionId])
   @@map("token_usage")
 }
@@ -970,34 +996,34 @@ model OAuthConnection {
 // ── Агенты и worktree ───────────────────────────────────────────────
 
 model Worktree {
-  id                  String         @id @default(uuid())
-  tenantId            String         @map("tenant_id")
-  kind                WorktreeKind
-  slug                String
-  branch              String         @unique
-  path                String         @unique
-  baseCommit          String         @map("base_commit")
-  headCommit          String?        @map("head_commit")
-  mergeCommit         String?        @map("merge_commit")
-  status              WorktreeStatus
-  previewPort         Int?           @map("preview_port")
-  previewPid          Int?           @map("preview_pid")
-  previewUrl          String?        @map("preview_url")
-  routineId           String?        @map("routine_id")
-  elementDefinitionId String?        @map("element_definition_id")
-  settingKey          String?        @map("setting_key")
-  createdAt           DateTime       @default(now()) @map("created_at")
-  mergedAt            DateTime?      @map("merged_at")
-  removedAt           DateTime?      @map("removed_at")
+  id               String         @id @default(uuid())
+  tenantId         String         @map("tenant_id")
+  kind             WorktreeKind
+  slug             String
+  branch           String         @unique
+  path             String         @unique
+  baseCommit       String         @map("base_commit")
+  headCommit       String?        @map("head_commit")
+  mergeCommit      String?        @map("merge_commit")
+  status           WorktreeStatus
+  previewPort      Int?           @map("preview_port")
+  previewPid       Int?           @map("preview_pid")
+  previewUrl       String?        @map("preview_url")
+  workflowId       String?        @map("workflow_id")
+  nodeDefinitionId String?        @map("node_definition_id")
+  settingKey       String?        @map("setting_key")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  mergedAt         DateTime?      @map("merged_at")
+  removedAt        DateTime?      @map("removed_at")
 
-  tenant            Tenant             @relation(fields: [tenantId], references: [id])
-  routine           Routine?           @relation(fields: [routineId], references: [id], onDelete: SetNull)
-  elementDefinition ElementDefinition? @relation(fields: [elementDefinitionId], references: [id], onDelete: SetNull)
-  agentJobs         AgentJob[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  workflow       Workflow?       @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  nodeDefinition NodeDefinition? @relation(fields: [nodeDefinitionId], references: [id], onDelete: SetNull)
+  agentJobs      AgentJob[]
 
   @@index([tenantId])
-  @@index([routineId])
-  @@index([elementDefinitionId])
+  @@index([workflowId])
+  @@index([nodeDefinitionId])
   @@map("worktrees")
 }
 
@@ -1025,7 +1051,7 @@ model AgentJob {
   cliAgent          CliAgent           @relation(fields: [cliAgentId], references: [id], onDelete: Restrict)
   messages          AgentMessage[]
   userInputRequests UserInputRequest[]
-  routines          Routine[]
+  workflows         Workflow[]
   chatThreads       ChatThread[]
   mcpAccessTokens   McpAccessToken[]
   agentInstructions AgentInstruction[]
@@ -1044,7 +1070,7 @@ model McpAccessToken {
   tokenHash       String       @unique @map("token_hash")
   last4           String?
   jobId           String?      @map("job_id")
-  elementKeys     String[]     @default([]) @map("element_keys")
+  nodeKeys        String[]     @default([]) @map("node_keys")
   /// V2 (U07): scoped Bearer внешнего MCP/API-шлюза.
   namespace       String?
   scopes          String[]     @default([])
@@ -1113,6 +1139,7 @@ model ChatThread {
   id               String        @id @default(uuid())
   tenantId         String        @map("tenant_id")
   title            String
+  namespace        String        @default("default")
   mode             ChatMode      @default(CHAT_ONLY)
   /// V2: контекст треда; `scopeId` — routineId или elementKey.
   scopeType        ChatScopeType @default(PROJECT) @map("scope_type")
@@ -1124,7 +1151,7 @@ model ChatThread {
   /// ChatTarget: { type: 'provider', providerId, modelId } | { type: 'cli', agent, modelId? }
   target           Json
   /// Фокус контекста.
-  routineId        String?       @map("routine_id")
+  workflowId       String?       @map("workflow_id")
   folderId         String?       @map("folder_id")
   /// FILE_WRITE: задача CHAT_FILE_WRITE (worktree, дифф, публикация).
   worktreeJobId    String?       @map("worktree_job_id")
@@ -1132,7 +1159,7 @@ model ChatThread {
   updatedAt        DateTime      @updatedAt @map("updated_at")
 
   tenant            Tenant             @relation(fields: [tenantId], references: [id])
-  routine           Routine?           @relation(fields: [routineId], references: [id], onDelete: SetNull)
+  workflow          Workflow?          @relation(fields: [workflowId], references: [id], onDelete: SetNull)
   folder            Folder?            @relation(fields: [folderId], references: [id], onDelete: SetNull)
   worktreeJob       AgentJob?          @relation(fields: [worktreeJobId], references: [id], onDelete: SetNull)
   messages          ChatMessage[]
@@ -1140,30 +1167,33 @@ model ChatThread {
 
   @@index([tenantId, updatedAt])
   @@index([tenantId, scopeType, scopeId])
-  @@index([routineId])
+  @@index([workflowId])
   @@index([folderId])
   @@index([worktreeJobId])
   @@map("chat_threads")
 }
 
 model ChatMessage {
-  id           String       @id @default(uuid())
-  tenantId     String       @map("tenant_id")
-  threadId     String       @map("thread_id")
-  role         ChatRole
+  id            String       @id @default(uuid())
+  tenantId      String       @map("tenant_id")
+  threadId      String       @map("thread_id")
+  role          ChatRole
   /// markdown
-  content      String
+  content       String
   /// V2 (U05): DB-First outbox ответа ассистента; существующие сообщения — COMPLETED.
-  status       OutboxStatus @default(COMPLETED)
-  modelUsed    String?      @map("model_used")
-  inputTokens  Int?         @map("input_tokens")
-  outputTokens Int?         @map("output_tokens")
+  status        OutboxStatus @default(COMPLETED)
+  modelUsed     String?      @map("model_used")
+  inputTokens   Int?         @map("input_tokens")
+  outputTokens  Int?         @map("output_tokens")
   /// DraftPrompt { goal: ROUTINE | ELEMENT, title, text, … } — передача в мастер в 1 клик.
-  draftPrompt  Json?        @map("draft_prompt")
+  draftWorkflow Json?        @map("draft_workflow")
   /// WorktreeDiff — изменения FILE_WRITE для подтверждения публикации.
-  fileDiff     Json?        @map("file_diff")
-  tokenUsageId String?      @map("token_usage_id")
-  createdAt    DateTime     @default(now()) @map("created_at")
+  fileDiff      Json?        @map("file_diff")
+  /// V3: карточки ленты пульта (ChatCard[]) и вызовы инструментов субагентов.
+  cards         Json?
+  toolCalls     Json?        @map("tool_calls")
+  tokenUsageId  String?      @map("token_usage_id")
+  createdAt     DateTime     @default(now()) @map("created_at")
 
   tenant     Tenant      @relation(fields: [tenantId], references: [id])
   thread     ChatThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)

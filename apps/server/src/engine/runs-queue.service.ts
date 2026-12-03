@@ -218,7 +218,7 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      const routine = await this.prisma.routine.findFirst({
+      const routine = await this.prisma.workflow.findFirst({
         where: { id: routineId, tenantId },
         select: { concurrency: true },
       });
@@ -226,10 +226,10 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
 
       const dispatchedSetKey = `${effectivePrefix}:dispatched:${routineId}`;
       const [activeDbRuns, dispatchedIds] = await Promise.all([
-        this.prisma.run.findMany({
+        this.prisma.workflowRun.findMany({
           where: {
             tenantId,
-            routineId,
+            workflowId: routineId,
             previewJobId: effectivePreviewJobId,
             status: { in: ['RUNNING', 'AWAITING_CONFIRM', 'PAUSED_ALERT'] },
           },
@@ -242,10 +242,10 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
       const freeSlots = Math.max(0, routine.concurrency - activeIds.size);
       if (freeSlots === 0) return;
 
-      const candidates = await this.prisma.run.findMany({
+      const candidates = await this.prisma.workflowRun.findMany({
         where: {
           tenantId,
-          routineId,
+          workflowId: routineId,
           previewJobId: effectivePreviewJobId,
           status: 'QUEUED',
           id: { notIn: [...activeIds] },

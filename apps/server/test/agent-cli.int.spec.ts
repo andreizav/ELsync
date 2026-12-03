@@ -164,8 +164,8 @@ describe('CliAgentRunner, agent-jobs queue, cli-agents REST и fake-claude (T08b
       await prisma?.worktree.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.tokenUsage.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.trigger.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.routine.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.triggerState.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflow.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.cliAgent.deleteMany({
         where: { tenantId: LOCAL_TENANT_ID, agentJobs: { none: {} } },
       });

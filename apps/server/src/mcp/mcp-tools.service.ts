@@ -33,7 +33,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_OWNER_USER_ID } from '../database/seed-database.js';
 import { ElementInvoker } from '../elements/element-invoker.service.js';
 import { ElementRegistry } from '../elements/element-registry.service.js';
-import type { ElementDefinition, Prisma } from '../generated/prisma/client.js';
+import type { NodeDefinition as ElementDefinition, Prisma } from '../generated/prisma/client.js';
 import { MemoryService } from '../memory/memory.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { RoutinesService } from '../routines/routines.service.js';
@@ -502,7 +502,7 @@ export class McpToolsService {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.routineId ?? null;
+    const routineId = prompt.routineId ?? job.worktree?.workflowId ?? null;
 
     const routineDetail = routineId ? await this.routines.getDetail(tenantId, routineId) : null;
     const folderId = prompt.folderId ?? routineDetail?.routine.folderId ?? null;
@@ -534,7 +534,7 @@ export class McpToolsService {
               branch: job.worktree.branch,
               path: job.worktree.path,
               baseCommit: job.worktree.baseCommit,
-              routineId: job.worktree.routineId,
+              routineId: job.worktree.workflowId,
             }
           : null,
       },
@@ -610,7 +610,7 @@ export class McpToolsService {
 
     const job = await this.prisma.agentJob.findFirst({
       where: { id: jobId, tenantId: token.tenantId },
-      include: { worktree: { select: { routineId: true, branch: true } } },
+      include: { worktree: { select: { workflowId: true, branch: true } } },
     });
     if (!job) {
       throw new ElsyncError(
@@ -622,7 +622,7 @@ export class McpToolsService {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.routineId;
+    const routineId = prompt.routineId ?? job.worktree?.workflowId;
     if (!routineId) {
       throw new ElsyncError(
         'JOB_HAS_NO_ROUTINE',
@@ -931,10 +931,10 @@ export class McpToolsService {
     filterKeys?: readonly string[],
   ): Promise<ElementCatalogItem[]> {
     if (filterKeys && filterKeys.length === 0) return [];
-    const rows = await this.prisma.elementDefinition.findMany({
+    const rows = await this.prisma.nodeDefinition.findMany({
       where: {
         tenantId,
-        kind: 'MANIPULATOR',
+        kind: 'ACTION',
         status: 'PUBLISHED',
         exposeMcp: true,
         ...(filterKeys !== undefined && { key: { in: [...filterKeys] } }),

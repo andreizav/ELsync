@@ -165,7 +165,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree.routineId;
+    const routineId = prompt.routineId ?? job.worktree.workflowId;
     const nodeKey = data.nodeId ?? job.nodeKey ?? prompt.nodeId ?? null;
 
     this.activeJobs.add(data.jobId);

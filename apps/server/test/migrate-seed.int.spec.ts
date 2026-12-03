@@ -25,7 +25,7 @@ async function seededCounts(prisma: PrismaClient) {
     owners: await prisma.user.count({ where: { tenantId, isLocalOwner: true } }),
     servers: await prisma.device.count({ where: { tenantId, category: 'SERVER' } }),
     inbox: await prisma.folder.count({ where: { tenantId, name: 'Входящие', parentId: null } }),
-    elements: await prisma.elementDefinition.count({ where: { tenantId, origin: 'BUILTIN' } }),
+    elements: await prisma.nodeDefinition.count({ where: { tenantId, origin: 'BUILTIN' } }),
     settings: await prisma.settingDefinition.count({ where: { tenantId } }),
     profiles: await prisma.modelProfile.count({ where: { tenantId } }),
     prices: await prisma.modelPrice.count(),
@@ -72,32 +72,33 @@ describe('prisma migrate deploy + seed на чистой БД', () => {
     expect(ext).toHaveLength(1);
   });
 
-  it('seed: tenant local, OWNER, SERVER-устройство, «Входящие», элементы, настройки, пустые профили, без ModelPrice', async () => {
-    expect(inject('seedOutput')).toContain('seed: tenant local');
+  it('seed: tenant owner, OWNER, SERVER-устройство, «Входящие», элементы, настройки, пустые профили, без ModelPrice', async () => {
+    expect(inject('seedOutput')).toContain('seed: tenant owner');
 
     expect(await prisma.tenant.findUnique({ where: { id: LOCAL_TENANT_ID } })).toMatchObject({
-      id: 'local',
+      id: 'owner',
     });
+    expect(await prisma.tenant.findUnique({ where: { id: 'local' } })).toBeNull();
     expect(await prisma.user.findUnique({ where: { id: LOCAL_OWNER_USER_ID } })).toMatchObject({
-      tenantId: 'local',
+      tenantId: 'owner',
       role: 'OWNER',
       isLocalOwner: true,
     });
     expect(await prisma.device.findUnique({ where: { id: LOCAL_SERVER_DEVICE_ID } })).toMatchObject(
       {
-        tenantId: 'local',
+        tenantId: 'owner',
         category: 'SERVER',
         networkPolicy: 'LOCAL',
       },
     );
     expect(await prisma.folder.findUnique({ where: { id: INBOX_FOLDER_ID } })).toMatchObject({
-      tenantId: 'local',
+      tenantId: 'owner',
       name: 'Входящие',
       parentId: null,
     });
 
-    const elements = await prisma.elementDefinition.findMany({
-      where: { tenantId: 'local' },
+    const elements = await prisma.nodeDefinition.findMany({
+      where: { tenantId: 'owner' },
       orderBy: { key: 'asc' },
     });
     expect(elements.map((e) => `${e.key}@${e.version}`)).toEqual(
@@ -105,7 +106,7 @@ describe('prisma migrate deploy + seed на чистой БД', () => {
     );
     expect(elements.every((e) => e.origin === 'BUILTIN' && e.status === 'PUBLISHED')).toBe(true);
     expect(elements.find((e) => e.key === 'image.grayscale')).toMatchObject({
-      kind: 'MANIPULATOR',
+      kind: 'ACTION',
       inputKinds: ['image'],
       implementationPath: 'apps/server/src/elements/manipulator/image.grayscale/',
       // Манипулятор по умолчанию доступен через REST invoke и MCP (§3.2.1).
@@ -119,12 +120,12 @@ describe('prisma migrate deploy + seed на чистой БД', () => {
     });
 
     const secret = await prisma.settingDefinition.findUnique({
-      where: { tenantId_key: { tenantId: 'local', key: 'google.oauth.clientSecret' } },
+      where: { tenantId_key: { tenantId: 'owner', key: 'google.oauth.clientSecret' } },
     });
     expect(secret).toMatchObject({ type: 'secret', origin: 'BUILTIN' });
 
     const profiles = await prisma.modelProfile.findMany({
-      where: { tenantId: 'local' },
+      where: { tenantId: 'owner' },
       orderBy: { purpose: 'asc' },
     });
     expect(
@@ -157,7 +158,7 @@ describe('prisma migrate deploy + seed на чистой БД', () => {
 
   it('V2 (U02): дефолты аддитивной миграции не меняют поведение существующих строк', async () => {
     const tenantId = LOCAL_TENANT_ID;
-    const routine = await prisma.routine.create({
+    const routine = await prisma.workflow.create({
       data: { tenantId, folderId: INBOX_FOLDER_ID, slug: 'u02-defaults', name: 'U02' },
     });
     const thread = await prisma.chatThread.create({
@@ -170,7 +171,7 @@ describe('prisma migrate deploy + seed на чистой БД', () => {
       data: {
         tenantId,
         chatSessionId: thread.id,
-        scopeType: 'ROUTINE',
+        scopeType: 'WORKFLOW',
         scopeId: routine.id,
         promptText: 'Добавь фильтр по расширению',
         targetOrchestrator: 'claude_cli',
@@ -196,7 +197,7 @@ describe('prisma migrate deploy + seed на чистой БД', () => {
       await prisma.agentInstruction.deleteMany({ where: { id: instruction.id } });
       await prisma.tokenBudget.deleteMany({ where: { id: budget.id } });
       await prisma.chatThread.deleteMany({ where: { id: thread.id } });
-      await prisma.routine.deleteMany({ where: { id: routine.id } });
+      await prisma.workflow.deleteMany({ where: { id: routine.id } });
     }
   });
 });

@@ -171,10 +171,10 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
         data: { primary: Prisma.JsonNull, fallbacks: [] },
       });
       await prisma?.modelPrice.deleteMany({});
-      await prisma?.run.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflowRun.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.trigger.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.routine.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.triggerState.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflow.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.aiProvider.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
     } finally {
       await app?.close();
@@ -436,11 +436,11 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     const detail = RoutineDetailSchema.parse((await api('GET', `/routines/${routineId}`)).json);
     const pubVerId = detail.publishedVersion?.id;
     if (!pubVerId) throw new Error('missing publishedVersion');
-    const dummyRun = await prisma.run.create({
+    const dummyRun = await prisma.workflowRun.create({
       data: {
         tenantId: LOCAL_TENANT_ID,
-        routineId,
-        routineVersionId: pubVerId,
+        workflowId: routineId,
+        workflowVersionId: pubVerId,
         status: 'RUNNING',
         target: 'MAIN',
         triggerType: 'MANUAL',
@@ -454,22 +454,22 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
         } as Prisma.InputJsonValue,
       },
     });
-    const dummyItem = await prisma.runItem.create({
+    const dummyItem = await prisma.workflowRunItem.create({
       data: {
         tenantId: LOCAL_TENANT_ID,
-        runId: dummyRun.id,
+        workflowRunId: dummyRun.id,
         itemKey: 'k1',
         label: 'k1',
         status: 'FAILED',
       },
     });
     const dummyNode = await prisma.nodeInstance.findFirstOrThrow({
-      where: { routineVersionId: pubVerId, nodeKey: srcId },
+      where: { workflowVersionId: pubVerId, nodeKey: srcId },
     });
-    await prisma.runStep.create({
+    await prisma.workflowRunStep.create({
       data: {
         tenantId: LOCAL_TENANT_ID,
-        runId: dummyRun.id,
+        workflowRunId: dummyRun.id,
         runItemId: dummyItem.id,
         nodeInstanceId: dummyNode.id,
         nodeKey: srcId,
@@ -502,7 +502,9 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     expect(failedPub.status).toBe(500);
     const logAfterRevert = await git(repoDir, 'log', '-n', '3', '--oneline');
     expect(logAfterRevert).toContain('Revert');
-    const alerts = await prisma.alert.findMany({ where: { tenantId: LOCAL_TENANT_ID, routineId } });
+    const alerts = await prisma.alert.findMany({
+      where: { tenantId: LOCAL_TENANT_ID, workflowId: routineId },
+    });
     expect(alerts.length).toBeGreaterThanOrEqual(1);
 
     await api('POST', `/agent-jobs/${brokenJob.id}/discard`, {});

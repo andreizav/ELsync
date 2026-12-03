@@ -16,7 +16,7 @@ const RUN_ID = '01937a5e-0001-7000-8000-0000000000b1';
 const STEP_ID = '01937a5e-0001-7000-8000-0000000000c1';
 const ROUTINE_ID = '01937a5e-0001-7000-8000-0000000000d1';
 const ORIGIN = {
-  tenantId: 'local',
+  tenantId: 'owner',
   namespace: `routine:${ROUTINE_ID}`,
   runId: RUN_ID,
   sourceType: 'manual',
@@ -28,7 +28,7 @@ function auth(role: Role): AuthContext {
     mode: 'LOCAL_OWNER',
     user: {
       id: '00000000-0000-4000-8000-0000000000aa',
-      tenantId: 'local',
+      tenantId: 'owner',
       role,
       displayName: role,
       email: null,
@@ -41,9 +41,9 @@ function auth(role: Role): AuthContext {
 function setup(options: { profile: unknown; llm?: LlmGateway }) {
   const alertRow = {
     id: ALERT_ID,
-    runId: RUN_ID,
+    workflowRunId: RUN_ID,
     stepId: STEP_ID,
-    routineId: ROUTINE_ID,
+    workflowId: ROUTINE_ID,
     severity: 'error',
     title: 'Ошибка шага',
     message: 'Устройство: — · Аккаунт: — — boom',
@@ -59,7 +59,7 @@ function setup(options: { profile: unknown; llm?: LlmGateway }) {
       nodeKey: 'n1',
       inputSnapshotId: null,
       error: { message: 'boom' },
-      nodeInstance: { config: { folderId: 'a' }, elementDefinition: { key: 'test.manip' } },
+      nodeInstance: { config: { folderId: 'a' }, nodeDefinition: { key: 'test.manip' } },
     },
   };
   const prisma = {
@@ -71,7 +71,7 @@ function setup(options: { profile: unknown; llm?: LlmGateway }) {
       })),
     },
     modelProfile: { findUnique: vi.fn(async () => ({ primary: options.profile })) },
-    payloadSnapshot: { findFirst: vi.fn(async () => null) },
+    executionSnapshot: { findFirst: vi.fn(async () => null) },
   } as unknown as PrismaService;
   const audit = { record: vi.fn(async () => {}) } as unknown as AuditService;
   const realtime = { publish: vi.fn() } as unknown as RealtimeService;

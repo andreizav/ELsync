@@ -94,7 +94,7 @@ function authAs(role: Role, grants: AccessGrantView[] = []): AuthContext {
     mode: 'LOCAL_OWNER',
     user: {
       id: '00000000-0000-4000-8000-0000000000aa',
-      tenantId: 'local',
+      tenantId: 'owner',
       role,
       displayName: role,
       email: null,
@@ -220,7 +220,7 @@ describe('AuthGuard + UserRoleGuard: матрица §8.1', () => {
 
   it('GET /me: OWNER — все действия; ADMIN — без publish', async () => {
     const owner = MeResponseSchema.parse((await call('GET', '/me')).json);
-    expect(owner).toMatchObject({ tenantId: 'local', authMode: 'LOCAL_OWNER', isOwner: true });
+    expect(owner).toMatchObject({ tenantId: 'owner', authMode: 'LOCAL_OWNER', isOwner: true });
     expect(owner.actions).toEqual([
       'view',
       'run',
@@ -241,7 +241,7 @@ describe('AuthGuard + UserRoleGuard: матрица §8.1', () => {
     const ok = await call('POST', '/t/echo', { text: 'x' });
     expect(ok.status).toBe(200);
     expect(ok.json).toMatchObject({
-      tenantId: 'local',
+      tenantId: 'owner',
       userId: '00000000-0000-4000-8000-0000000000aa',
       sourceType: 'manual',
     });

@@ -92,11 +92,11 @@ describe('Триггеры, анти-петля, дедуп, локальные 
 
   afterAll(async () => {
     try {
-      await prisma?.run.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflowRun.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.dedupEntry.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.trigger.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.routine.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.triggerState.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflow.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.device.deleteMany({
         where: { tenantId: LOCAL_TENANT_ID, id: { not: LOCAL_SERVER_DEVICE_ID } },
       });
@@ -323,21 +323,21 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     ]);
 
     const [originalNodes, clonedNodes] = await Promise.all([
-      prisma.nodeInstance.findMany({ where: { routineVersionId: versionId } }),
-      prisma.nodeInstance.findMany({ where: { routineVersionId: clone.draftVersion.id } }),
+      prisma.nodeInstance.findMany({ where: { workflowVersionId: versionId } }),
+      prisma.nodeInstance.findMany({ where: { workflowVersionId: clone.draftVersion.id } }),
     ]);
     expect(clonedNodes).toHaveLength(2);
-    expect(clonedNodes.every((n) => n.routineId === clone.routine.id)).toBe(true);
+    expect(clonedNodes.every((n) => n.workflowId === clone.routine.id)).toBe(true);
     const originalIds = new Set(originalNodes.map((n) => n.id));
     expect(clonedNodes.some((n) => originalIds.has(n.id))).toBe(false);
 
     // Правка клона не трогает оригинал.
     await prisma.nodeInstance.updateMany({
-      where: { routineVersionId: clone.draftVersion.id },
+      where: { workflowVersionId: clone.draftVersion.id },
       data: { label: 'изменён в клоне' },
     });
     const untouched = await prisma.nodeInstance.findMany({
-      where: { routineVersionId: versionId },
+      where: { workflowVersionId: versionId },
     });
     expect(untouched.some((n) => n.label === 'изменён в клоне')).toBe(false);
 
@@ -489,8 +489,8 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     });
 
     // Задаём cursor у v1
-    await prisma.trigger.updateMany({
-      where: { routineVersionId: v1Id, triggerKey: trigId },
+    await prisma.triggerState.updateMany({
+      where: { workflowVersionId: v1Id, triggerKey: trigId },
       data: { cursor: { lastPage: 'cursor-v1' } },
     });
 
@@ -538,8 +538,8 @@ describe('Триггеры, анти-петля, дедуп, локальные 
       userId: LOCAL_OWNER_USER_ID,
     });
 
-    const trigV2 = await prisma.trigger.findUniqueOrThrow({
-      where: { routineVersionId_triggerKey: { routineVersionId: v2Id, triggerKey: trigId } },
+    const trigV2 = await prisma.triggerState.findUniqueOrThrow({
+      where: { workflowVersionId_triggerKey: { workflowVersionId: v2Id, triggerKey: trigId } },
     });
     expect(trigV2.cursor).toEqual({ lastPage: 'cursor-v1' });
 
@@ -587,8 +587,8 @@ describe('Триггеры, анти-петля, дедуп, локальные 
       userId: LOCAL_OWNER_USER_ID,
     });
 
-    const trigV3 = await prisma.trigger.findUniqueOrThrow({
-      where: { routineVersionId_triggerKey: { routineVersionId: v3Id, triggerKey: trigId } },
+    const trigV3 = await prisma.triggerState.findUniqueOrThrow({
+      where: { workflowVersionId_triggerKey: { workflowVersionId: v3Id, triggerKey: trigId } },
     });
     expect(trigV3.cursor).toBeNull();
 
@@ -634,8 +634,8 @@ describe('Триггеры, анти-петля, дедуп, локальные 
       userId: LOCAL_OWNER_USER_ID,
     });
 
-    const trigRow = await prisma.trigger.findUniqueOrThrow({
-      where: { routineVersionId_triggerKey: { routineVersionId: versionId, triggerKey: trigId } },
+    const trigRow = await prisma.triggerState.findUniqueOrThrow({
+      where: { workflowVersionId_triggerKey: { workflowVersionId: versionId, triggerKey: trigId } },
     });
 
     // Первый вызов инициализирует startPageToken

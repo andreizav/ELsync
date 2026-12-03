@@ -15,6 +15,10 @@
       "RU": "Русский",
       "EN": "English",
       "SWITCH_ARIA": "Switch interface language"
+    },
+    "TENANT": {
+      "LABEL": "tenant: {{tenant}}",
+      "HINT": "Data tenant (V3: single tenant — owner)"
     }
   },
   "NAV": {
@@ -567,7 +571,17 @@
       "NODE_CARDS_V3": {
         "TITLE": "V3 node cards",
         "DESC": "TRIGGER, ACTION (MCP/API), DESTINATION with receipt, If/Merge ports"
+      },
+      "TENANT_STATUS": {
+        "TITLE": "Tenant and V3 DB schema",
+        "DESC": "Tenant owner, namespace and v3_domain_rename migration renames"
       }
+    },
+    "TENANT": {
+      "TENANT": "Tenant",
+      "NAMESPACE": "Default namespace",
+      "SCHEMA": "Tables (V2 → V3)",
+      "EMPTY": "No schema data"
     }
   },
   "EXEC_DATA": {

@@ -1,3 +1,4 @@
+import { nodeKindFromElementKind } from '@elsync/shared';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineElement } from '../elements/define-element.js';
@@ -72,7 +73,7 @@ function makeValidator() {
 
   const defs = [srcEl, noWatchSrc, manipEl, strictReceiver, anyReceiver];
   const fakePrisma = {
-    elementDefinition: {
+    nodeDefinition: {
       findUnique: async ({
         where,
       }: {
@@ -89,7 +90,7 @@ function makeValidator() {
           tenantId: where.tenantId_key_version.tenantId,
           key: found.manifest.key,
           version: found.manifest.version,
-          kind: found.manifest.kind,
+          kind: nodeKindFromElementKind(found.manifest.kind),
           origin: 'BUILTIN',
           status: 'PUBLISHED',
           name: found.manifest.name,
@@ -144,7 +145,7 @@ describe('GraphValidatorService', () => {
   const validator = makeValidator();
 
   it('принимает корректный DAG с fan-out и подставляет defaults в config', async () => {
-    const res = await validator.validate('local', {
+    const res = await validator.validate('owner', {
       schemaVersion: 1,
       nodes: [
         node(SRC_ID, 'test.source', { path: '/tmp/in' }),
@@ -167,7 +168,7 @@ describe('GraphValidatorService', () => {
 
   it('отклоняет цикл между узлами (GRAPH_CYCLE_DETECTED)', async () => {
     await expectErrorCode(
-      validator.validate('local', {
+      validator.validate('owner', {
         schemaVersion: 1,
         nodes: [
           node(SRC_ID, 'test.source', { path: '/tmp' }),
@@ -187,7 +188,7 @@ describe('GraphValidatorService', () => {
 
   it('запрещает join-узлы с >1 входом (GRAPH_JOIN_NOT_SUPPORTED)', async () => {
     await expectErrorCode(
-      validator.validate('local', {
+      validator.validate('owner', {
         schemaVersion: 1,
         nodes: [
           node(SRC_ID, 'test.source', { path: '/a' }),
@@ -206,7 +207,7 @@ describe('GraphValidatorService', () => {
 
   it('отклоняет несовместимость видов с preserveIncomingKind=true (GRAPH_KIND_MISMATCH)', async () => {
     await expectErrorCode(
-      validator.validate('local', {
+      validator.validate('owner', {
         schemaVersion: 1,
         nodes: [
           node(SRC_ID, 'test.source', { path: '/a' }),
@@ -221,7 +222,7 @@ describe('GraphValidatorService', () => {
 
   it('проверяет config узла (GRAPH_NODE_CONFIG_INVALID) и supportsWatch триггера (GRAPH_TRIGGER_INVALID)', async () => {
     await expectErrorCode(
-      validator.validate('local', {
+      validator.validate('owner', {
         schemaVersion: 1,
         nodes: [node(SRC_ID, 'test.source', {})],
         edges: [],
@@ -231,7 +232,7 @@ describe('GraphValidatorService', () => {
     );
 
     await expectErrorCode(
-      validator.validate('local', {
+      validator.validate('owner', {
         schemaVersion: 1,
         nodes: [node(SRC_ID, 'test.manual.source', {})],
         edges: [],
@@ -241,11 +242,31 @@ describe('GraphValidatorService', () => {
       }),
       'GRAPH_TRIGGER_INVALID',
     );
+
+    // V3-05: не больше одного триггера на узел-источник (уникальность trigger_states.node_key).
+    await expectErrorCode(
+      validator.validate('owner', {
+        schemaVersion: 1,
+        nodes: [node(SRC_ID, 'test.source', { path: '/tmp' })],
+        edges: [],
+        triggers: [
+          { id: TRIG_ID, type: 'MANUAL', enabled: true, sourceNodeId: SRC_ID, config: {} },
+          {
+            id: '01937a5e-0021-7000-8000-000000000021',
+            type: 'FILE_WATCH',
+            enabled: true,
+            sourceNodeId: SRC_ID,
+            config: {},
+          },
+        ],
+      }),
+      'GRAPH_TRIGGER_INVALID',
+    );
   });
 
   it('в режиме draft разрешает пустую конфигурацию и несвязанный узел, сохраняя проверку циклов и совместимости', async () => {
     const res = await validator.validate(
-      'local',
+      'owner',
       {
         schemaVersion: 1,
         nodes: [node(SRC_ID, 'test.source', {}), node(MANIP_ID, 'test.manip', {})],
@@ -258,7 +279,7 @@ describe('GraphValidatorService', () => {
 
     await expectErrorCode(
       validator.validate(
-        'local',
+        'owner',
         {
           schemaVersion: 1,
           nodes: [node(SRC_ID, 'test.source', {}), node(DST1_ID, 'test.image.receiver', {})],
