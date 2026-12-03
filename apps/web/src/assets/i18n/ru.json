@@ -105,6 +105,7 @@
     "INSPECTOR_VERSION": "Версия",
     "INSPECTOR_STATUS": "Статус",
     "INSPECTOR_CONTEXT_MODE": "Контекст",
+    "INSPECTOR_ACTIVATION": "Активация",
     "INSPECTOR_CONFIG": "Конфигурация",
     "READONLY_NOTICE": "Опубликованный сценарий открыт только для чтения.",
     "RUN_CANCEL": "Остановить",
@@ -617,6 +618,10 @@
       "FLOW_BRANCH_MERGE": {
         "TITLE": "If / Merge: ветвление и слияние",
         "DESC": "Узел If с портами «Да/Нет», Merge с двумя входами, живые бейджи items по портам"
+      },
+      "GRAPH_TRIGGERS_WEBHOOK": {
+        "TITLE": "Триггеры графа и вебхук",
+        "DESC": "Webhook (URL + curl + токен), Cron, /команда чата и заглушки Baileys/Teleproto"
       }
     },
     "WORKTREE_V3": {
@@ -786,5 +791,24 @@
     "DEGRADED": "нет воркеров",
     "HINT": "Queue Mode: main ставит запуски, воркеры их исполняют",
     "ARIA": "Роль ядра {{role}}, живых воркеров {{alive}}, в работе {{busy}}, статус {{status}}"
+  },
+  "WEBHOOK": {
+    "TITLE": "Вебхук-триггер",
+    "LIVE": "Опубликован",
+    "DRAFT_HINT": "Черновик (не активен)",
+    "TOKEN_SET": "Токен задан",
+    "TOKEN_NONE": "Токен не выдан",
+    "RESPOND": {
+      "immediately": "Ответ 202 сразу",
+      "on_finish": "Ответ 200 по завершении (≤ 30 с)"
+    },
+    "COPY_CURL": "Скопировать curl",
+    "COPIED": "Скопировано в буфер",
+    "COPY_FAILED": "Не удалось скопировать",
+    "ISSUE_TOKEN": "Выпустить токен",
+    "ROTATE_TOKEN": "Перевыпустить токен",
+    "TOKEN_ONCE": "Токен показан один раз — сохраните его сейчас:",
+    "EMPTY": "Сохраните сценарий, чтобы увидеть адрес вебхука",
+    "EVENT_STUB_NOTICE": "Событийный триггер-контракт (Фаза 2): подключение коннекторов мессенджеров появится после Фазы 3."
   }
 }

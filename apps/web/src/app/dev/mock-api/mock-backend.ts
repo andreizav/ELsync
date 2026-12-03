@@ -17,7 +17,7 @@ import type {
   UserInputRequest,
   WorkflowRunProgress,
 } from '@elsync/shared';
-import { workflowRunFromRunView } from '@elsync/shared';
+import { webhookUrl, workflowRunFromRunView } from '@elsync/shared';
 import { API_PREFIX } from '@elsync/shared/constants';
 import { NEVER, Observable, mergeMap, of, throwError, timer } from 'rxjs';
 import type { RealtimeSocketLike } from '../../core/realtime.service';
@@ -374,6 +374,46 @@ export class MockBackend {
         populated: () => ({ ...WORKFLOW_DETAIL.workflow, status: 'ARCHIVED' }),
       },
       {
+        method: 'GET',
+        pattern: /^\/workflows\/([^/]+)\/triggers\/([^/]+)\/webhook$/,
+        populated: (m) => ({
+          workflowId: m[1] ?? workflowId,
+          nodeId: m[2] ?? '01937a5e-0001-7000-8000-000000000001',
+          namespace: 'default',
+          path: 'orders/new',
+          method: 'POST',
+          url: webhookUrl('http://127.0.0.1:3000', 'default', 'orders/new'),
+          hasToken: false,
+          respond: 'immediately',
+          hmac: false,
+          published: true,
+        }),
+      },
+      {
+        method: 'POST',
+        pattern: /^\/workflows\/([^/]+)\/triggers\/([^/]+)\/webhook\/token$/,
+        populated: (m) => {
+          const nid = m[2] ?? '01937a5e-0001-7000-8000-000000000001';
+          return {
+            nodeId: nid,
+            token: `whsec_mock_${++this.seq}_0123456789abcdef0123456789abcdef`,
+            issuedAt: new Date().toISOString(),
+            info: {
+              workflowId: m[1] ?? workflowId,
+              nodeId: nid,
+              namespace: 'default',
+              path: 'orders/new',
+              method: 'POST',
+              url: webhookUrl('http://127.0.0.1:3000', 'default', 'orders/new'),
+              hasToken: true,
+              respond: 'immediately',
+              hmac: false,
+              published: true,
+            },
+          };
+        },
+      },
+      {
         method: 'POST',
         pattern: /^\/workflows\/([^/]+)\/runs$/,
         populated: (m) => workflowRunFromRunView(this.startRun(m[1] ?? workflowId), null),
@@ -593,8 +633,12 @@ export class MockBackend {
 
   private postChat(threadId: string, text: string): Json {
     const now = new Date().toISOString();
+    const trimmed = text.trim();
+    // V3-15: /команда в пульте → карточка запуска в ленте.
+    const slashCmd = /^\/[a-z][a-z0-9-]*/i.exec(trimmed)?.[0];
     // V3-10: «покажи сценарий Ч/б фото» → карточка сценария в ленте пульта.
-    const showWorkflow = /(покажи|show).*(сценари|workflow)/i.test(text);
+    const showWorkflow = !slashCmd && /(покажи|show).*(сценари|workflow)/i.test(text);
+    const cmdRun = slashCmd ? this.startRun(WORKFLOW_ID) : null;
     const message: ChatMessage = {
       id: mockId(++this.seq),
       tenantId: TENANT,
@@ -609,9 +653,12 @@ export class MockBackend {
       tenantId: TENANT,
       threadId,
       role: 'assistant',
-      content: showWorkflow
-        ? `Сценарий «${WORKFLOW_DETAIL.workflow.name}» — карточка ниже: запуск, вкл/выкл, клон и граф.`
-        : `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
+      content: cmdRun
+        ? `Запущено по команде ${slashCmd}: «${WORKFLOW_DETAIL.workflow.name}»`
+        : showWorkflow
+          ? `Сценарий «${WORKFLOW_DETAIL.workflow.name}» — карточка ниже: запуск, вкл/выкл, клон и граф.`
+          : `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
+      ...(cmdRun && { cards: [{ type: 'run' as const, workflowRunId: cmdRun.id }] }),
       ...(showWorkflow && { cards: [{ type: 'workflow' as const, workflowId: WORKFLOW_ID }] }),
       status: 'COMPLETED',
       modelUsed: 'mock-model',

@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Injectable } from '@nestjs/common';
 import {
   ChatTargetSchema,
   DraftPromptSchema,
+  type ChatCard,
   type ChatMessage,
   type ChatTarget,
   type ChatThread,
@@ -25,6 +27,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { MemoryService } from '../memory/memory.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { wrapExternalData } from '../security/external-data.js';
+import { EventRunService } from '../triggers/event-run.service.js';
 import { LlmGatewayService } from '../usage/llm-gateway.service.js';
 import { toChatMessageDto, toChatThreadDto } from './chat-mapper.js';
 
@@ -72,6 +75,7 @@ export class ChatService {
     private readonly agentJobsQueue: AgentJobsQueueService,
     private readonly cliAgents: CliAgentsService,
     private readonly cliRunner: CliAgentRunner,
+    private readonly events: EventRunService,
   ) {}
 
   async listThreads(tenantId: string): Promise<ChatThread[]> {
@@ -209,6 +213,9 @@ export class ChatService {
   ): Promise<PostChatMessageResponse> {
     const thread = await this.getThread(tenantId, threadId);
     this.assertModeAndTarget(thread.mode, thread.target);
+
+    const commandReply = await this.tryChatCommand(tenantId, thread.id, body, actor);
+    if (commandReply) return commandReply;
 
     if (thread.mode === 'FILE_WRITE') {
       return this.postFileWriteMessage(tenantId, thread, body, actor);
@@ -530,6 +537,80 @@ export class ChatService {
     return { message, reply };
   }
 
+  /**
+   * V3-15: `/команда аргументы` запускает опубликованные сценарии с `chat.command.trigger`
+   * этой команды (item `{ command, args, threadId }`), ответ — карточка `{ type: 'run' }`.
+   * Команда без сценария — обычное сообщение чата.
+   */
+  private async tryChatCommand(
+    tenantId: string,
+    threadId: string,
+    body: PostChatMessageRequest,
+    actor: AuditActor,
+  ): Promise<PostChatMessageResponse | null> {
+    const parsed = parseChatCommand(body.text);
+    if (!parsed) return null;
+    const candidates = await this.prisma.triggerState.findMany({
+      where: {
+        tenantId,
+        type: 'CHAT_COMMAND',
+        enabled: true,
+        config: { path: ['command'], equals: parsed.command },
+        workflow: { status: 'PUBLISHED', enabled: true },
+      },
+      include: { workflow: { select: { name: true, publishedVersionId: true } } },
+      orderBy: { workflowId: 'asc' },
+    });
+    const triggers = candidates.filter(
+      (t) => t.workflowVersionId === t.workflow.publishedVersionId,
+    );
+    if (triggers.length === 0) return null;
+
+    const userMsgRow = await this.prisma.chatMessage.create({
+      data: { tenantId, threadId, role: 'user', content: body.text },
+    });
+    const contentSha256 = createHash('sha256').update(body.text).digest('hex');
+    const cards: ChatCard[] = [];
+    const names: string[] = [];
+    for (const trigger of triggers) {
+      const result = await this.events.start({
+        tenantId,
+        workflowId: trigger.workflowId,
+        triggerStateId: trigger.id,
+        triggerType: 'chat_command',
+        items: [
+          {
+            json: { command: parsed.command, args: parsed.args, threadId },
+            itemKey: `chat:${userMsgRow.id}`,
+            label: parsed.command,
+          },
+        ],
+        dedup: { externalId: userMsgRow.id, contentSha256 },
+        ...(actor.userId !== undefined && { userId: actor.userId }),
+      });
+      if (result.workflowRunId !== null) {
+        cards.push({ type: 'run', workflowRunId: result.workflowRunId });
+        names.push(trigger.workflow.name);
+      }
+    }
+    const assistantMsgRow = await this.prisma.chatMessage.create({
+      data: {
+        tenantId,
+        threadId,
+        role: 'assistant',
+        content: `Запущено по команде ${parsed.command}: ${names.map((n) => `«${n}»`).join(', ')}`,
+        cards: cards as unknown as Prisma.InputJsonValue,
+      },
+    });
+    await this.prisma.chatThread.update({
+      where: { id: threadId },
+      data: { updatedAt: new Date() },
+    });
+    const reply = toChatMessageDto(assistantMsgRow);
+    this.realtime.publish(tenantId, 'chat.message', reply, { chatId: threadId });
+    return { message: toChatMessageDto(userMsgRow), reply };
+  }
+
   private assertModeAndTarget(mode: 'CHAT_ONLY' | 'FILE_WRITE', target: ChatTarget): void {
     if (mode === 'FILE_WRITE' && target.type !== 'cli') {
       throw new ElsyncError(
@@ -671,4 +752,11 @@ function tryJson(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** `/команда аргументы` → `{ command, args }` (формат команды — как у `activation.command`). */
+export function parseChatCommand(text: string): { command: string; args: string } | null {
+  const match = /^(\/[a-z0-9][a-z0-9_-]{0,31})(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!match?.[1]) return null;
+  return { command: match[1], args: (match[2] ?? '').trim() };
 }

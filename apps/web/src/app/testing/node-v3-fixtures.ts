@@ -2,10 +2,12 @@ import {
   DeliveryReceiptSchema,
   NodeCatalogItemSchema,
   TriggerActivationSchema,
+  webhookUrl,
   type DeliveryReceipt,
   type NodeCatalogItem,
   type NodeManifestInput,
   type TriggerActivation,
+  type WebhookTriggerInfo,
 } from '@elsync/shared';
 
 /** Карточки V3-узлов для `/lab` (V3-04): все виды, exposure, порты If/Merge, квитанции доставки. */
@@ -188,3 +190,112 @@ export const NODE_CARDS: NodeCardFixture[] = [
     },
   ),
 ];
+
+/** V3-15: триггеры графа для `/lab` (вебхук, расписание, чат-команда, заглушки мессенджеров). */
+export const TRIGGER_V3_CARDS: NodeCardFixture[] = [
+  card(
+    {
+      ...base,
+      key: 'webhook.http.trigger',
+      kind: 'TRIGGER',
+      name: { ru: 'Вебхук (HTTP)', en: 'Webhook (HTTP)' },
+      description: {
+        ru: 'Запуск сценария по POST/GET /webhooks/:namespace/:path',
+        en: 'Starts the workflow on POST/GET /webhooks/:namespace/:path',
+      },
+      inputPorts: [],
+      outputPorts: [MAIN],
+      inputKinds: [],
+      outputKinds: ['json'],
+      activationModes: ['webhook'],
+    },
+    { activation: { mode: 'webhook', method: 'POST', path: 'orders/new' } },
+  ),
+  card(
+    {
+      ...base,
+      key: 'schedule.cron.trigger',
+      kind: 'TRIGGER',
+      name: { ru: 'Расписание (cron)', en: 'Schedule (cron)' },
+      description: {
+        ru: 'BullMQ repeatable по cron-выражению',
+        en: 'BullMQ repeatable by cron expression',
+      },
+      inputPorts: [],
+      outputPorts: [MAIN],
+      inputKinds: [],
+      outputKinds: ['json'],
+      activationModes: ['manual', 'schedule'],
+    },
+    { activation: { mode: 'schedule', cron: '0 9 * * *', tz: 'Europe/Kiev' } },
+  ),
+  card(
+    {
+      ...base,
+      key: 'chat.command.trigger',
+      kind: 'TRIGGER',
+      name: { ru: 'Команда чата', en: 'Chat command' },
+      description: {
+        ru: 'Запуск по /cmd args из ленты пульта',
+        en: 'Starts on /cmd args from the command feed',
+      },
+      inputPorts: [],
+      outputPorts: [MAIN],
+      inputKinds: [],
+      outputKinds: ['json'],
+      activationModes: ['chat_command'],
+    },
+    { activation: { mode: 'chat_command', command: '/photos-bw' } },
+  ),
+  card(
+    {
+      version: '0.1.0',
+      configSchema: { type: 'object' },
+      key: 'whatsapp.baileys.trigger',
+      kind: 'TRIGGER',
+      name: { ru: 'WhatsApp (Baileys)', en: 'WhatsApp (Baileys)' },
+      description: {
+        ru: 'Событийный контракт (подключается в Фазе 3)',
+        en: 'Event trigger contract (connected in Phase 3)',
+      },
+      inputPorts: [],
+      outputPorts: [MAIN],
+      inputKinds: [],
+      outputKinds: ['json', 'text'],
+      activationModes: ['event'],
+    },
+    { activation: { mode: 'event', channel: 'whatsapp' }, status: 'DEMO' },
+  ),
+  card(
+    {
+      version: '0.1.0',
+      configSchema: { type: 'object' },
+      key: 'telegram.teleproto.trigger',
+      kind: 'TRIGGER',
+      name: { ru: 'Telegram (teleproto)', en: 'Telegram (teleproto)' },
+      description: {
+        ru: 'Событийный контракт (подключается в Фазе 3)',
+        en: 'Event trigger contract (connected in Phase 3)',
+      },
+      inputPorts: [],
+      outputPorts: [MAIN],
+      inputKinds: [],
+      outputKinds: ['json', 'text'],
+      activationModes: ['event'],
+    },
+    { activation: { mode: 'event', channel: 'telegram' }, status: 'DEMO' },
+  ),
+];
+
+export const MOCK_WEBHOOK_INFO: WebhookTriggerInfo = {
+  workflowId: '0b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b',
+  nodeId: '01937a5e-0001-7000-8000-000000000001',
+  namespace: 'default',
+  path: 'orders/new',
+  method: 'POST',
+  url: webhookUrl('http://127.0.0.1:3000', 'default', 'orders/new'),
+  hasToken: true,
+  respond: 'immediately',
+  hmac: false,
+  published: true,
+};

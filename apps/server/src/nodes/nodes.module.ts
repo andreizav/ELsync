@@ -14,6 +14,11 @@ import { ActionsController, ElementsController, NodesController } from './nodes.
 import { NodeInvoker, LLM_GATEWAY } from './node-invoker.service.js';
 import { NodeRegistry } from './node-registry.service.js';
 import { NodeStateService } from './node-state.service.js';
+import { createChatCommandTriggerHandler } from './triggers/chat.command.trigger/handler.js';
+import { createScheduleCronTriggerHandler } from './triggers/schedule.cron.trigger/handler.js';
+import { createTelegramTeleprotoTriggerHandler } from './triggers/telegram.teleproto.trigger/handler.js';
+import { createWebhookHttpTriggerHandler } from './triggers/webhook.http.trigger/handler.js';
+import { createEventStubTriggerHandler } from './triggers/whatsapp.baileys.trigger/handler.js';
 import { createFlowIfHandler } from './actions/flow.if.action/handler.js';
 import { createFlowMergeHandler } from './actions/flow.merge.action/handler.js';
 import { createImageGrayscaleHandler } from './actions/image.grayscale.action/handler.js';
@@ -72,6 +77,19 @@ export class NodesModule implements OnModuleInit {
       createGdriveFolderReceiverHandler(this.googleDrive),
     );
     this.registry.registerHandler('image.grayscale.action', createImageGrayscaleHandler());
+    this.registry.registerHandler('webhook.http.trigger', createWebhookHttpTriggerHandler());
+    this.registry.registerHandler('schedule.cron.trigger', createScheduleCronTriggerHandler());
+    this.registry.registerHandler('chat.command.trigger', createChatCommandTriggerHandler());
+    this.registry.registerHandler(
+      'whatsapp.baileys.trigger',
+      createEventStubTriggerHandler(),
+      '0.1.0',
+    );
+    this.registry.registerHandler(
+      'telegram.teleproto.trigger',
+      createTelegramTeleprotoTriggerHandler(),
+      '0.1.0',
+    );
     this.registry.registerHandler('flow.if.action', createFlowIfHandler());
     this.registry.registerHandler('flow.merge.action', createFlowMergeHandler());
     this.registry.registerHandler('llm.transform.action', createLlmTransformHandler());

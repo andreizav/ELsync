@@ -17,8 +17,13 @@ describe('BUILTIN_ELEMENTS', () => {
   it('содержит ровно встроенные элементы §10.7', () => {
     expect(BUILTIN_ELEMENTS.map((e) => e.manifest.key).sort()).toEqual(
       [
+        'chat.command.trigger',
         'flow.if.action',
         'flow.merge.action',
+        'schedule.cron.trigger',
+        'telegram.teleproto.trigger',
+        'webhook.http.trigger',
+        'whatsapp.baileys.trigger',
         'gdrive.folder.destination',
         'gdrive.folder.trigger',
         'image.grayscale.action',
