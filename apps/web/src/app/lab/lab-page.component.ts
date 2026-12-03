@@ -67,7 +67,7 @@ import {
   WORKFLOW_GRAPH,
   WORKFLOW_ID,
 } from '../testing/fixtures';
-import { MOCK_CHAT_THREADS, MOCK_USER_INPUT } from '../testing/mock-fixtures';
+import { MOCK_CHAT_THREADS, MOCK_STREAM_THREAD, MOCK_USER_INPUT } from '../testing/mock-fixtures';
 import {
   LAB_SECTIONS,
   LAB_STATES,
@@ -353,6 +353,14 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                   @case ('chat-panel') {
                     <div class="h-[28rem] max-w-md border border-[var(--el-border)]">
                       <els-chat-panel [thread]="filled(s) ? chatThread : null" />
+                    </div>
+                  }
+                  @case ('chat-streaming') {
+                    <div
+                      class="h-[40rem] max-w-md border border-[var(--el-border)]"
+                      data-testid="lab-chat-streaming"
+                    >
+                      <els-chat-panel variant="phone" [thread]="filled(s) ? streamThread : null" />
                     </div>
                   }
                   @case ('phone-console') {
@@ -693,6 +701,7 @@ export class LabPageComponent implements OnDestroy {
   readonly folders = FOLDER_TREE;
   readonly configSchema = CONFIG_SCHEMA;
   readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
+  readonly streamThread = MOCK_STREAM_THREAD;
   readonly userInput = MOCK_USER_INPUT;
   readonly executionItems = EXECUTION_ITEMS;
   /** V3-14: If → две ветки → Merge, порты из манифестов `flow.*.action`. */

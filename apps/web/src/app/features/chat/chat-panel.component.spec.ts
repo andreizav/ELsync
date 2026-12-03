@@ -1,8 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import type { AiProvider, ChatMessage, ChatThread, CliAgentView } from '@elsync/shared';
+import { RealtimeService } from '../../core/realtime.service';
 import { DialogsService } from '../../dialogs/dialogs.service';
 import { FOLDER_ID } from '../../testing/fixtures';
-import { provideWebTest } from '../../testing/test-providers';
+import { FakeSocket, provideWebTest } from '../../testing/test-providers';
 import { ChatPanelComponent } from './chat-panel.component';
 
 const PROVIDER_ID = '01937a5e-00aa-7000-8000-0000000000aa';
@@ -192,5 +193,138 @@ describe('ChatPanelComponent (§14.8)', () => {
     expect(dialogs.openAddNode).toHaveBeenCalledWith(
       expect.objectContaining({ promptText: 'Возьми фото из папки Drive и сохрани ч/б копии' }),
     );
+  });
+
+  it('V3-18: ответ QUEUED печатается потоком дельт, финальный chat.message заменяет реплику', async () => {
+    const socket = new FakeSocket();
+    const user: ChatMessage = {
+      id: '01937a5e-00e1-7000-8000-0000000000e1',
+      tenantId: 'owner',
+      threadId: THREAD_ID,
+      role: 'user',
+      content: 'Привет',
+      status: 'COMPLETED',
+      createdAt: TS,
+    };
+    const queued: ChatMessage = {
+      id: '01937a5e-00e2-7000-8000-0000000000e2',
+      tenantId: 'owner',
+      threadId: THREAD_ID,
+      role: 'assistant',
+      content: '',
+      status: 'QUEUED',
+      modelUsed: 'model-from-list',
+      createdAt: TS,
+    };
+    await TestBed.configureTestingModule({
+      imports: [ChatPanelComponent],
+      providers: [
+        ...provideWebTest({
+          socket,
+          api: {
+            listProviders: () => Promise.resolve([provider]),
+            listProviderModels: () => Promise.resolve([{ id: 'model-from-list' }]),
+            listCliAgents: () => Promise.resolve([]),
+            listChatMessages: () => Promise.resolve([]),
+            postChatMessage: () => Promise.resolve({ message: user, reply: queued }),
+          },
+        }),
+        { provide: DialogsService, useValue: dialogs },
+      ],
+    }).compileComponents();
+    TestBed.inject(RealtimeService).connect();
+    const fixture = TestBed.createComponent(ChatPanelComponent);
+    fixture.componentRef.setInput('thread', thread);
+    const root = fixture.nativeElement as HTMLElement;
+    const panel = fixture.componentInstance;
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(panel.selectedTarget()).not.toBeNull();
+    });
+
+    // Дельта может обогнать ответ на POST — она не теряется.
+    const delta = (seq: number, text: string) =>
+      socket.serverEmit('chat.stream.delta', {
+        type: 'chat.stream.delta',
+        ts: TS,
+        tenantId: 'owner',
+        data: { messageId: queued.id, seq, delta: text },
+      });
+    delta(0, 'Сей');
+    panel.draftText.set('Привет');
+    await panel.submitMessage();
+    delta(1, 'час ');
+    delta(1, 'дубль ');
+    delta(2, 'отвечу.');
+    // Конверты разбираются асинхронно (`handleIncoming`).
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(root.querySelector('[data-testid="chat-streaming"]')?.textContent).toContain(
+        'Сейчас отвечу.',
+      );
+    });
+    const streaming = root.querySelector('[data-testid="chat-streaming"]');
+    expect(streaming?.textContent).not.toContain('дубль');
+    expect(panel.replying()).toBe(true);
+    panel.draftText.set('ещё');
+    await fixture.whenStable();
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')?.disabled).toBe(true);
+
+    socket.serverEmit('chat.message', {
+      type: 'chat.message',
+      ts: TS,
+      tenantId: 'owner',
+      data: { ...queued, status: 'COMPLETED', content: 'Сейчас отвечу.', outputTokens: 4 },
+    });
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(root.querySelector('[data-testid="chat-streaming"]')).toBeNull();
+    });
+    const bubbles = root.querySelectorAll('[data-testid="chat-message"]');
+    expect(bubbles).toHaveLength(2);
+    expect(bubbles[1]?.getAttribute('data-status')).toBe('COMPLETED');
+    expect(bubbles[1]?.textContent).toContain('Сейчас отвечу.');
+    expect(bubbles[1]?.querySelector('[data-testid="msg-model-used"]')?.textContent).toContain(
+      'model-from-list',
+    );
+    expect(panel.replying()).toBe(false);
+    expect(panel.streams()).toEqual({});
+  });
+
+  it('V3-18: FAILED-реплика показывается как ошибка ответа', async () => {
+    const socket = new FakeSocket();
+    const failed: ChatMessage = {
+      id: '01937a5e-00e3-7000-8000-0000000000e3',
+      tenantId: 'owner',
+      threadId: THREAD_ID,
+      role: 'assistant',
+      content: 'Бюджет токенов исчерпан (TOKEN_BUDGET_EXCEEDED)',
+      status: 'FAILED',
+      createdAt: TS,
+    };
+    await TestBed.configureTestingModule({
+      imports: [ChatPanelComponent],
+      providers: [
+        ...provideWebTest({
+          socket,
+          api: {
+            listProviders: () => Promise.resolve([provider]),
+            listProviderModels: () => Promise.resolve([{ id: 'model-from-list' }]),
+            listChatMessages: () => Promise.resolve([failed]),
+          },
+        }),
+        { provide: DialogsService, useValue: dialogs },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ChatPanelComponent);
+    fixture.componentRef.setInput('thread', thread);
+    const root = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(root.querySelector('[data-status="FAILED"]')).not.toBeNull();
+    });
+    const bubble = root.querySelector('[data-status="FAILED"]');
+    expect(bubble?.querySelector('[role="alert"]')?.textContent).toContain('Ответ не получен');
+    expect(bubble?.textContent).toContain('TOKEN_BUDGET_EXCEEDED');
   });
 });

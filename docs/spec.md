@@ -666,7 +666,7 @@ Angular 22 Standalone + Signals (`signal`, `computed`, `linkedSignal`, `input()`
 └──────┴────────────────────────────────────────────────────────────┴───────────────────────────┘
 ```
 - **Статусная полоса:** здоровье ядра и воркеров (`core.status`), устройства, открытые алерты (клик → карточки в ленте), индикатор `TokenBudget`, селектор контекста `PROJECT / WORKFLOW / NODE`, горячий переключатель модели/провайдера (история треда едина, у реплик бейдж `modelUsed`).
-- **Лента:** DB-First отправка (INSERT QUEUED → `chat_realtime` → `chat.stream.delta` в RAM → один UPDATE), 🎙 (`/stt`), 📎 (артефакт → OCR/STT по типу).
+- **Лента:** DB-First отправка (INSERT QUEUED → `chat_realtime` → `chat.stream.delta` в RAM → один UPDATE), 🎙 (`/stt`), 📎 (артефакт → OCR/STT по типу). Реализовано в V3-18: `POST` возвращает реплику `QUEUED`, один ответ на тред за раз (409 `CHAT_THREAD_BUSY`); окно — 6–9 последних завершённых реплик, более ранние покрыты `rollingSummary` (шаг 4, профиль `subagent_tier1`).
 - **Mobile (≤ 640 px):** навигатор — нижняя панель, split-view — полноэкранный лист поверх ленты.
 
 ### 16.3 Карточки ленты (`ChatCard`)

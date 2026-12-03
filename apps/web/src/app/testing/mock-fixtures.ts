@@ -285,7 +285,13 @@ export const MOCK_LOCAL_DISCOVERY: LocalProviderDiscovery[] = [
 ];
 
 export const MOCK_MODEL_PROFILES: ModelProfile[] = (
-  ['routine_build', 'element_runtime', 'alert_resolver', 'stt_postprocess'] as const
+  [
+    'routine_build',
+    'element_runtime',
+    'alert_resolver',
+    'stt_postprocess',
+    'subagent_tier1',
+  ] as const
 ).map((purpose, i) =>
   ModelProfileSchema.parse({
     purpose,
@@ -507,6 +513,73 @@ export const MOCK_CHAT_MESSAGES: ChatMessage[] = [
     inputTokens: 1840,
     outputTokens: 96,
     createdAt: '2026-12-01T09:10:04.000Z',
+  }),
+];
+
+/** V3-18: тред с потоковым ответом, сменой модели и FAILED-репликой (секция `/lab` chat-streaming). */
+export const MOCK_STREAM_THREAD_ID = '01937a5e-00c2-7000-8000-0000000000c2';
+export const MOCK_STREAM_REPLY_ID = '01937a5e-0f18-7000-8000-00000000f018';
+/** Часть ответа, уже «напечатанная» воркером (дельта `chat.stream.delta`, только RAM). */
+export const MOCK_STREAM_PARTIAL =
+  'Сейчас внимания требуют две вещи: алерт Drive 403 у «Ч/б фото» (аккаунт google:me) и ';
+
+export const MOCK_STREAM_THREAD: ChatThread = ChatThreadSchema.parse({
+  id: MOCK_STREAM_THREAD_ID,
+  tenantId: TENANT,
+  title: 'Сводка дня',
+  mode: 'CHAT_ONLY',
+  target: { type: 'provider', providerId: PROVIDER_ANTHROPIC, modelId: 'claude-haiku-5-5' },
+  scopeType: 'PROJECT',
+  rollingSummary: 'Владелец разбирает утренние запуски; бюджет daily почти исчерпан.',
+  createdAt: '2026-12-01T09:20:00.000Z',
+  updatedAt: '2026-12-01T09:24:00.000Z',
+});
+
+const streamMsg = (
+  n: number,
+  role: 'user' | 'assistant',
+  content: string,
+  extra: Record<string, unknown> = {},
+): ChatMessage =>
+  ChatMessageSchema.parse({
+    id: `01937a5e-0f1${n.toString(16)}-7000-8000-00000000f01${n.toString(16)}`,
+    tenantId: TENANT,
+    threadId: MOCK_STREAM_THREAD_ID,
+    role,
+    content,
+    status: 'COMPLETED',
+    createdAt: `2026-12-01T09:2${Math.floor(n / 2)}:0${n % 2}.000Z`,
+    ...extra,
+  });
+
+export const MOCK_STREAM_MESSAGES: ChatMessage[] = [
+  streamMsg(1, 'user', 'Сколько запусков было сегодня?'),
+  streamMsg(2, 'assistant', 'Сегодня 3 запуска «Ч/б фото»: 2 успешно, 1 ждёт решения по алерту.', {
+    modelUsed: 'claude-sonnet-5-5',
+    inputTokens: 1520,
+    outputTokens: 31,
+  }),
+  streamMsg(3, 'user', 'Переключаюсь на локальную модель. Что с устройствами?'),
+  streamMsg(4, 'assistant', 'Оба устройства онлайн: server и phone-console.', {
+    modelUsed: 'qwen3-coder-30b',
+    inputTokens: 1610,
+    outputTokens: 14,
+  }),
+  streamMsg(5, 'user', 'Сделай подробный отчёт за месяц'),
+  streamMsg(6, 'assistant', 'Бюджет токенов «daily» исчерпан (TOKEN_BUDGET_EXCEEDED)', {
+    status: 'FAILED',
+    modelUsed: 'claude-opus-5-5',
+  }),
+  streamMsg(7, 'user', 'Тогда коротко: что сейчас требует внимания?'),
+  ChatMessageSchema.parse({
+    id: MOCK_STREAM_REPLY_ID,
+    tenantId: TENANT,
+    threadId: MOCK_STREAM_THREAD_ID,
+    role: 'assistant',
+    content: '',
+    status: 'QUEUED',
+    modelUsed: 'claude-haiku-5-5',
+    createdAt: '2026-12-01T09:24:00.000Z',
   }),
 ];
 

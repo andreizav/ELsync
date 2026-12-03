@@ -5,12 +5,14 @@ import { RealtimeModule } from '../realtime/realtime.module.js';
 import { TriggersModule } from '../triggers/triggers.module.js';
 import { UsageModule } from '../usage/usage.module.js';
 import { ChatController } from './chat.controller.js';
+import { ChatEngineService } from './chat-engine.service.js';
+import { ChatRealtimeQueueService } from './chat-realtime-queue.service.js';
 import { ChatService } from './chat.service.js';
 
 @Module({
   imports: [UsageModule, MemoryModule, RealtimeModule, AgentsModule, TriggersModule],
   controllers: [ChatController],
-  providers: [ChatService],
+  providers: [ChatService, ChatEngineService, ChatRealtimeQueueService],
   exports: [ChatService],
 })
 export class ChatModule {}

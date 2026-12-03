@@ -881,7 +881,7 @@ model AiProvider {
 model ModelProfile {
   id        String @id @default(uuid())
   tenantId  String @map("tenant_id")
-  /// 'routine_build' | 'element_runtime' | 'alert_resolver' | 'stt_postprocess'
+  /// 'routine_build' | 'element_runtime' | 'alert_resolver' | 'stt_postprocess' | 'subagent_tier1'
   purpose   String
   /// { providerId, modelId, effort? } | null
   primary   Json

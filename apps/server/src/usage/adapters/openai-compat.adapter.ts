@@ -8,30 +8,19 @@ import {
   type AdapterCompleteParams,
   type AdapterCompleteResult,
 } from './llm-adapter.js';
+import {
+  LLM_STREAM_TIMEOUT_MS,
+  parseStreamJson,
+  readSseEvents,
+  type LlmDeltaSink,
+} from './llm-stream.js';
 
 /** OpenAI-совместимый `/v1/chat/completions` (LAN-серверы, прокси). */
 export class OpenAiCompatAdapter {
   constructor(private readonly fetchImpl: HttpFetchLike) {}
 
   async complete(params: AdapterCompleteParams): Promise<AdapterCompleteResult> {
-    const base = requireProviderBaseUrl(params.baseUrl, 'OPENAI_COMPAT');
-    const res = await llmFetch(this.fetchImpl, `${base}/v1/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(params.apiKey && { authorization: `Bearer ${params.apiKey}` }),
-      },
-      body: JSON.stringify({
-        model: params.modelId,
-        messages: params.messages,
-        ...(params.schema && {
-          response_format: {
-            type: 'json_schema',
-            json_schema: { name: 'output', schema: params.schema, strict: true },
-          },
-        }),
-      }),
-    });
+    const res = await this.post(params, {});
     await assertAdapterHttpResponse(res);
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string; refusal?: string } }>;
@@ -53,5 +42,78 @@ export class OpenAiCompatAdapter {
         cacheWriteTokens: 0,
       },
     };
+  }
+
+  /**
+   * V3-18: SSE `stream: true` + `stream_options.include_usage` — дельты `choices[0].delta.content`,
+   * usage приходит последним чанком.
+   */
+  async completeStream(
+    params: AdapterCompleteParams,
+    onDelta: LlmDeltaSink,
+  ): Promise<AdapterCompleteResult> {
+    const res = await this.post(
+      params,
+      { stream: true, stream_options: { include_usage: true } },
+      LLM_STREAM_TIMEOUT_MS,
+    );
+    await assertAdapterHttpResponse(res);
+    let text = '';
+    let inputTokens = 0;
+    let outputTokens = 0;
+    for await (const evt of readSseEvents(res, 'OPENAI_COMPAT')) {
+      if (evt.data === '[DONE]') break;
+      const chunk = parseStreamJson(evt.data, 'OPENAI_COMPAT') as {
+        choices?: Array<{ delta?: { content?: string | null; refusal?: string | null } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+      };
+      const delta = chunk.choices?.[0]?.delta;
+      if (delta?.refusal) throw new FallbackableLlmError('LLM_REFUSAL', delta.refusal);
+      if (delta?.content) {
+        text += delta.content;
+        onDelta(delta.content);
+      }
+      if (chunk.usage) {
+        inputTokens = chunk.usage.prompt_tokens ?? inputTokens;
+        outputTokens = chunk.usage.completion_tokens ?? outputTokens;
+      }
+    }
+    const data = structuredData(text, params.schema);
+    return {
+      text,
+      ...(data !== undefined && { data }),
+      usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    };
+  }
+
+  private post(
+    params: AdapterCompleteParams,
+    extra: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<Response> {
+    const base = requireProviderBaseUrl(params.baseUrl, 'OPENAI_COMPAT');
+    return llmFetch(
+      this.fetchImpl,
+      `${base}/v1/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(params.apiKey && { authorization: `Bearer ${params.apiKey}` }),
+        },
+        body: JSON.stringify({
+          model: params.modelId,
+          messages: params.messages,
+          ...(params.schema && {
+            response_format: {
+              type: 'json_schema',
+              json_schema: { name: 'output', schema: params.schema, strict: true },
+            },
+          }),
+          ...extra,
+        }),
+      },
+      timeoutMs,
+    );
   }
 }

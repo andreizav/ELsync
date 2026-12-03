@@ -318,6 +318,8 @@ export const ModelPurposeSchema = z.enum([
   'element_runtime',
   'alert_resolver',
   'stt_postprocess',
+  /** V3-18: Tier 1 (локальная модель, $0) — `rollingSummary` чата и другие сводки. */
+  'subagent_tier1',
 ]);
 export type ModelPurpose = z.infer<typeof ModelPurposeSchema>;
 

@@ -70,11 +70,27 @@ const fakeAnthropicFetch: typeof fetch = async (input, init) => {
           folderId: INBOX_FOLDER_ID,
           executionMode: 'auto',
         };
+    const text = JSON.stringify({ reply: 'Предлагаю такой промпт:', draftPrompt });
+    // V3-18: чат пульта зовёт модель потоком — отдаём SSE кусками по 16 символов.
+    if ((JSON.parse(body) as { stream?: unknown }).stream === true) {
+      const pieces: string[] = [];
+      for (let i = 0; i < text.length; i += 16) pieces.push(text.slice(i, i + 16));
+      const events = [
+        { type: 'message_start', message: { usage: { input_tokens: 120, output_tokens: 1 } } },
+        ...pieces.map((t) => ({
+          type: 'content_block_delta',
+          delta: { type: 'text_delta', text: t },
+        })),
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 40 } },
+      ];
+      return new Response(
+        events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      );
+    }
     return Response.json({
       stop_reason: 'end_turn',
-      content: [
-        { type: 'text', text: JSON.stringify({ reply: 'Предлагаю такой промпт:', draftPrompt }) },
-      ],
+      content: [{ type: 'text', text }],
       usage: { input_tokens: 120, output_tokens: 40 },
     });
   }
