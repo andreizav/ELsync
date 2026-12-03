@@ -317,6 +317,10 @@ export class ApiService {
     return firstValueFrom(this.http.get<CliAgentView[]>(`${BASE}/cli-agents`));
   }
 
+  listCliAgentModels(id: string): Promise<ProviderModelInfo[]> {
+    return firstValueFrom(this.http.get<ProviderModelInfo[]>(`${BASE}/cli-agents/${id}/models`));
+  }
+
   // ── Агентские задачи (§8.2, T08a/T08b) и инструкции V3-19 ───────────
 
   listAgentInstructions(

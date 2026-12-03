@@ -18,6 +18,17 @@ if (argv.includes('--version') || argv.includes('-v')) {
   process.exit(0);
 }
 
+if (argv[0] === 'models') {
+  process.stdout.write(
+    [
+      'gemini-4-neon-high\tGemini 4 Neon (High)',
+      'gemini-4-carbon-medium\tGemini 4 Carbon (Medium)',
+      'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+    ].join('\n') + '\n',
+  );
+  process.exit(0);
+}
+
 function flag(name) {
   const i = argv.indexOf(name);
   if (i >= 0 && i + 1 < argv.length) return argv[i + 1];

@@ -1,9 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
-import type { NodeKind } from '@elsync/shared';
+import type { CliAgentView, NodeKind, ProviderModelInfo } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { FolderBrowserComponent } from '../features/agent-job/folder-browser.component';
@@ -181,15 +181,39 @@ const TOGGLES: Record<NodeKind, readonly string[]> = {
         [kinds]="['element_description', 'routine_prompt']"
         (apply)="applyExperience($event)"
       />
-      <label class="flex flex-col gap-1">
-        <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.MODEL' | translate }}</span>
-        <input
-          name="model"
-          class="els-input"
-          [placeholder]="'WIZARD.MODEL_DEFAULT' | translate"
-          [(ngModel)]="modelId"
-        />
-      </label>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="flex flex-col gap-1">
+          <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.AGENT' | translate }}</span>
+          <select
+            name="agent"
+            class="els-input"
+            [ngModel]="agent()"
+            (ngModelChange)="onAgentChange($event)"
+          >
+            @for (option of agentOptions(); track option) {
+              <option [value]="option">{{ 'WIZARD.AGENT_' + option | translate }}</option>
+            }
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.MODEL' | translate }}</span>
+          @if (currentCliModels().length > 0) {
+            <select name="model" class="els-input" [(ngModel)]="modelId">
+              <option value="">{{ 'WIZARD.MODEL_DEFAULT' | translate }}</option>
+              @for (m of currentCliModels(); track m.id) {
+                <option [value]="m.id">{{ m.displayName ?? m.id }}</option>
+              }
+            </select>
+          } @else {
+            <input
+              name="model"
+              class="els-input"
+              [placeholder]="'WIZARD.MODEL_DEFAULT' | translate"
+              [(ngModel)]="modelId"
+            />
+          }
+        </label>
+      </div>
       @if (errorText(); as message) {
         <p class="text-[var(--el-danger)]" role="alert">{{ message }}</p>
       }
@@ -229,7 +253,61 @@ export class AddNodeDialogComponent {
   readonly promptQuery = signal(this.data?.promptText ?? '');
   inputMode: 'text' | 'voice' = 'text';
   driveFolderId = '';
+  readonly agent = signal<'claude_cli' | 'gemini_cli'>('claude_cli');
   modelId = '';
+  private readonly cliAgents = signal<CliAgentView[]>([]);
+  private readonly modelsByAgent = signal<
+    Partial<Record<'claude_cli' | 'gemini_cli', ProviderModelInfo[]>>
+  >({});
+
+  readonly agentOptions = computed<Array<'claude_cli' | 'gemini_cli'>>(() => {
+    const kinds = new Set<'claude_cli' | 'gemini_cli'>(
+      this.cliAgents().map((a) => (a.type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli')),
+    );
+    kinds.add('claude_cli');
+    return [...kinds];
+  });
+
+  readonly currentCliModels = computed<ProviderModelInfo[]>(
+    () => this.modelsByAgent()[this.agent()] ?? [],
+  );
+
+  constructor() {
+    void this.loadCliAgentsAndModels();
+  }
+
+  onAgentChange(next: 'claude_cli' | 'gemini_cli'): void {
+    this.agent.set(next);
+    const list = this.modelsByAgent()[next] ?? [];
+    if (this.modelId && !list.some((m) => m.id === this.modelId)) {
+      this.modelId = '';
+    }
+  }
+
+  private async loadCliAgentsAndModels(): Promise<void> {
+    try {
+      const agents = await this.api.listCliAgents();
+      this.cliAgents.set(agents);
+      const preferred = agents.find((a) => a.isDefault);
+      if (preferred) {
+        this.agent.set(preferred.type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli');
+      }
+      const entries = await Promise.all(
+        agents
+          .filter((a) => a.lastCheckOk !== false)
+          .map(
+            async (a) =>
+              [
+                a.type === 'GEMINI_CLI' ? ('gemini_cli' as const) : ('claude_cli' as const),
+                await this.api.listCliAgentModels(a.id).catch(() => []),
+              ] as const,
+          ),
+      );
+      this.modelsByAgent.set(Object.fromEntries(entries));
+    } catch {
+      // игнорируем при недоступности сервера
+    }
+  }
 
   setKind(kind: NodeKind): void {
     this.kind.set(kind);
@@ -287,7 +365,7 @@ export class AddNodeDialogComponent {
         nodeKind: this.kind(),
         text: `${this.promptText.trim()}${folderLine}`,
         inputMode: this.inputMode,
-        model: { agent: 'claude_cli', ...(modelId && { modelId }) },
+        model: { agent: this.agent(), ...(modelId && { modelId }) },
         ...(Object.keys(toggles).length > 0 && { toggles }),
       });
       this.dialogRef.close(job.id);

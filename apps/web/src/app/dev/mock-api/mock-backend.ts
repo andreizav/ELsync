@@ -658,6 +658,25 @@ export class MockBackend {
       { method: 'GET', pattern: /^\/cli-agents$/, populated: () => MOCK_CLI_AGENTS },
       {
         method: 'GET',
+        pattern: /^\/cli-agents\/([^/]+)\/models$/,
+        populated: (m) => {
+          const found = MOCK_CLI_AGENTS.find((a) => a.id === m[1]);
+          if (!found) return notFound('cli-agent');
+          return found.type === 'GEMINI_CLI'
+            ? [
+                { id: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+                { id: 'gemini-4-carbon-medium', displayName: 'Gemini 4 Carbon (Medium)' },
+              ]
+            : found.authMode === 'local_provider'
+              ? []
+              : [
+                  { id: 'claude-opus-5-5', displayName: 'Opus 5.5', contextWindow: 1_000_000 },
+                  { id: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', contextWindow: 1_000_000 },
+                ];
+        },
+      },
+      {
+        method: 'GET',
         pattern: /^\/integrations\/google\/accounts$/,
         populated: () => MOCK_GOOGLE_ACCOUNTS,
       },

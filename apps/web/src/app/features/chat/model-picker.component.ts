@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { MatMenuModule } from '@angular/material/menu';
 import { TranslatePipe } from '@ngx-translate/core';
 import type { ChatTargetGroup, ChatTargetOption } from '../../core/connected-models.service';
@@ -45,7 +45,26 @@ export function formatContextWindow(tokens: number): string {
       </svg>
     </button>
 
-    <mat-menu #menu="matMenu" class="els-model-menu" xPosition="after" yPosition="above">
+    <mat-menu
+      #menu="matMenu"
+      class="els-model-menu"
+      xPosition="after"
+      yPosition="above"
+      (closed)="query.set('')"
+    >
+      @if (options().length >= 8) {
+        <div class="px-2.5 pb-1.5 pt-1" (click)="$event.stopPropagation()">
+          <input
+            type="search"
+            class="els-input w-full"
+            data-testid="model-picker-search"
+            [placeholder]="'CHAT.MODEL_SEARCH' | translate"
+            [value]="query()"
+            (input)="onSearch($event)"
+            (keydown)="$event.stopPropagation()"
+          />
+        </div>
+      }
       @for (group of groups(); track group.key) {
         <div
           class="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-[var(--el-text-muted)]"
@@ -89,7 +108,7 @@ export function formatContextWindow(tokens: number): string {
         }
       } @empty {
         <div class="max-w-64 px-3 py-2 text-xs text-[var(--el-text-muted)]">
-          {{ 'CHAT.NO_TARGETS' | translate }}
+          {{ (options().length > 0 ? 'CHAT.MODEL_NO_MATCH' : 'CHAT.NO_TARGETS') | translate }}
         </div>
       }
       <div class="my-1 border-t border-[var(--el-border)]"></div>
@@ -113,16 +132,30 @@ export class ModelPickerComponent {
   readonly connectModels = output();
 
   readonly selected = computed(() => this.options().find((o) => o.key === this.selectedKey()));
+  readonly query = signal('');
   readonly chipLabel = computed(() => {
     const opt = this.selected();
     return opt ? (opt.modelName ?? opt.label) : '—';
   });
-  readonly groups = computed(() =>
-    GROUP_ORDER.map((key) => ({
+  readonly groups = computed(() => {
+    const needle = this.query().trim().toLowerCase();
+    const filtered = needle
+      ? this.options().filter(
+          (o) =>
+            (o.modelName ?? '').toLowerCase().includes(needle) ||
+            o.label.toLowerCase().includes(needle) ||
+            (o.sourceName ?? '').toLowerCase().includes(needle),
+        )
+      : this.options();
+    return GROUP_ORDER.map((key) => ({
       key,
-      options: this.options().filter((o) => (o.group ?? 'cloud') === key),
-    })).filter((g) => g.options.length > 0),
-  );
+      options: filtered.filter((o) => (o.group ?? 'cloud') === key),
+    })).filter((g) => g.options.length > 0);
+  });
+
+  onSearch(event: Event): void {
+    this.query.set((event.target as HTMLInputElement | null)?.value ?? '');
+  }
 
   format(tokens: number): string {
     return formatContextWindow(tokens);

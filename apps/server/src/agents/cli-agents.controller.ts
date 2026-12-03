@@ -5,6 +5,7 @@ import {
   type CliAgentCheckResult,
   type CliAgentView,
   type PatchCliAgentRequest,
+  type ProviderModelInfo,
 } from '@elsync/shared';
 import type { RequestOrigin } from '../auth/auth.types.js';
 import { Origin, RequireAction } from '../auth/decorators.js';
@@ -22,6 +23,15 @@ export class CliAgentsController {
   @RequireAction('admin')
   list(@Origin() origin: RequestOrigin): Promise<CliAgentView[]> {
     return this.cliAgents.list(origin.tenantId);
+  }
+
+  @Get(':id/models')
+  @RequireAction('view')
+  listModels(
+    @Origin() origin: RequestOrigin,
+    @Param('id', idPipe) id: string,
+  ): Promise<ProviderModelInfo[]> {
+    return this.cliAgents.listModels(origin.tenantId, id);
   }
 
   @Post(':id/check')

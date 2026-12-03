@@ -338,8 +338,10 @@
     "MODEL_GROUP": {
       "local": "Local",
       "cloud": "Cloud",
-      "cli": "CLI agents"
+      "cli": "CLI agents & models"
     },
+    "MODEL_SEARCH": "Filter models…",
+    "MODEL_NO_MATCH": "No matching models",
     "CONTEXT_WINDOW_HINT": "Model context window (tokens)",
     "CONTEXT_HINT": "Context: ≈{{used}} of {{total}} tokens ({{percent}}%). Older turns are summarized automatically.",
     "CONNECT_MODELS": "Connect models…",
