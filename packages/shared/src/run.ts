@@ -227,6 +227,10 @@ export const ExecutionSnapshotViewSchema = z.strictObject({
   truncated: z.boolean(),
   /** Полный сериализованный размер батча (UTF-8). */
   itemsBytes: counterSchema,
+  /** V3-13: число items по портам (`items` идут подряд в порядке портов, `main` первым). */
+  ports: z.record(z.string(), counterSchema).optional(),
+  /** V3-13: снапшот записан движком V2 и прочитан через `fromLegacyPayload`. */
+  legacy: z.boolean().optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type ExecutionSnapshotView = z.infer<typeof ExecutionSnapshotViewSchema>;

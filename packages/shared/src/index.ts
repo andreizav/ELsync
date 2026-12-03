@@ -18,6 +18,7 @@ export * from './common.js';
 export * from './device.js';
 export * from './element.js';
 export * from './execution-data.js';
+export * from './execution-snapshot.js';
 export * from './google.js';
 export * from './instructions.js';
 export * from './mcp.js';

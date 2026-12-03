@@ -20,7 +20,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import type { LlmGateway } from '../nodes/node-handler.js';
 import { LLM_GATEWAY } from '../nodes/node-invoker.service.js';
 import { NodeRegistry } from '../nodes/node-registry.service.js';
-import { toPayloadSnapshotView } from '../engine/payload-snapshot-view.js';
+import { toExecutionSnapshotView } from '../engine/execution-snapshot-view.js';
 import { RunExecutorService } from '../engine/run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from '../engine/runs-queue.service.js';
 import { RunsService } from '../engine/runs.service.js';
@@ -391,7 +391,7 @@ export class AlertsService {
           accountId: alertRow.accountId,
           nodeConfig: alertRow.step.nodeInstance.config,
           error: alertRow.step.error,
-          inputSnapshot: snapshot ? toPayloadSnapshotView(snapshot) : null,
+          inputSnapshot: snapshot ? toExecutionSnapshotView(snapshot, alertRow.step.nodeKey) : null,
           replyText,
         }),
         schema: ALERT_DECISION_JSON_SCHEMA,

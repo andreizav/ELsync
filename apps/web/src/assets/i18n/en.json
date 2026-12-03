@@ -504,9 +504,10 @@
     "DURATION_S": "{{s}} s",
     "INPUT": "Input",
     "OUTPUT": "Output",
-    "KIND": "Kind: {{kind}}",
-    "TRUNCATED": "Showing the beginning of the data, full size {{size}}",
-    "NO_DATA": "No data"
+    "TRUNCATED": "Showing the start of json (≤ 16 KB per item), full batch size — {{size}}",
+    "PORT": "{{port}}: {{count}}",
+    "LEGACY": "V2",
+    "LEGACY_HINT": "Snapshot written by the V2 engine, shown via fromLegacyPayload"
   },
   "EXPERIENCE": {
     "TITLE": "Similar experience",
@@ -608,6 +609,10 @@
       "QUEUE_MODE_STATUS": {
         "TITLE": "Queue Mode: roles and workers",
         "DESC": "main ● · workers N ● indicator and degradation without workers"
+      },
+      "DAG_STEP_INSPECTOR": {
+        "TITLE": "DAG runner: step and per-port batch",
+        "DESC": "Fan-out/fan-in of one root item, items per port, inactive If branch — SKIPPED without error"
       }
     },
     "WORKTREE_V3": {
@@ -637,6 +642,11 @@
     "QUEUE_MODE": {
       "HEALTHY": "main enqueues workflow_runs, 2 workers execute",
       "DEGRADED": "Workers are down: runs wait in the queue (yellow status)"
+    },
+    "DAG": {
+      "BRANCH_INACTIVE": "BRANCH_INACTIVE — branch not activated",
+      "MERGED_INPUT": "Destination input: 2 items from two branches (one rootItemId)",
+      "EMPTY": "No steps"
     }
   },
   "EXEC_DATA": {

@@ -1,6 +1,8 @@
 import type {
   ContextMode,
   FileRef,
+  INodeExecutionData,
+  NodeOutput,
   JsonSchema,
   ModelPurpose,
   NodeInput,
@@ -134,4 +136,24 @@ export interface ReceiverDeliveryResult {
 
 export interface ReceiverHandler {
   deliver(input: NodeInput, ctx: ElementContext): Promise<ReceiverDeliveryResult>;
+}
+
+/**
+ * Батч-контракт Action V3 (V3-13, spec §4.2): вход — `[inputPortIndex][item]` в порядке
+ * `inputPorts` манифеста, выход — `[outputPortIndex][item]` в порядке `outputPorts`.
+ * Items выхода ссылаются на вход через `pairedItem`; недостающую `meta` дописывает раннер.
+ * V2-манипуляторы (`process`) раннер вызывает поштучно через `toLegacyPayload`.
+ */
+export interface ActionHandlerV3 {
+  readonly contract: 'v3';
+  execute(input: INodeExecutionData[][], ctx: ElementContext): Promise<NodeOutput>;
+}
+
+export function isActionHandlerV3(handler: unknown): handler is ActionHandlerV3 {
+  return (
+    typeof handler === 'object' &&
+    handler !== null &&
+    (handler as { contract?: unknown }).contract === 'v3' &&
+    typeof (handler as { execute?: unknown }).execute === 'function'
+  );
 }

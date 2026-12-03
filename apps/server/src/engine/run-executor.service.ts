@@ -2,15 +2,26 @@ import { randomUUID } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
+  MAIN_PORT,
   OriginContextSchema,
   PipelineDataPayloadSchema,
   WorkflowRunProgressSchema,
+  fromLegacyPayload,
+  nodePortNames,
+  packSnapshot,
+  snapshotItems,
+  toLegacyPayload,
+  unpackSnapshot,
   type ErrorBody,
+  type INodeExecutionData,
   type NodeInput,
+  type NodeKind,
+  type NodePortNames,
   type OriginContext,
   type PayloadKind,
   type PipelineDataPayload,
   type RunStatus,
+  type SnapshotPorts,
   type WorkflowRunProgress,
 } from '@elsync/shared';
 import { AuditService } from '../audit/audit.service.js';
@@ -19,12 +30,13 @@ import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_OWNER_USER_ID } from '../database/seed-database.js';
 import { ArtifactsService } from '../nodes/artifacts.service.js';
-import type {
-  ElementContext,
-  LlmGateway,
-  ReceiverHandler,
-  TransferReceipt,
-  SourceHandler,
+import {
+  isActionHandlerV3,
+  type ElementContext,
+  type LlmGateway,
+  type ReceiverHandler,
+  type TransferReceipt,
+  type SourceHandler,
 } from '../nodes/node-handler.js';
 import {
   LLM_GATEWAY,
@@ -42,11 +54,84 @@ import { SecretsService } from '../secrets/secrets.service.js';
 import { DedupService, sha256Hex } from '../triggers/dedup.service.js';
 import { WriteLedgerService } from '../triggers/write-ledger.service.js';
 import {
+  BRANCH_INACTIVE,
+  DELIVERED_PORT,
+  collectNodeInput,
+  countPortItems,
+  deliveredReceipts,
+  indexItems,
+  isBranchInactive,
+  itemLabel,
+  legacyOutputItem,
+  lineageHistory,
+  nodeOutputToPorts,
+  orderedInput,
+  type DagEdge,
+} from './dag-items.js';
+import {
+  checkMoveReceipts,
   decideLocalDelete,
   readTransferMode,
-  requireVerifiedReceipt,
+  requireMatchingReceipt,
+  type MoveReceiptsVerdict,
   type TransferMode,
 } from './move-to-cloud.js';
+
+/** Узел версии сценария для раннера: строка `node_instances` + каталог + порты. */
+interface DagNode {
+  id: string;
+  nodeKey: string;
+  config: unknown;
+  contextMode: 'result_only' | 'full_history';
+  preserveIncomingKind: boolean;
+  nodeDefinition: {
+    key: string;
+    version: string;
+    kind: string;
+    inputKinds: string[];
+    outputKinds: string[];
+  };
+  ports: NodePortNames;
+}
+
+/** Item триггера, породивший root item: дедуп и MOVE_TO_CLOUD (метки V2 `meta`). */
+interface SourceInfo {
+  nodeKey: string;
+  stepId: string | null;
+  dedupKey: string | undefined;
+  contentSha256: string | undefined;
+  sourcePath: string | undefined;
+  transferMode: TransferMode;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function sourceInfo(ports: SnapshotPorts, node: DagNode, stepId: string | null = null): SourceInfo {
+  const item = snapshotItems(ports)[0];
+  return {
+    nodeKey: node.nodeKey,
+    stepId,
+    dedupKey: asString(itemLabel(item, 'dedupKey')),
+    contentSha256: asString(itemLabel(item, 'contentSha256')),
+    sourcePath: asString(itemLabel(item, 'sourcePath')),
+    transferMode: asString(itemLabel(item, 'dedupKey')) ? readTransferMode(node.config) : 'COPY',
+  };
+}
+
+function portsOf(def: { kind: string; inputPorts: unknown; outputPorts: unknown }): NodePortNames {
+  const list = (raw: unknown): { name: string }[] | null =>
+    Array.isArray(raw)
+      ? raw.filter(
+          (p): p is { name: string } =>
+            typeof p === 'object' &&
+            p !== null &&
+            typeof (p as { name?: unknown }).name === 'string',
+        )
+      : null;
+  return nodePortNames(def.kind as NodeKind, list(def.inputPorts), list(def.outputPorts));
+}
 
 const PROGRESS_THROTTLE_MS = 250;
 /** Период проверки отмены запуска в БД (отмена из другого процесса). */
@@ -179,16 +264,21 @@ export class RunExecutorService {
       }
 
       const origin = OriginContextSchema.parse(run.origin);
-      const nodeByKey = new Map(version.nodeInstances.map((n) => [n.nodeKey, n]));
-      const incomingByKey = new Map<string, string | null>();
+      const nodeByKey = new Map<string, DagNode>(
+        version.nodeInstances.map((n) => [n.nodeKey, { ...n, ports: portsOf(n.nodeDefinition) }]),
+      );
       const outgoingByKey = new Map<string, string[]>();
-      for (const n of version.nodeInstances) {
-        incomingByKey.set(n.nodeKey, null);
-        outgoingByKey.set(n.nodeKey, []);
-      }
-      for (const e of version.edges) {
-        incomingByKey.set(e.toNodeKey, e.fromNodeKey);
-        outgoingByKey.get(e.fromNodeKey)?.push(e.toNodeKey);
+      for (const n of version.nodeInstances) outgoingByKey.set(n.nodeKey, []);
+      // V3-13: рёбра с портами; строки без портов (v1) — `main → main`
+      const edges: DagEdge[] = version.edges.map((e) => ({
+        from: e.fromNodeKey,
+        fromPort: e.fromPort ?? MAIN_PORT,
+        to: e.toNodeKey,
+        toPort: e.toPort ?? MAIN_PORT,
+      }));
+      for (const e of edges) {
+        const targets = outgoingByKey.get(e.from);
+        if (targets && !targets.includes(e.to)) targets.push(e.to);
       }
       const topoKeys = topologicalSortKeys(
         version.nodeInstances.map((n) => n.nodeKey),
@@ -206,7 +296,6 @@ export class RunExecutorService {
           origin,
           version.nodeInstances,
           topoKeys,
-          incomingByKey,
           outgoingByKey,
           ac.signal,
         );
@@ -248,7 +337,7 @@ export class RunExecutorService {
           item,
           topoKeys,
           nodeByKey,
-          incomingByKey,
+          edges,
           signal: ac.signal,
         });
         await emitProgressThrottled(false);
@@ -292,7 +381,6 @@ export class RunExecutorService {
       nodeDefinition: { key: string; version: string; kind: string };
     }>,
     topoKeys: string[],
-    incomingByKey: Map<string, string | null>,
     outgoingByKey: Map<string, string[]>,
     signal: AbortSignal,
   ): Promise<void> {
@@ -399,13 +487,16 @@ export class RunExecutorService {
               status: reachable.length === 0 ? 'SUCCEEDED' : 'PENDING',
             },
           });
+          // V3-13: выход триггера — батч `{ main: [item] }`; id снапшота = itemId триггера
           await tx.executionSnapshot.upsert({
             where: { id: payload.payloadId },
             create: {
               id: payload.payloadId,
               tenantId,
               workflowRunId: runId,
-              payload: payload as unknown as Prisma.InputJsonValue,
+              payload: packSnapshot({
+                [MAIN_PORT]: [fromLegacyPayload(payload)],
+              }) as unknown as Prisma.InputJsonValue,
             },
             update: {},
           });
@@ -428,7 +519,7 @@ export class RunExecutorService {
           for (const targetKey of reachable) {
             const targetNode = nodeByKey.get(targetKey);
             if (!targetNode) continue;
-            const parentKey = incomingByKey.get(targetKey);
+            // Вход шага собирается по портам при исполнении (fan-in — из нескольких родителей)
             await tx.workflowRunStep.create({
               data: {
                 tenantId,
@@ -438,7 +529,6 @@ export class RunExecutorService {
                 nodeKey: targetKey,
                 status: 'PENDING',
                 attempt: 0,
-                ...(parentKey === src.nodeKey && { inputSnapshotId: payload.payloadId }),
               },
             });
           }
@@ -470,24 +560,8 @@ export class RunExecutorService {
     origin: OriginContext;
     item: { id: string; itemKey: string; label: string; status: string };
     topoKeys: string[];
-    nodeByKey: Map<
-      string,
-      {
-        id: string;
-        nodeKey: string;
-        config: unknown;
-        contextMode: 'result_only' | 'full_history';
-        preserveIncomingKind: boolean;
-        nodeDefinition: {
-          key: string;
-          version: string;
-          kind: string;
-          inputKinds: string[];
-          outputKinds: string[];
-        };
-      }
-    >;
-    incomingByKey: Map<string, string | null>;
+    nodeByKey: Map<string, DagNode>;
+    edges: DagEdge[];
     signal: AbortSignal;
   }): Promise<void> {
     const {
@@ -500,7 +574,7 @@ export class RunExecutorService {
       item,
       topoKeys,
       nodeByKey,
-      incomingByKey,
+      edges,
       signal,
     } = params;
 
@@ -508,15 +582,17 @@ export class RunExecutorService {
       where: { workflowRunId: runId, runItemId: item.id, tenantId },
     });
     const stepByNodeKey = new Map(steps.map((s) => [s.nodeKey, s]));
-    const outputsByNodeKey = new Map<string, PipelineDataPayload>();
-    const skippedBranches = new Set<string>();
-    /** Квитанции приёмников этого прохода — для записи TransferReceipt в аудит (§5.4). */
-    const receiptsByNodeKey = new Map<string, TransferReceipt>();
+    /** Выходы узлов этого root item по портам (`fromPort` → items). */
+    const outputs = new Map<string, SnapshotPorts>();
+    /** Узлы, пропущенные решением пользователя (skip_step) — пропуск распространяется вниз. */
+    const userSkipped = new Set<string>();
 
     await this.prisma.workflowRunItem.update({
       where: { id: item.id },
       data: { status: 'RUNNING' },
     });
+
+    let source: SourceInfo | null = null;
 
     for (const nodeKey of topoKeys) {
       if (signal.aborted) return;
@@ -527,66 +603,54 @@ export class RunExecutorService {
       if (!node) continue;
       if (step.status === 'SUCCEEDED') {
         if (step.outputSnapshotId) {
-          const snap = await this.prisma.executionSnapshot.findFirst({
-            where: { id: step.outputSnapshotId, tenantId, workflowRunId: runId },
-          });
-          if (snap) {
-            outputsByNodeKey.set(nodeKey, PipelineDataPayloadSchema.parse(snap.payload));
+          const ports = await this.loadSnapshotPorts(tenantId, runId, step.outputSnapshotId);
+          if (ports) outputs.set(nodeKey, ports);
+          if (node.nodeDefinition.kind === 'TRIGGER' && ports && !source) {
+            source = sourceInfo(ports, node, step.id);
           }
         }
         continue;
       }
 
       if (step.status === 'SKIPPED') {
-        skippedBranches.add(nodeKey);
+        if (!isBranchInactive(step.error)) userSkipped.add(nodeKey);
         continue;
       }
 
-      const parentKey = incomingByKey.get(nodeKey) ?? null;
-      if (parentKey && skippedBranches.has(parentKey)) {
-        await this.prisma.workflowRunStep.update({
-          where: { id: step.id },
-          data: { status: 'SKIPPED', finishedAt: new Date() },
-        });
-        skippedBranches.add(nodeKey);
-        continue;
-      }
+      const parentKeys = edges.filter((e) => e.to === nodeKey).map((e) => e.from);
 
-      // Получаем входной payload (либо из сохранённого inputSnapshotId при retry/recovery, либо от родителя)
-      let inputPayload: PipelineDataPayload | undefined;
-      if (step.inputSnapshotId) {
-        const snap = await this.prisma.executionSnapshot.findFirst({
-          where: { id: step.inputSnapshotId, tenantId, workflowRunId: runId },
-        });
-        if (snap) inputPayload = PipelineDataPayloadSchema.parse(snap.payload);
-      }
-      if (!inputPayload && parentKey) {
-        inputPayload = outputsByNodeKey.get(parentKey);
-      }
-      if (!inputPayload) {
+      // Вход: сохранённый снапшот (retry/recovery/подтверждение) или выходы родителей по портам
+      let input: SnapshotPorts | null = step.inputSnapshotId
+        ? await this.loadSnapshotPorts(tenantId, runId, step.inputSnapshotId)
+        : null;
+      if (!input) input = collectNodeInput(nodeKey, edges, outputs);
+      if (countPortItems(input) === 0) {
+        // Ветка не активирована (If, пустой выход) — не ошибка; пропуск пользователем — распространяем
+        const propagated = parentKeys.some((k) => userSkipped.has(k));
         await this.prisma.workflowRunStep.update({
           where: { id: step.id },
-          data: { status: 'SKIPPED', finishedAt: new Date() },
+          data: {
+            status: 'SKIPPED',
+            finishedAt: new Date(),
+            error: propagated
+              ? Prisma.DbNull
+              : ({
+                  code: BRANCH_INACTIVE,
+                  message: 'Ветка не активирована: на вход не пришло ни одного item',
+                } as Prisma.InputJsonValue),
+          },
         });
-        skippedBranches.add(nodeKey);
+        if (propagated) userSkipped.add(nodeKey);
         continue;
       }
 
       if (!step.inputSnapshotId) {
-        await this.prisma.executionSnapshot.upsert({
-          where: { id: inputPayload.payloadId },
-          create: {
-            id: inputPayload.payloadId,
-            tenantId,
-            workflowRunId: runId,
-            payload: inputPayload as unknown as Prisma.InputJsonValue,
-          },
-          update: {},
-        });
+        const inputSnapshotId = await this.saveSnapshot(tenantId, runId, input);
         await this.prisma.workflowRunStep.update({
           where: { id: step.id },
-          data: { inputSnapshotId: inputPayload.payloadId },
+          data: { inputSnapshotId },
         });
+        step.inputSnapshotId = inputSnapshotId;
       }
 
       // step_confirm (§4.3)
@@ -609,7 +673,7 @@ export class RunExecutorService {
         if (decision === 'pause') {
           await this.prisma.workflowRunStep.update({
             where: { id: step.id },
-            data: { status: 'AWAITING_CONFIRM', inputSnapshotId: inputPayload.payloadId },
+            data: { status: 'AWAITING_CONFIRM' },
           });
           // Не перетираем QUEUED, выставленный параллельным подтверждением/retry
           await this.prisma.workflowRun.updateMany({
@@ -634,6 +698,7 @@ export class RunExecutorService {
             },
             { runId },
           );
+          const first = snapshotItems(input)[0];
           this.realtime.publish(
             tenantId,
             'workflow.run.step.awaiting_confirm',
@@ -644,29 +709,16 @@ export class RunExecutorService {
               itemLabel: item.label,
               rootItemId: item.id,
               inputPreview: {
-                kind: inputPayload.kind,
-                data: inputPayload.data,
-                files: inputPayload.files?.map((f) => f.name),
+                kind: first?.meta?.kind ?? 'json',
+                items: countPortItems(input),
+                data: first?.json,
+                files: Object.values(first?.binary ?? {}).map((f) => f.fileName),
               },
             },
             { runId },
           );
           return;
         }
-      }
-
-      // Собираем NodeInput (для contextMode = 'full_history' подгружаем всю цепочку lineage)
-      const nodeInput: NodeInput = { current: inputPayload };
-      if (node.contextMode === 'full_history' && inputPayload.lineage.length > 0) {
-        const snaps = await this.prisma.executionSnapshot.findMany({
-          where: { tenantId, workflowRunId: runId, id: { in: inputPayload.lineage } },
-        });
-        const snapMap = new Map(
-          snaps.map((s) => [s.id, PipelineDataPayloadSchema.parse(s.payload)]),
-        );
-        nodeInput.history = inputPayload.lineage
-          .map((pid) => snapMap.get(pid))
-          .filter((p): p is PipelineDataPayload => p !== undefined);
       }
 
       const ctx = this.buildContext(tenantId, runId, routineId, node, origin, signal);
@@ -677,69 +729,132 @@ export class RunExecutorService {
         item,
         stepId: step.id,
         node,
-        nodeInput,
+        input,
+        history: node.contextMode === 'full_history' ? indexItems(outputs) : null,
         origin,
         ctx,
         signal,
-        requireReceipt:
-          node.nodeDefinition.kind === 'DESTINATION' &&
-          itemTransferMode(outputsByNodeKey, nodeByKey) === 'MOVE_TO_CLOUD',
+        dedupKey: source?.dedupKey,
+        moveToCloud:
+          node.nodeDefinition.kind === 'DESTINATION' && source?.transferMode === 'MOVE_TO_CLOUD'
+            ? { sourceSha256: source.contentSha256 }
+            : undefined,
       });
 
       if (!stepOutcome.ok) {
         // Шаг упал после всех попыток → PAUSED_ALERT, остальные независимые items продолжают работу
         return;
       }
-
-      if (stepOutcome.output) {
-        outputsByNodeKey.set(nodeKey, stepOutcome.output);
-      }
-      if (stepOutcome.receipt) {
-        receiptsByNodeKey.set(nodeKey, stepOutcome.receipt);
+      outputs.set(nodeKey, stepOutcome.output);
+      if (node.nodeDefinition.kind === 'TRIGGER' && !source) {
+        source = sourceInfo(stepOutcome.output, node, step.id);
       }
     }
 
     // Проверяем финальный статус всех шагов этого item
     const refreshedSteps = await this.prisma.workflowRunStep.findMany({
       where: { workflowRunId: runId, runItemId: item.id, tenantId },
-      select: { status: true },
+      select: { id: true, nodeKey: true, status: true, error: true },
     });
     const anyFailed = refreshedSteps.some((s) => s.status === 'FAILED');
     const anyWaiting = refreshedSteps.some((s) => s.status === 'AWAITING_CONFIRM');
     const anyPending = refreshedSteps.some((s) => s.status === 'PENDING' || s.status === 'RUNNING');
-    const anySkipped = refreshedSteps.some((s) => s.status === 'SKIPPED');
+    // Неактивная ветка If — штатный исход, item не становится SKIPPED/PARTIAL
+    const anySkipped = refreshedSteps.some(
+      (s) => s.status === 'SKIPPED' && !isBranchInactive(s.error),
+    );
+    if (anyFailed || anyWaiting || anyPending) return;
 
-    if (!anyFailed && !anyWaiting && !anyPending) {
-      const nextStatus = anySkipped ? 'SKIPPED' : 'SUCCEEDED';
-      await this.prisma.workflowRunItem.update({
-        where: { id: item.id },
-        data: { status: nextStatus },
-      });
-      const sourceSnap = [...outputsByNodeKey.values()].find(
-        (p) => typeof p.meta['dedupKey'] === 'string',
+    let nextStatus: 'SUCCEEDED' | 'SKIPPED' | 'FAILED' = anySkipped ? 'SKIPPED' : 'SUCCEEDED';
+    if (nextStatus === 'SUCCEEDED' && source?.transferMode === 'MOVE_TO_CLOUD') {
+      // Verify-Before-Delete: квитанции ВСЕХ активированных Destination этого rootItemId
+      const activated = refreshedSteps.filter(
+        (s) =>
+          s.status === 'SUCCEEDED' &&
+          nodeByKey.get(s.nodeKey)?.nodeDefinition.kind === 'DESTINATION',
       );
-      if (
-        nextStatus === 'SUCCEEDED' &&
-        sourceSnap &&
-        itemTransferMode(outputsByNodeKey, nodeByKey) === 'MOVE_TO_CLOUD'
-      ) {
+      const verdict = checkMoveReceipts(
+        activated.map((s) => ({
+          nodeKey: s.nodeKey,
+          receipts: deliveredReceipts(outputs.get(s.nodeKey)),
+        })),
+        source.contentSha256,
+      );
+      if (verdict.ok) {
         await this.deleteMovedSource({
           tenantId,
           runId,
           itemKey: item.itemKey,
-          source: sourceSnap,
-          receipts: [...receiptsByNodeKey.values()],
+          source,
+          receipts: verdict.receipts,
+        });
+      } else {
+        nextStatus = 'FAILED';
+        await this.keepMovedSource({ tenantId, runId, itemKey: item.itemKey, source, verdict });
+        await this.raiseAlert({
+          tenantId,
+          runId,
+          routineId,
+          item,
+          stepId: source.stepId ?? refreshedSteps[0]?.id ?? '',
+          nodeKey: source.nodeKey,
+          title: `MOVE_TO_CLOUD: оригинал сохранён`,
+          errorBody: verdict.error,
+          origin,
+          actions: ['skip_step', 'abort_run'],
+          failStep: false,
+          attempt: 1,
         });
       }
-      const dedupKey = sourceSnap?.meta['dedupKey'];
-      if (typeof dedupKey === 'string') {
-        if (nextStatus === 'SUCCEEDED') {
-          await this.dedup.markDone(tenantId, origin.namespace, dedupKey);
-        } else {
-          await this.dedup.markFailed(tenantId, origin.namespace, dedupKey);
-        }
+    }
+    if (nextStatus !== 'FAILED') {
+      await this.prisma.workflowRunItem.update({
+        where: { id: item.id },
+        data: { status: nextStatus },
+      });
+    }
+    if (source?.dedupKey) {
+      if (nextStatus === 'SUCCEEDED') {
+        await this.dedup.markDone(tenantId, origin.namespace, source.dedupKey);
+      } else {
+        await this.dedup.markFailed(tenantId, origin.namespace, source.dedupKey);
       }
     }
+  }
+
+  private async loadSnapshotPorts(
+    tenantId: string,
+    runId: string,
+    snapshotId: string,
+  ): Promise<SnapshotPorts | null> {
+    const snap = await this.prisma.executionSnapshot.findFirst({
+      where: { id: snapshotId, tenantId, workflowRunId: runId },
+    });
+    if (!snap) return null;
+    const unpacked = unpackSnapshot(snap.payload);
+    if (!unpacked) {
+      throw new ElsyncError('RUN_SNAPSHOT_INVALID', 'Снапшот шага не читается', { snapshotId });
+    }
+    return unpacked.ports;
+  }
+
+  private async saveSnapshot(
+    tenantId: string,
+    runId: string,
+    ports: SnapshotPorts,
+    id: string = randomUUID(),
+  ): Promise<string> {
+    await this.prisma.executionSnapshot.upsert({
+      where: { id },
+      create: {
+        id,
+        tenantId,
+        workflowRunId: runId,
+        payload: packSnapshot(ports) as unknown as Prisma.InputJsonValue,
+      },
+      update: {},
+    });
+    return id;
   }
 
   private async executeStepWithRetries(params: {
@@ -748,27 +863,18 @@ export class RunExecutorService {
     routineId: string;
     item: { id: string; itemKey: string; label: string };
     stepId: string;
-    node: {
-      id: string;
-      nodeKey: string;
-      preserveIncomingKind: boolean;
-      nodeDefinition: {
-        key: string;
-        version: string;
-        kind: string;
-        inputKinds: string[];
-        outputKinds: string[];
-      };
-    };
-    nodeInput: NodeInput;
+    node: DagNode;
+    input: SnapshotPorts;
+    /** `full_history`: все items прохода по itemId (предки — по `meta.lineage`). */
+    history: Map<string, INodeExecutionData> | null;
     origin: OriginContext;
     ctx: ElementContext;
     signal: AbortSignal;
-    /** `MOVE_TO_CLOUD`: доставка без сверенной квитанции — сбой шага. */
-    requireReceipt?: boolean;
-  }): Promise<{ ok: boolean; output?: PipelineDataPayload; receipt?: TransferReceipt }> {
-    const { tenantId, runId, routineId, item, stepId, node, nodeInput, origin, ctx, signal } =
-      params;
+    dedupKey: string | undefined;
+    /** `MOVE_TO_CLOUD`: доставка без сверенной квитанции (SHA-256 оригинала) — сбой шага. */
+    moveToCloud: { sourceSha256: string | undefined } | undefined;
+  }): Promise<{ ok: true; output: SnapshotPorts } | { ok: false }> {
+    const { tenantId, runId, routineId, item, stepId, node, origin, signal } = params;
     const delays = parseRetryDelaysMs();
     const maxAttempts = Math.max(1, Number(process.env['ENGINE_MAX_ATTEMPTS'] ?? 3) || 3);
     const startedAt = new Date();
@@ -797,81 +903,8 @@ export class RunExecutorService {
       );
 
       try {
-        const handler = this.registry.getHandler(
-          node.nodeDefinition.key,
-          node.nodeDefinition.version,
-        );
-        if (!handler) {
-          throw new ElsyncError(
-            'ELEMENT_HANDLER_MISSING',
-            `Обработчик элемента ${node.nodeDefinition.key}@${node.nodeDefinition.version} не подключён`,
-          );
-        }
-
-        let outputPayload: PipelineDataPayload | undefined;
-        let outputSnapshotId: string | null = null;
-        let receipt: TransferReceipt | undefined;
-
-        if (node.nodeDefinition.kind === 'ACTION') {
-          const adapter = WorkflowActionAdapter.wrap(
-            {
-              key: node.nodeDefinition.key,
-              version: node.nodeDefinition.version,
-              outputKinds: node.nodeDefinition.outputKinds as PayloadKind[],
-            },
-            handler as UnifiedManipulatorHandler,
-          );
-          const raw = await adapter.process(nodeInput, ctx);
-          const list = Array.isArray(raw) ? raw : [raw];
-          const [candidate] = list;
-          if (candidate === undefined) {
-            throw new ElsyncError('ELEMENT_OUTPUT_INVALID', 'Манипулятор не вернул payload');
-          }
-          if (list.length > 1) {
-            // Фаза 1: узел графа — один выход на item (fan-out — рёбрами); массив допустим только в invoke
-            throw new ElsyncError(
-              'ELEMENT_OUTPUT_INVALID',
-              `Манипулятор ${node.nodeDefinition.key} вернул ${list.length} payload; в графе ожидается один`,
-              { outputs: list.length },
-            );
-          }
-          const parsed = PipelineDataPayloadSchema.parse(candidate);
-          const current = nodeInput.current;
-          // lineage выхода обязан включать вход; если манипулятор его не дописал — дописываем сами
-          const lineage =
-            current.lineage.includes(current.payloadId) ||
-            parsed.lineage.includes(current.payloadId)
-              ? parsed.lineage
-              : [...current.lineage, current.payloadId];
-          outputPayload = { ...parsed, lineage };
-          await this.prisma.executionSnapshot.upsert({
-            where: { id: outputPayload.payloadId },
-            create: {
-              id: outputPayload.payloadId,
-              tenantId,
-              workflowRunId: runId,
-              payload: outputPayload as unknown as Prisma.InputJsonValue,
-            },
-            update: {},
-          });
-          outputSnapshotId = outputPayload.payloadId;
-        } else if (node.nodeDefinition.kind === 'DESTINATION') {
-          if (
-            node.preserveIncomingKind &&
-            !node.nodeDefinition.inputKinds.includes(nodeInput.current.kind)
-          ) {
-            throw new ElsyncError(
-              'RECEIVER_KIND_MISMATCH',
-              `Приёмник ${node.nodeDefinition.key} не поддерживает вид ${nodeInput.current.kind}`,
-            );
-          }
-          const delivery = await (handler as ReceiverHandler).deliver(nodeInput, ctx);
-          if (params.requireReceipt) {
-            receipt = requireVerifiedReceipt(delivery, node.nodeDefinition.key);
-          }
-          outputSnapshotId = nodeInput.current.payloadId;
-        }
-
+        const output = await this.runNode(params);
+        const outputSnapshotId = await this.saveSnapshot(tenantId, runId, output);
         const finishedAt = new Date();
         await this.prisma.workflowRunStep.update({
           where: { id: stepId },
@@ -897,11 +930,7 @@ export class RunExecutorService {
           },
           { runId },
         );
-        return {
-          ok: true,
-          ...(outputPayload && { output: outputPayload }),
-          ...(receipt && { receipt }),
-        };
+        return { ok: true, output };
       } catch (error) {
         lastError = error;
         if (attempt < maxAttempts && !signal.aborted) {
@@ -912,23 +941,158 @@ export class RunExecutorService {
     }
 
     // Все попытки исчерпаны → PAUSED_ALERT + Alert (§4.4)
+    if (params.dedupKey) {
+      await this.dedup.markFailed(tenantId, origin.namespace, params.dedupKey);
+    }
+    await this.raiseAlert({
+      tenantId,
+      runId,
+      routineId,
+      item,
+      stepId,
+      nodeKey: node.nodeKey,
+      title: `Ошибка шага ${node.nodeDefinition.key}`,
+      errorBody: toErrorBody(lastError),
+      origin,
+      actions: ['retry', 'skip_step', 'abort_run'],
+      failStep: true,
+      startedAt,
+      attempt: maxAttempts,
+    });
+    return { ok: false };
+  }
+
+  /** Одна попытка узла: батч входа по портам → батч выхода по портам. */
+  private async runNode(params: {
+    node: DagNode;
+    input: SnapshotPorts;
+    history: Map<string, INodeExecutionData> | null;
+    ctx: ElementContext;
+    moveToCloud: { sourceSha256: string | undefined } | undefined;
+  }): Promise<SnapshotPorts> {
+    const { node, input, history, ctx } = params;
+    const def = node.nodeDefinition;
+    const handler = this.registry.getHandler(def.key, def.version);
+    if (!handler) {
+      throw new ElsyncError(
+        'ELEMENT_HANDLER_MISSING',
+        `Обработчик элемента ${def.key}@${def.version} не подключён`,
+      );
+    }
+    const producing = {
+      nodeKey: node.nodeKey,
+      definitionKey: def.key,
+      definitionVersion: def.version,
+    };
+    const ordered = orderedInput(input, node.ports.inputs);
+    const legacyInput = (it: INodeExecutionData): NodeInput => ({
+      current: toLegacyPayload(it),
+      ...(history && {
+        history: lineageHistory(it, history).map((h) => toLegacyPayload(h)),
+      }),
+    });
+
+    if (def.kind === 'ACTION') {
+      if (isActionHandlerV3(handler)) {
+        const out = await handler.execute(ordered, ctx);
+        return nodeOutputToPorts(out, node.ports.outputs, ordered, producing);
+      }
+      // V2-манипулятор: поштучно через toLegacyPayload; выход — на первый выходной порт
+      const adapter = WorkflowActionAdapter.wrap(
+        { key: def.key, version: def.version, outputKinds: def.outputKinds as PayloadKind[] },
+        handler as UnifiedManipulatorHandler,
+      );
+      const produced: INodeExecutionData[] = [];
+      for (const [portIndex, batch] of ordered.entries()) {
+        for (const [index, it] of batch.entries()) {
+          const raw = await adapter.process(legacyInput(it), ctx);
+          const list = Array.isArray(raw) ? raw : [raw];
+          if (list.length === 0) {
+            throw new ElsyncError('ELEMENT_OUTPUT_INVALID', 'Манипулятор не вернул payload');
+          }
+          for (const candidate of list) {
+            produced.push(
+              legacyOutputItem(PipelineDataPayloadSchema.parse(candidate), it, {
+                item: index,
+                input: portIndex,
+              }),
+            );
+          }
+        }
+      }
+      return { [node.ports.outputs[0] ?? MAIN_PORT]: produced };
+    }
+
+    if (def.kind === 'DESTINATION') {
+      const delivered: INodeExecutionData[] = [];
+      for (const [index, it] of snapshotItems(input).entries()) {
+        const kind = it.meta?.kind ?? 'json';
+        if (node.preserveIncomingKind && !def.inputKinds.includes(kind)) {
+          throw new ElsyncError(
+            'RECEIVER_KIND_MISMATCH',
+            `Приёмник ${def.key} не поддерживает вид ${kind}`,
+          );
+        }
+        const result = await (handler as ReceiverHandler).deliver(legacyInput(it), ctx);
+        const receipt = params.moveToCloud
+          ? requireMatchingReceipt(result, def.key, params.moveToCloud.sourceSha256)
+          : result.receipt;
+        delivered.push({
+          json: {
+            ...(result.deliveredRef !== undefined && { deliveredRef: result.deliveredRef }),
+            ...(receipt && { receipt }),
+          },
+          pairedItem: { item: index },
+          ...(it.meta && { meta: it.meta }),
+        });
+      }
+      return { [DELIVERED_PORT]: delivered };
+    }
+
+    throw new ElsyncError(
+      'ELEMENT_KIND_INVALID',
+      `Узел ${def.key} (${def.kind}) нельзя исполнить шагом`,
+    );
+  }
+
+  /** Шаг (или итог item) упал → `PAUSED_ALERT` + Alert с device/account (§4.4). */
+  private async raiseAlert(params: {
+    tenantId: string;
+    runId: string;
+    routineId: string;
+    item: { id: string; itemKey: string; label: string };
+    stepId: string;
+    nodeKey: string;
+    title: string;
+    errorBody: ErrorBody;
+    origin: OriginContext;
+    actions: Array<'retry' | 'skip_step' | 'abort_run'>;
+    /** `true` — шаг помечается FAILED; `false` — шаг уже SUCCEEDED (сбой итога item). */
+    failStep: boolean;
+    startedAt?: Date;
+    attempt: number;
+  }): Promise<void> {
+    const { tenantId, runId, routineId, item, stepId, nodeKey, errorBody, origin, actions } =
+      params;
     const finishedAt = new Date();
-    const errorBody = toErrorBody(lastError);
     const deviceLabel = origin.deviceId ?? '—';
     const accountLabel = origin.accountId ?? '—';
-    const alertTitle = `Ошибка шага ${node.nodeDefinition.key}`;
     const alertMessage = `Устройство: ${deviceLabel} · Аккаунт: ${accountLabel} · Элемент: ${item.label} — ${errorBody.message}`;
 
     const alertRow = await this.prisma.$transaction(async (tx) => {
-      await tx.workflowRunStep.update({
-        where: { id: stepId },
-        data: {
-          status: 'FAILED',
-          error: errorBody as unknown as Prisma.InputJsonValue,
-          finishedAt,
-          durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
-        },
-      });
+      if (params.failStep) {
+        await tx.workflowRunStep.update({
+          where: { id: stepId },
+          data: {
+            status: 'FAILED',
+            error: errorBody as unknown as Prisma.InputJsonValue,
+            finishedAt,
+            ...(params.startedAt && {
+              durationMs: Math.max(0, finishedAt.getTime() - params.startedAt.getTime()),
+            }),
+          },
+        });
+      }
       await tx.workflowRunItem.update({
         where: { id: item.id },
         data: { status: 'FAILED' },
@@ -944,11 +1108,11 @@ export class RunExecutorService {
           stepId,
           workflowId: routineId,
           severity: 'error',
-          title: alertTitle,
+          title: params.title,
           message: alertMessage,
           deviceId: origin.deviceId ?? null,
           accountId: origin.accountId ?? null,
-          actions: ['retry', 'skip_step', 'abort_run'],
+          actions,
           allowFreeText: true,
           status: 'OPEN',
           channels: ['ui'],
@@ -956,26 +1120,24 @@ export class RunExecutorService {
       });
     });
 
-    const dedupKey = nodeInput.current.meta['dedupKey'];
-    if (typeof dedupKey === 'string') {
-      await this.dedup.markFailed(tenantId, origin.namespace, dedupKey);
-    }
     await this.computeAndSyncProgress(tenantId, runId);
-    this.realtime.publish(
-      tenantId,
-      'workflow.run.step.updated',
-      {
-        workflowRunId: runId,
-        stepId,
-        nodeId: node.nodeKey,
-        itemKey: item.itemKey,
-        rootItemId: item.id,
-        status: 'FAILED',
-        attempt: maxAttempts,
-        error: errorBody,
-      },
-      { runId },
-    );
+    if (params.failStep) {
+      this.realtime.publish(
+        tenantId,
+        'workflow.run.step.updated',
+        {
+          workflowRunId: runId,
+          stepId,
+          nodeId: nodeKey,
+          itemKey: item.itemKey,
+          rootItemId: item.id,
+          status: 'FAILED',
+          attempt: params.attempt,
+          error: errorBody,
+        },
+        { runId },
+      );
+    }
     this.realtime.publish(tenantId, 'alert.created', {
       id: alertRow.id,
       runId,
@@ -985,35 +1147,33 @@ export class RunExecutorService {
       severity: 'error',
       title: alertRow.title,
       message: alertRow.message,
-      actions: ['retry', 'skip_step', 'abort_run'],
+      actions,
       allowFreeText: true,
       status: 'OPEN',
       channels: ['ui'],
     });
-    return { ok: false };
   }
 
   /**
-   * Финал `MOVE_TO_CLOUD` (§5.4): все приёмники item уже сверили копии (иначе шаг упал бы),
-   * остаётся убедиться, что оригинал не менялся, удалить его и записать TransferReceipt в аудит.
-   * Отказ удалять — не ошибка запуска, но и не тишина: warn в лог и запись в аудит.
+   * Финал `MOVE_TO_CLOUD` (§5.4): все активированные Destination item сверили копии с SHA-256
+   * оригинала; остаётся убедиться, что оригинал не менялся, удалить его и записать квитанции в
+   * аудит (`delivery.move_to_cloud`). Отказ удалять — не ошибка запуска, но и не тишина.
    */
   private async deleteMovedSource(params: {
     tenantId: string;
     runId: string;
     itemKey: string;
-    source: PipelineDataPayload;
+    source: SourceInfo;
     receipts: TransferReceipt[];
   }): Promise<void> {
     const { tenantId, runId, itemKey, source, receipts } = params;
-    const sourcePath = source.meta['sourcePath'];
     const currentSha256 =
-      typeof sourcePath === 'string'
-        ? await readFile(sourcePath).then(sha256Hex, () => null)
+      typeof source.sourcePath === 'string'
+        ? await readFile(source.sourcePath).then(sha256Hex, () => null)
         : null;
     const decision = decideLocalDelete({
-      sourcePath,
-      contentSha256: source.meta['contentSha256'],
+      sourcePath: source.sourcePath,
+      contentSha256: source.contentSha256,
       currentSha256,
     });
     if (decision.action === 'delete') {
@@ -1025,13 +1185,36 @@ export class RunExecutorService {
       tenantId,
       // Запуск сценария — от имени владельца (единственный пользователь; журнал требует актора).
       actor: { userId: LOCAL_OWNER_USER_ID },
-      action: decision.action === 'delete' ? 'transfer.move_to_cloud' : 'transfer.kept',
+      action: decision.action === 'delete' ? 'delivery.move_to_cloud' : 'delivery.kept',
       target: `run:${runId}`,
       details: {
         itemKey,
-        contentSha256: source.meta['contentSha256'],
+        contentSha256: source.contentSha256,
         receipts,
         ...(decision.action === 'keep' && { reason: decision.reason }),
+      },
+    });
+  }
+
+  private async keepMovedSource(params: {
+    tenantId: string;
+    runId: string;
+    itemKey: string;
+    source: SourceInfo;
+    verdict: Extract<MoveReceiptsVerdict, { ok: false }>;
+  }): Promise<void> {
+    const { tenantId, runId, itemKey, source, verdict } = params;
+    this.logger.warn(`MOVE_TO_CLOUD: оригинал item ${itemKey} оставлен — ${verdict.error.code}`);
+    await this.audit.record({
+      tenantId,
+      actor: { userId: LOCAL_OWNER_USER_ID },
+      action: 'delivery.kept',
+      target: `run:${runId}`,
+      details: {
+        itemKey,
+        contentSha256: source.contentSha256,
+        reason: verdict.error.code,
+        receipts: verdict.receipts,
       },
     });
   }
@@ -1355,18 +1538,4 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener('abort', onAbort, { once: true });
   });
-}
-
-/** Режим передачи источника, породившего item (`producedBy` payload источника с `dedupKey`). */
-function itemTransferMode(
-  outputsByNodeKey: ReadonlyMap<string, PipelineDataPayload>,
-  nodeByKey: ReadonlyMap<string, { config: unknown; nodeDefinition: { kind: string } }>,
-): TransferMode {
-  for (const [nodeKey, payload] of outputsByNodeKey) {
-    const node = nodeByKey.get(nodeKey);
-    if (node?.nodeDefinition.kind === 'TRIGGER' && typeof payload.meta['dedupKey'] === 'string') {
-      return readTransferMode(node.config);
-    }
-  }
-  return 'COPY';
 }

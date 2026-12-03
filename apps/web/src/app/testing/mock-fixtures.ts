@@ -12,7 +12,7 @@ import {
   LocalProviderDiscoverySchema,
   ModelPriceViewSchema,
   ModelProfileSchema,
-  PayloadSnapshotViewSchema,
+  ExecutionSnapshotViewSchema,
   RunStepViewSchema,
   RunViewSchema,
   SettingDefinitionSchema,
@@ -32,7 +32,7 @@ import {
   type LocalProviderDiscovery,
   type ModelPriceView,
   type ModelProfile,
-  type PayloadSnapshotView,
+  type ExecutionSnapshotView,
   type RunStepView,
   type RunView,
   type SettingDefinition,
@@ -48,6 +48,7 @@ import {
   ROUTINE_ID,
   RUN_ID,
 } from './fixtures';
+import { EXECUTION_ITEMS } from './execution-data-fixtures';
 
 /**
  * Реалистичные фикстуры mock-API для `pnpm dev:ui`, `/lab` и `pnpm ui:snap` (V3-01).
@@ -172,26 +173,16 @@ export const MOCK_RUN_STEPS: RunStepView[] = ITEMS.flatMap((item, i) =>
   }),
 );
 
-export const MOCK_SNAPSHOT: PayloadSnapshotView = PayloadSnapshotViewSchema.parse({
+/** V3-13: снапшот шага — батч `INodeExecutionData[]` по портам. */
+export const MOCK_SNAPSHOT: ExecutionSnapshotView = ExecutionSnapshotViewSchema.parse({
   id: MOCK_SNAPSHOT_ID,
-  runId: RUN_ID,
-  kind: 'image',
-  itemKey: ITEMS[0].key,
-  producedBy: { nodeId: NODE_BW, elementKey: 'image.grayscale', elementVersion: '1.0.0' },
-  lineage: ['01937a5e-0100-7000-8000-000000010000'],
-  meta: { width: 4032, height: 3024, grayscale: true },
-  files: [
-    {
-      uri: `file:///var/elsync/artifacts/${RUN_ID}/IMG_0412.jpg`,
-      mime: 'image/jpeg',
-      sizeBytes: 2_481_337,
-      sha256: '3f'.repeat(32),
-      name: 'IMG_0412.jpg',
-    },
-  ],
-  data: { exif: { camera: 'Pixel 9', iso: 100 } },
-  dataBytes: 42,
-  dataTruncated: false,
+  workflowRunId: RUN_ID,
+  nodeId: NODE_BW,
+  items: EXECUTION_ITEMS.slice(0, 3),
+  truncated: false,
+  itemsBytes: 4_210,
+  ports: { main: 3 },
+  legacy: false,
   createdAt: '2026-12-01T09:00:03.000Z',
 });
 

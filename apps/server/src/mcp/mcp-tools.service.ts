@@ -15,10 +15,8 @@ import {
   UpdateRoutineGraphInputSchema,
   UpdateWorkflowGraphInputSchema,
   canonicalNodeKey,
-  migrateGraphV2toV1,
   nodeMcpToolName,
   nodeMcpToolNames,
-  workflowVersionFromRoutine,
   type AgentMessage,
   type ElementCatalogItem,
   type ElementManifest,
@@ -662,11 +660,11 @@ export class McpToolsService {
       );
     }
 
-    const legacyGraph = migrateGraphV2toV1(input.graph);
+    // V3-13: граф v2 хранится нативно — без downgrade в v1.
     const version = await this.routines.saveDraftGraph(
       token.tenantId,
       workflowId,
-      legacyGraph,
+      input.graph,
       this.buildAuditActor(token),
       {
         status: 'DEMO',
@@ -678,7 +676,7 @@ export class McpToolsService {
       ok: true,
       workflowId,
       routineId: workflowId,
-      version: workflowVersionFromRoutine(version),
+      version: await this.routines.getVersionV3(token.tenantId, workflowId, version.version),
     });
   }
 

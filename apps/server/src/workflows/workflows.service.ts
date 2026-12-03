@@ -3,19 +3,17 @@ import { Injectable } from '@nestjs/common';
 import {
   RoutineExportSchema,
   RoutineGraphSchema,
-  migrateGraphV1toV2,
   type CreateRoutineRequest,
-  type ElementKind,
   type Routine,
   type RoutineDetail,
   type RoutineExport,
-  type RoutineGraph,
   type CloneRoutineRequest,
   type RoutineImportRequest,
   type RoutineImportResponse,
   type RoutineVersionView,
   type UpdateRoutineRequest,
-  triggerTypeToV3,
+  type WorkflowGraph,
+  type WorkflowVersion,
   canonicalNodeKey,
 } from '@elsync/shared';
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
@@ -28,9 +26,21 @@ import {
   type WorkflowVersion as VersionRow,
 } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
-import { computeCursorFingerprint, GraphValidatorService } from './graph-validator.service.js';
+import {
+  computeCursorFingerprint,
+  GraphValidatorService,
+  triggerStateOf,
+} from './graph-validator.service.js';
+import {
+  IDENTITY_CATALOG_KEYS,
+  legacyGraphView,
+  readStoredGraph,
+  toWorkflowGraphV2,
+  type CatalogKeyMap,
+} from './stored-graph.js';
 
-const EMPTY_GRAPH: RoutineGraph = { schemaVersion: 1, nodes: [], edges: [], triggers: [] };
+/** V3-13: `workflow_versions.graph` хранит канонический `WorkflowGraph` v2. */
+const EMPTY_GRAPH: WorkflowGraph = { schemaVersion: 2, nodes: [], edges: [] };
 
 const CYRILLIC_MAP: Record<string, string> = {
   а: 'a',
@@ -118,11 +128,65 @@ export class WorkflowsService {
           })
         : Promise.resolve(null),
     ]);
+    const keys = await this.validator.catalogKeys(tenantId);
     return {
       routine: toRoutineDto(routine),
-      draftVersion: draft ? toVersionDto(draft) : null,
-      publishedVersion: published ? toVersionDto(published) : null,
+      draftVersion: draft ? toVersionDto(draft, keys) : null,
+      publishedVersion: published ? toVersionDto(published, keys) : null,
     };
+  }
+
+  /** V3 (`/workflows/*`): версии сценария с графом v2 как он хранится (без V2-представления). */
+  async getVersionRowsV3(
+    tenantId: string,
+    routineId: string,
+  ): Promise<{
+    routine: RoutineRow;
+    draft: WorkflowVersion | null;
+    published: WorkflowVersion | null;
+  }> {
+    const routine = await this.prisma.workflow.findFirst({ where: { id: routineId, tenantId } });
+    if (!routine) {
+      throw new ElsyncError(
+        'ROUTINE_NOT_FOUND',
+        'Рутина не найдена',
+        { id: routineId },
+        { status: 404 },
+      );
+    }
+    const keys = await this.validator.catalogKeys(tenantId);
+    const load = async (id: string | null): Promise<WorkflowVersion | null> => {
+      if (!id) return null;
+      const row = await this.prisma.workflowVersion.findFirst({ where: { id, tenantId } });
+      return row ? toWorkflowVersionDto(row, keys) : null;
+    };
+    const [draft, published] = await Promise.all([
+      load(routine.draftVersionId),
+      load(routine.publishedVersionId),
+    ]);
+    return { routine, draft, published };
+  }
+
+  async listVersionsV3(tenantId: string, routineId: string): Promise<WorkflowVersion[]> {
+    await this.listVersions(tenantId, routineId);
+    const keys = await this.validator.catalogKeys(tenantId);
+    const rows = await this.prisma.workflowVersion.findMany({
+      where: { workflowId: routineId, tenantId },
+      orderBy: { version: 'desc' },
+    });
+    return rows.map((row) => toWorkflowVersionDto(row, keys));
+  }
+
+  async getVersionV3(
+    tenantId: string,
+    routineId: string,
+    versionNumber: number,
+  ): Promise<WorkflowVersion> {
+    await this.getVersion(tenantId, routineId, versionNumber);
+    const row = await this.prisma.workflowVersion.findFirstOrThrow({
+      where: { workflowId: routineId, tenantId, version: versionNumber },
+    });
+    return toWorkflowVersionDto(row, await this.validator.catalogKeys(tenantId));
   }
 
   async create(
@@ -284,7 +348,7 @@ export class WorkflowsService {
         );
       }
 
-      const canonicalGraph: RoutineGraph = {
+      const canonicalGraph: WorkflowGraph = {
         ...validated.graph,
         nodes: validated.graph.nodes.map((node) => ({
           ...node,
@@ -361,19 +425,15 @@ export class WorkflowsService {
       return { versionRow: version, routineRow: updatedRoutine };
     });
 
-    const view = toVersionDto(versionRow);
-    const kindByKey = new Map<string, ElementKind>();
-    for (const n of view.graph.nodes) {
-      const k = validated.nodesByKey.get(n.id)?.manifest.kind;
-      if (k) kindByKey.set(n.elementKey, k);
-    }
+    const keys = await this.validator.catalogKeys(tenantId);
+    const view = toVersionDto(versionRow, keys);
     this.realtime.publish(
       tenantId,
       'workflow.graph.updated',
       {
         workflowId: routineId,
         versionId: view.id,
-        graph: migrateGraphV1toV2(view.graph, { elementKind: (key) => kindByKey.get(key) }),
+        graph: readStoredGraph(versionRow.graph, keys),
       },
       { workflowId: routineId },
     );
@@ -542,7 +602,7 @@ export class WorkflowsService {
       workflowId: routineId,
     });
     await this.notifyLifecycleChanged(tenantId, routineId);
-    return toVersionDto(publishedVersion);
+    return toVersionDto(publishedVersion, await this.validator.catalogKeys(tenantId));
   }
 
   async listVersions(tenantId: string, routineId: string): Promise<RoutineVersionView[]> {
@@ -559,7 +619,8 @@ export class WorkflowsService {
       where: { workflowId: routineId, tenantId },
       orderBy: { version: 'desc' },
     });
-    return rows.map(toVersionDto);
+    const keys = await this.validator.catalogKeys(tenantId);
+    return rows.map((row) => toVersionDto(row, keys));
   }
 
   async getVersion(
@@ -578,7 +639,7 @@ export class WorkflowsService {
         { status: 404 },
       );
     }
-    return toVersionDto(row);
+    return toVersionDto(row, await this.validator.catalogKeys(tenantId));
   }
 
   async exportRoutine(tenantId: string, routineId: string): Promise<RoutineExport> {
@@ -638,11 +699,14 @@ export class WorkflowsService {
       );
     }
     const bundle = await this.exportRoutine(tenantId, routineId);
+    // Граф v2 как хранится (V3-13): V2-представление экспорта теряет вебхуки и чат-команды.
+    const { draft, published } = await this.getVersionRowsV3(tenantId, routineId);
+    const graph = (draft ?? published)?.graph ?? bundle.graph;
     return this.importRoutine(
       tenantId,
       {
         folderId: body.folderId ?? source.folderId,
-        bundle,
+        bundle: { routine: bundle.routine, graph },
         name: body.name ?? `${source.name} (копия)`.slice(0, 200),
       },
       actor,
@@ -652,35 +716,42 @@ export class WorkflowsService {
 
   async importRoutine(
     tenantId: string,
-    body: RoutineImportRequest,
+    body: Omit<RoutineImportRequest, 'bundle'> & {
+      /** `graph` — v1 (`elsync.routine`) или v2 (`elsync.workflow`, V3-13). */
+      bundle: Pick<RoutineImportRequest['bundle'], 'routine'> & { graph: unknown };
+    },
     actor: AuditActor,
     auditAs: { action: 'routine.import' | 'routine.clone'; sourceRoutineId?: string } = {
       action: 'routine.import',
     },
   ): Promise<RoutineImportResponse> {
-    const parsedGraph = RoutineGraphSchema.parse(body.bundle.graph);
+    const keys = await this.validator.catalogKeys(tenantId);
+    const parsedGraph = toWorkflowGraphV2(body.bundle.graph, keys);
     const missingElements: Array<{ key: string; version: string }> = [];
     const seen = new Set<string>();
 
     for (const node of parsedGraph.nodes) {
-      const id = `${node.elementKey}@${node.elementVersion}`;
+      const id = `${node.nodeType}@${node.nodeVersion}`;
       if (seen.has(id)) continue;
       seen.add(id);
       const exists = await this.prisma.nodeDefinition.findUnique({
         where: {
           tenantId_key_version: {
             tenantId,
-            key: canonicalNodeKey(node.elementKey),
-            version: node.elementVersion,
+            key: canonicalNodeKey(keys.elementKeyOf(node.nodeType)),
+            version: node.nodeVersion,
           },
         },
         select: { id: true },
       });
-      if (!exists) missingElements.push({ key: node.elementKey, version: node.elementVersion });
+      if (!exists) {
+        missingElements.push({ key: keys.elementKeyOf(node.nodeType), version: node.nodeVersion });
+      }
     }
 
     const validated =
       missingElements.length === 0 ? await this.validator.validate(tenantId, parsedGraph) : null;
+    const graphV2 = validated?.graph ?? parsedGraph;
 
     const result = await this.prisma.$transaction(async (tx) => {
       const folder = await tx.folder.findFirst({ where: { id: body.folderId, tenantId } });
@@ -709,9 +780,9 @@ export class WorkflowsService {
           priority: body.bundle.routine.priority,
         },
       });
-      const draftGraph: RoutineGraph = {
-        ...parsedGraph,
-        nodes: parsedGraph.nodes.map((n) => ({
+      const draftGraph: WorkflowGraph = {
+        ...graphV2,
+        nodes: graphV2.nodes.map((n) => ({
           ...n,
           status: 'DRAFT',
           approved: false,
@@ -758,7 +829,7 @@ export class WorkflowsService {
       );
       return {
         routine: toRoutineDto(updated),
-        draftVersion: toVersionDto(version),
+        draftVersion: toVersionDto(version, keys),
         missingElements,
       };
     });
@@ -820,12 +891,16 @@ export class WorkflowsService {
     return toRoutineDto(updated);
   }
 
+  /**
+   * Проекции версии из графа v2 (V3-13): `NodeInstance`, `Edge` с портами `fromPort/toPort`
+   * и `TriggerState` по TRIGGER-узлам с не-ручной `activation` (ключ — `nodeKey` узла).
+   */
   private async materializeVersionRows(
     tx: Prisma.TransactionClient,
     tenantId: string,
     routineId: string,
     routineVersionId: string,
-    graph: RoutineGraph,
+    graph: WorkflowGraph,
     nodesByKey: Map<string, { elementDefinitionId: string; config: unknown }>,
   ): Promise<void> {
     for (const node of graph.nodes) {
@@ -856,28 +931,29 @@ export class WorkflowsService {
           workflowVersionId: routineVersionId,
           fromNodeKey: edge.from,
           toNodeKey: edge.to,
-          fromPort: edge.fromPort ?? null,
-          toPort: edge.toPort ?? null,
+          fromPort: edge.fromPort,
+          toPort: edge.toPort,
         },
       });
     }
-    for (const trigger of graph.triggers) {
-      const sourceConfig = trigger.sourceNodeId
-        ? nodesByKey.get(trigger.sourceNodeId)?.config
-        : undefined;
+    for (const node of graph.nodes) {
+      const state = node.activation ? triggerStateOf(node.activation) : null;
+      if (!state) continue;
       await tx.triggerState.create({
         data: {
           tenantId,
           workflowId: routineId,
           workflowVersionId: routineVersionId,
-          triggerKey: trigger.id,
-          // V3: ключ TRIGGER-узла; у V2-триггера без источника — его собственный id.
-          nodeKey: trigger.sourceNodeId ?? trigger.id,
-          type: triggerTypeToV3(trigger.type),
-          enabled: trigger.enabled,
-          sourceNodeKey: trigger.sourceNodeId ?? null,
-          config: (trigger.config ?? {}) as Prisma.InputJsonValue,
-          cursorFingerprint: computeCursorFingerprint(trigger, sourceConfig),
+          triggerKey: node.id,
+          nodeKey: node.id,
+          type: state.type,
+          enabled: node.disabled !== true,
+          sourceNodeKey: node.id,
+          config: state.config as Prisma.InputJsonValue,
+          cursorFingerprint: computeCursorFingerprint(
+            { type: state.legacyType ?? 'EVENT', sourceNodeId: node.id },
+            nodesByKey.get(node.id)?.config,
+          ),
         },
       });
     }
@@ -919,13 +995,17 @@ export function toRoutineDto(row: RoutineRow): Routine {
   };
 }
 
-export function toVersionDto(row: VersionRow): RoutineVersionView {
+/** V2-представление версии (`/routines/*`, до V3-28) поверх хранимого графа v2 (или legacy v1). */
+export function toVersionDto(
+  row: VersionRow,
+  keys: CatalogKeyMap = IDENTITY_CATALOG_KEYS,
+): RoutineVersionView {
   return {
     id: row.id,
     routineId: row.workflowId,
     version: row.version,
     status: row.status,
-    graph: RoutineGraphSchema.parse(row.graph),
+    graph: RoutineGraphSchema.parse(legacyGraphView(readStoredGraph(row.graph, keys), keys)),
     gitBranch: row.gitBranch,
     gitCommit: row.gitCommit,
     createdBy: row.createdBy,
@@ -935,4 +1015,22 @@ export function toVersionDto(row: VersionRow): RoutineVersionView {
 
 function majorSemver(version: string): string {
   return version.split('.')[0] ?? version;
+}
+
+/** Версия V3 (`/workflows/*`): граф v2 как хранится; строка v1 мигрируется на лету. */
+export function toWorkflowVersionDto(
+  row: VersionRow,
+  keys: CatalogKeyMap = IDENTITY_CATALOG_KEYS,
+): WorkflowVersion {
+  return {
+    id: row.id,
+    workflowId: row.workflowId,
+    version: row.version,
+    status: row.status,
+    graph: readStoredGraph(row.graph, keys),
+    gitBranch: row.gitBranch,
+    gitCommit: row.gitCommit,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+  };
 }

@@ -1,4 +1,3 @@
-import { JsonPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -12,13 +11,14 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type {
-  PayloadSnapshotView,
+  ExecutionSnapshotView,
   RunStatus,
   RunStepView,
   StepStatus,
   WorkflowGraph,
 } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { ExecutionDataViewerComponent } from '../../shared/execution-data-viewer/execution-data-viewer.component';
 import { ApiService } from '../../core/api.service';
 import { apiErrorMessage } from '../../core/api-error';
 import { RealtimeService } from '../../core/realtime.service';
@@ -33,7 +33,7 @@ type SnapshotSide = 'input' | 'output';
 
 type SnapshotState =
   | { state: 'loading' }
-  | { state: 'ready'; view: PayloadSnapshotView }
+  | { state: 'ready'; view: ExecutionSnapshotView }
   | { state: 'error'; message: string };
 
 interface ItemGroup {
@@ -81,7 +81,7 @@ export function groupStepsByItem(steps: readonly RunStepView[]): ItemGroup[] {
  */
 @Component({
   selector: 'els-run-step-log',
-  imports: [JsonPipe, TranslatePipe],
+  imports: [ExecutionDataViewerComponent, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section
@@ -196,44 +196,40 @@ export function groupStepsByItem(steps: readonly RunStepView[]): ItemGroup[] {
                         @switch (snapshotState(snapshotId)?.state) {
                           @case ('ready') {
                             @let view = snapshotView(snapshotId)!;
-                            <div class="text-[var(--el-text-muted)]">
-                              {{ 'RUN_LOG.KIND' | translate: { kind: view.kind } }}
-                            </div>
-                            @if (view.files.length > 0) {
-                              <ul class="mt-1">
-                                @for (file of view.files; track file.uri) {
-                                  <li class="font-mono text-[var(--el-text)]" [title]="file.uri">
-                                    {{ file.name }} · {{ file.mime }} ·
-                                    {{ formatBytes(file.sizeBytes) }}
-                                  </li>
-                                }
-                              </ul>
-                            }
-                            @if (view.data !== undefined) {
-                              @if (view.dataTruncated) {
-                                <p
-                                  class="mt-1 text-[var(--el-demo)]"
-                                  data-testid="run-log-truncated"
+                            <div
+                              class="mb-1 flex flex-wrap items-center gap-1 text-[var(--el-text-muted)]"
+                              data-testid="run-log-ports"
+                            >
+                              @for (port of portEntries(view); track port.name) {
+                                <span
+                                  class="rounded border border-[var(--el-border)] px-1 font-mono"
+                                  [attr.data-port]="port.name"
                                 >
                                   {{
-                                    'RUN_LOG.TRUNCATED'
-                                      | translate: { size: formatBytes(view.dataBytes) }
+                                    'RUN_LOG.PORT'
+                                      | translate: { port: port.name, count: port.count }
                                   }}
-                                </p>
+                                </span>
                               }
-                              <pre
-                                class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-[var(--el-text)]"
-                                >{{ isText(view.data) ? view.data : (view.data | json) }}</pre>
-                            } @else if (view.files.length === 0) {
-                              <p class="text-[var(--el-text-muted)]">
-                                {{ 'RUN_LOG.NO_DATA' | translate }}
+                              @if (view.legacy) {
+                                <span
+                                  class="rounded bg-[var(--el-bg-surface)] px-1"
+                                  data-testid="run-log-legacy"
+                                  [title]="'RUN_LOG.LEGACY_HINT' | translate"
+                                >
+                                  {{ 'RUN_LOG.LEGACY' | translate }}
+                                </span>
+                              }
+                            </div>
+                            @if (view.truncated) {
+                              <p class="mb-1 text-[var(--el-demo)]" data-testid="run-log-truncated">
+                                {{
+                                  'RUN_LOG.TRUNCATED'
+                                    | translate: { size: formatBytes(view.itemsBytes) }
+                                }}
                               </p>
                             }
-                            @if (hasMeta(view)) {
-                              <pre
-                                class="mt-1 overflow-auto font-mono text-[11px] text-[var(--el-text-muted)]"
-                                >{{ view.meta | json }}</pre>
-                            }
+                            <els-execution-data-viewer [items]="view.items" />
                           }
                           @case ('error') {
                             <p class="text-[var(--el-danger)]" role="alert">
@@ -377,7 +373,7 @@ export class RunStepLogComponent {
     return this.snapshots().get(snapshotId);
   }
 
-  snapshotView(snapshotId: string): PayloadSnapshotView | null {
+  snapshotView(snapshotId: string): ExecutionSnapshotView | null {
     const state = this.snapshots().get(snapshotId);
     return state?.state === 'ready' ? state.view : null;
   }
@@ -387,12 +383,14 @@ export class RunStepLogComponent {
     return state?.state === 'error' ? state.message : '';
   }
 
-  isText(value: unknown): value is string {
-    return typeof value === 'string';
-  }
-
-  hasMeta(view: PayloadSnapshotView): boolean {
-    return Object.keys(view.meta).length > 0;
+  /** Порты снапшота с числом items (`main` первым, как в `items`). */
+  portEntries(view: ExecutionSnapshotView): { name: string; count: number }[] {
+    const ports = view.ports ?? { main: view.items.length };
+    return Object.entries(ports)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) =>
+        a.name === 'main' ? -1 : b.name === 'main' ? 1 : a.name.localeCompare(b.name),
+      );
   }
 
   formatDuration(ms: number): string {

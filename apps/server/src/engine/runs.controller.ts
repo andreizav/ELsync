@@ -16,7 +16,7 @@ import {
   RunsQuerySchema,
   type ConfirmStepRequest,
   type CreateRunRequest,
-  type PayloadSnapshotView,
+  type ExecutionSnapshotView,
   type RunStepView,
   type RunStepsQuery,
   type RunView,
@@ -80,7 +80,7 @@ export class RunsController {
     @Origin() origin: RequestOrigin,
     @Param('id', idPipe) runId: string,
     @Param('snapshotId', idPipe) snapshotId: string,
-  ): Promise<PayloadSnapshotView> {
+  ): Promise<ExecutionSnapshotView> {
     return this.runs.getSnapshot(origin.tenantId, runId, snapshotId);
   }
 

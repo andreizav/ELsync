@@ -504,9 +504,10 @@
     "DURATION_S": "{{s}} с",
     "INPUT": "Вход",
     "OUTPUT": "Выход",
-    "KIND": "Вид: {{kind}}",
-    "TRUNCATED": "Показано начало данных, полный размер — {{size}}",
-    "NO_DATA": "Нет данных"
+    "TRUNCATED": "Показано начало json (≤ 16 КБ на item), полный размер батча — {{size}}",
+    "PORT": "{{port}}: {{count}}",
+    "LEGACY": "V2",
+    "LEGACY_HINT": "Снапшот записан движком V2 и показан через fromLegacyPayload"
   },
   "EXPERIENCE": {
     "TITLE": "Похожий опыт",
@@ -608,6 +609,10 @@
       "QUEUE_MODE_STATUS": {
         "TITLE": "Queue Mode: роли и воркеры",
         "DESC": "Индикатор main ● · workers N ● и деградация без воркеров"
+      },
+      "DAG_STEP_INSPECTOR": {
+        "TITLE": "DAG-раннер: шаг и батч по портам",
+        "DESC": "Fan-out/fan-in одного root item, items по портам, неактивная ветка If — SKIPPED без ошибки"
       }
     },
     "WORKTREE_V3": {
@@ -637,6 +642,11 @@
     "QUEUE_MODE": {
       "HEALTHY": "main ставит задачи в workflow_runs, 2 воркера исполняют",
       "DEGRADED": "Воркеры упали: запуски ждут в очереди (жёлтый статус)"
+    },
+    "DAG": {
+      "BRANCH_INACTIVE": "BRANCH_INACTIVE — ветка не активирована",
+      "MERGED_INPUT": "Вход Destination: 2 items из двух веток (один rootItemId)",
+      "EMPTY": "Шагов нет"
     }
   },
   "EXEC_DATA": {

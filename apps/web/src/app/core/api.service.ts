@@ -50,7 +50,7 @@ import type {
   PutModelPriceRequest,
   PutModelProfileRequest,
   RebaseAgentJobResponse,
-  PayloadSnapshotView,
+  ExecutionSnapshotView,
   RunStepView,
   RunStepsQuery,
   RunView,
@@ -186,9 +186,9 @@ export class ApiService {
   }
 
   /** Снапшот входа/выхода шага для журнала (§18, журнал шагов). */
-  getRunSnapshot(runId: string, snapshotId: string): Promise<PayloadSnapshotView> {
+  getRunSnapshot(runId: string, snapshotId: string): Promise<ExecutionSnapshotView> {
     return firstValueFrom(
-      this.http.get<PayloadSnapshotView>(`${BASE}/runs/${runId}/snapshots/${snapshotId}`),
+      this.http.get<ExecutionSnapshotView>(`${BASE}/runs/${runId}/snapshots/${snapshotId}`),
     );
   }
 
