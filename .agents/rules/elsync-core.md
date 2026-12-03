@@ -56,4 +56,5 @@
 ## 5. Сборка, тесты, коммиты
 - Перед коммитом тикета: `pnpm format && pnpm build && pnpm typecheck && pnpm test && pnpm lint && pnpm format:check` (+ `pnpm test:int` и `pnpm test:e2e`/`test:e2e:full` при изменении БД/API/UI) — зелёные; `pnpm ui:snap` для UI-First отчёта.
 - Коммит-save point на тикет: `feat(scope): V3-NN — …`; отметка `[x]` в `docs/v3-refactor-plan.md`.
+- Авто-мерж: после зелёных гейтов тикета или отдельной задачи ветка сразу локально вливается в `main` (`git checkout main && git merge --no-ff <branch> -m "merge: …"`) **без запроса подтверждения** (`git push`, `--force`, удаление веток — по-прежнему только с подтверждения).
 - Ветки: `feat/v3-<phase>-<slug>` для тикетов V3; агентские worktree — `feat/workflow-<slug>`, `feat/node-<key>`, `feat/setting-<key>`, `feat/chat-<slug>`.
