@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { orchestratorForChatTarget } from './orchestrator.js';
 import {
   AGENT_LOG_TTL_DAYS_MAX,
   AGENT_LOG_TTL_DAYS_MIN,
@@ -253,5 +254,87 @@ describe('V3-19: контракты agent_instructions, SubagentRouter и дис
       },
     });
     expect(runEnv.type).toBe('subagent.run');
+  });
+});
+
+describe('orchestratorForChatTarget (V3-11c: инструкция уходит выбранной модели)', () => {
+  const providerId = '01937a5e-0a01-7000-8000-00000000a001';
+
+  it('CLI-агент — ему же, с моделью, если она выбрана', () => {
+    expect(orchestratorForChatTarget({ type: 'cli', agent: 'gemini_cli' })).toEqual({
+      ok: true,
+      agent: 'gemini_cli',
+    });
+    expect(
+      orchestratorForChatTarget({ type: 'cli', agent: 'claude_cli', modelId: 'qwen3-coder' }),
+    ).toEqual({ ok: true, agent: 'claude_cli', modelId: 'qwen3-coder' });
+  });
+
+  it('модель Anthropic → Claude CLI, модель Gemini → Gemini CLI (с моделью)', () => {
+    expect(
+      orchestratorForChatTarget(
+        { type: 'provider', providerId, modelId: 'claude-sonnet-4-5' },
+        'ANTHROPIC',
+      ),
+    ).toEqual({ ok: true, agent: 'claude_cli', modelId: 'claude-sonnet-4-5' });
+    expect(
+      orchestratorForChatTarget(
+        { type: 'provider', providerId, modelId: 'gemini-2.5-pro' },
+        'GEMINI',
+      ),
+    ).toEqual({ ok: true, agent: 'gemini_cli', modelId: 'gemini-2.5-pro' });
+  });
+
+  it('локальная модель (LM Studio / Ollama) → Claude CLI на этой модели', () => {
+    for (const type of ['LM_STUDIO', 'OLLAMA'] as const) {
+      expect(
+        orchestratorForChatTarget({ type: 'provider', providerId, modelId: 'qwen2.5' }, type),
+      ).toEqual({ ok: true, agent: 'claude_cli', modelId: 'qwen2.5', localProviderId: providerId });
+    }
+  });
+
+  it('OpenAI-совместимый API и пустой выбор — не отправляются', () => {
+    expect(
+      orchestratorForChatTarget(
+        { type: 'provider', providerId, modelId: 'gpt-x' },
+        'OPENAI_COMPAT',
+      ),
+    ).toEqual({ ok: false, reason: 'UNSUPPORTED_PROVIDER' });
+    expect(orchestratorForChatTarget({ type: 'provider', providerId, modelId: 'm' })).toEqual({
+      ok: false,
+      reason: 'UNSUPPORTED_PROVIDER',
+    });
+    expect(orchestratorForChatTarget(null)).toEqual({ ok: false, reason: 'NO_TARGET' });
+  });
+
+  it('запрос: localProviderId — только Claude CLI и только с modelId', () => {
+    const base = { scopeType: 'PROJECT' as const, promptText: 'Сделай узел' };
+    expect(
+      CreateAgentInstructionRequestV3Schema.safeParse({
+        ...base,
+        targetOrchestrator: 'claude_cli',
+        modelId: 'qwen2.5',
+        localProviderId: providerId,
+      }).success,
+    ).toBe(true);
+    expect(
+      CreateAgentInstructionRequestV3Schema.safeParse({
+        ...base,
+        targetOrchestrator: 'gemini_cli',
+        modelId: 'qwen2.5',
+        localProviderId: providerId,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateAgentInstructionRequestV3Schema.safeParse({
+        ...base,
+        targetOrchestrator: 'claude_cli',
+        localProviderId: providerId,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateAgentInstructionRequestV3Schema.parse({ ...base, targetOrchestrator: 'gemini_cli' })
+        .targetOrchestrator,
+    ).toBe('gemini_cli');
   });
 });

@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import {
+  CLI_LOCAL_PROVIDER_TYPES,
   AGENT_LOG_TAIL_MAX_BYTES,
   ChatScopeTypeV3Schema,
   IdSchema,
@@ -42,6 +43,11 @@ export interface ListAgentInstructionsFilter {
  * Промежуточный `RUNNING` и итоговый `PUBLISHED` выводятся на лету из связанной `AgentJob`,
  * а обновления в UI доставляются через Socket.IO (`agent.instruction.updated`) в RAM.
  */
+/** «claude_cli · qwen2.5-coder» — кому ушла инструкция (V3-11c: тот, кто выбран в пульте). */
+function orchestratorLabel(body: CreateAgentInstructionRequestV3): string {
+  return body.modelId ? `${body.targetOrchestrator} · ${body.modelId}` : body.targetOrchestrator;
+}
+
 @Injectable()
 export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycleHooks {
   private readonly logger = new Logger(AgentInstructionsService.name);
@@ -146,6 +152,28 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
   ): Promise<AgentInstructionView> {
     const resolved = await this.resolveJobPromptAndNamespace(tenantId, body);
 
+    if (body.localProviderId !== undefined) {
+      // V3-11c: Claude CLI на локальной модели — только включённый LM Studio / Ollama тенанта.
+      const provider = await this.prisma.aiProvider.findFirst({
+        where: { id: body.localProviderId, tenantId },
+        select: { type: true, enabled: true, baseUrl: true },
+      });
+      const localTypes: readonly string[] = CLI_LOCAL_PROVIDER_TYPES;
+      if (
+        !provider ||
+        !provider.enabled ||
+        !provider.baseUrl ||
+        !localTypes.includes(provider.type)
+      ) {
+        throw new ElsyncError(
+          'LOCAL_PROVIDER_INVALID',
+          'Локальный провайдер не найден, выключен или не LM Studio / Ollama',
+          { localProviderId: body.localProviderId },
+          { status: 400 },
+        );
+      }
+    }
+
     if (body.chatSessionId) {
       const thread = await this.prisma.chatThread.findFirst({
         where: { id: body.chatSessionId, tenantId },
@@ -205,8 +233,8 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
             threadId: body.chatSessionId,
             role: 'assistant',
             status: 'COMPLETED',
-            content: `Инструкция передана CLI-оркестратору (${body.targetOrchestrator}) в изолированный worktree.`,
-            modelUsed: body.targetOrchestrator,
+            content: `Инструкция передана CLI-оркестратору (${orchestratorLabel(body)}) в изолированный worktree.`,
+            modelUsed: orchestratorLabel(body).slice(0, 200),
             cards: cards as unknown as Prisma.InputJsonValue,
           },
         });
@@ -226,6 +254,8 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
             scopeType: body.scopeType,
             ...(body.scopeId !== undefined && { scopeId: body.scopeId }),
             targetOrchestrator: body.targetOrchestrator,
+            ...(body.modelId !== undefined && { modelId: body.modelId }),
+            ...(body.localProviderId !== undefined && { localProviderId: body.localProviderId }),
             agentJobId: createdJob.id,
           },
         },
@@ -392,6 +422,7 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
     const model = {
       agent: body.targetOrchestrator,
       ...(body.modelId !== undefined && { modelId: body.modelId }),
+      ...(body.localProviderId !== undefined && { localProviderId: body.localProviderId }),
     };
 
     if (body.scopeType === 'WORKFLOW') {

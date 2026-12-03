@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -42,27 +42,49 @@ const CLI_AGENT_INCLUDE = {
 const VERSION_CHECK_TIMEOUT_MS = 10_000;
 
 /**
- * Ищет исполняемый файл `claude` на `PATH` без запуска оболочки.
+ * Ищет исполняемый файл `name` на `PATH` без запуска оболочки. Каталог разворачивается в реальный
+ * путь: у fnm `PATH` указывает во временный `fnm_multishells/<pid>/bin`, который исчезает вместе
+ * с оболочкой, — в БД сохраняется постоянный `.../node-versions/<v>/installation/bin/<name>`.
  */
-export function discoverClaudeBinary(
+export function discoverCliBinary(
+  name: string,
   pathEnv: string | undefined = process.env['PATH'],
 ): string | null {
   if (!pathEnv) return null;
   for (const dir of pathEnv.split(path.delimiter)) {
     const trimmed = dir.trim();
     if (!trimmed) continue;
-    const candidate = path.join(trimmed, 'claude');
+    const candidate = path.join(trimmed, name);
     try {
       accessSync(candidate, constants.X_OK);
-      if (statSync(candidate).isFile()) {
-        return candidate;
-      }
+      if (!statSync(candidate).isFile()) continue;
+      const stable = path.join(realpathSync(trimmed), name);
+      accessSync(stable, constants.X_OK);
+      return stable;
     } catch {
       // Переходим к следующему каталогу PATH
     }
   }
   return null;
 }
+
+export function discoverClaudeBinary(
+  pathEnv: string | undefined = process.env['PATH'],
+): string | null {
+  return discoverCliBinary('claude', pathEnv);
+}
+
+/** V3-11c: Gemini CLI (`gemini`, npm `@google/gemini-cli`). */
+export function discoverGeminiBinary(
+  pathEnv: string | undefined = process.env['PATH'],
+): string | null {
+  return discoverCliBinary('gemini', pathEnv);
+}
+
+const CLI_BINARY_DISCOVERY: Record<CliAgentType, () => string | null> = {
+  CLAUDE_CLI: () => discoverClaudeBinary(),
+  GEMINI_CLI: () => discoverGeminiBinary(),
+};
 
 export function extractCliVersion(output: string): string | null {
   const cleaned = output.trim();
@@ -119,14 +141,26 @@ export class CliAgentsService {
         }));
   }
 
+  /** Claude CLI и Gemini CLI, найденные на `PATH`, регистрируются автоматически (по одному на тип). */
+  async ensureDiscovered(tenantId: string): Promise<void> {
+    for (const type of ['CLAUDE_CLI', 'GEMINI_CLI'] as const) {
+      await this.ensureTypeDiscovered(tenantId, type);
+    }
+  }
+
+  /** @deprecated V3-11c — используйте `ensureDiscovered`. */
   async ensureClaudeDiscovered(tenantId: string): Promise<void> {
+    await this.ensureTypeDiscovered(tenantId, 'CLAUDE_CLI');
+  }
+
+  private async ensureTypeDiscovered(tenantId: string, type: CliAgentType): Promise<void> {
     const existing = await this.prisma.cliAgent.findFirst({
-      where: { tenantId, type: 'CLAUDE_CLI' },
+      where: { tenantId, type },
       select: { id: true },
     });
     if (existing) return;
 
-    const discovered = discoverClaudeBinary();
+    const discovered = CLI_BINARY_DISCOVERY[type]();
     if (!discovered) return;
 
     const hasDefault =
@@ -135,16 +169,16 @@ export class CliAgentsService {
     await this.prisma.cliAgent.create({
       data: {
         tenantId,
-        type: 'CLAUDE_CLI',
+        type,
         binPath: discovered,
-        isDefault: !hasDefault,
+        isDefault: type === 'CLAUDE_CLI' && !hasDefault,
         authMode: 'subscription_login',
       },
     });
   }
 
   async list(tenantId: string): Promise<CliAgentView[]> {
-    await this.ensureClaudeDiscovered(tenantId);
+    await this.ensureDiscovered(tenantId);
     const rows = await this.prisma.cliAgent.findMany({
       where: { tenantId },
       include: CLI_AGENT_INCLUDE,
@@ -346,26 +380,23 @@ export class CliAgentsService {
   }
 
   async resolveForJob(tenantId: string, agentKind: 'claude_cli' | 'gemini_cli'): Promise<CliAgent> {
-    if (agentKind === 'claude_cli') {
-      await this.ensureClaudeDiscovered(tenantId);
-    }
-
     const type: CliAgentType = agentKind === 'gemini_cli' ? 'GEMINI_CLI' : 'CLAUDE_CLI';
+    await this.ensureTypeDiscovered(tenantId, type);
+
     const existing = await this.prisma.cliAgent.findFirst({
       where: { tenantId, type },
       orderBy: [{ isDefault: 'desc' }, { id: 'asc' }],
     });
     if (existing) return existing;
 
-    const binPath = agentKind === 'gemini_cli' ? 'gemini' : (discoverClaudeBinary() ?? 'claude');
+    // Не найден на PATH сервера: запись с голым именем — дочерний процесс ищет его по своему PATH.
     const hasDefault =
       (await this.prisma.cliAgent.count({ where: { tenantId, isDefault: true } })) > 0;
-
     return this.prisma.cliAgent.create({
       data: {
         tenantId,
         type,
-        binPath,
+        binPath: agentKind === 'gemini_cli' ? 'gemini' : 'claude',
         isDefault: type === 'CLAUDE_CLI' && !hasDefault,
         authMode: 'subscription_login',
       },

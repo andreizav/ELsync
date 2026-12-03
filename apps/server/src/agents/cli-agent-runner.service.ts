@@ -33,6 +33,8 @@ export type StreamJsonEvent =
   | { kind: 'invalid_json'; raw: string }
   | { kind: 'init'; sessionId: string | null; model: string | null }
   | { kind: 'assistant'; sessionId: string | null; blocks: ParsedAssistantBlock[] }
+  /** V3-11c: Gemini CLI печатает ответ дельтами — склеиваются до инструмента / итога. */
+  | { kind: 'assistant_delta'; text: string }
   | {
       kind: 'result';
       sessionId: string | null;
@@ -59,8 +61,15 @@ export interface CliRunRequest {
   apiUrl: string;
   jobToken: string;
   explicitModelId?: string | null;
+  /** V3-11c: Claude CLI на модели локального провайдера (выбор модели в пульте), вне `authMode`. */
+  localOverride?: CliLocalOverride | null;
   timeoutMs?: number;
   killGraceMs?: number;
+}
+
+export interface CliLocalOverride {
+  providerId: string;
+  modelId: string;
 }
 
 export interface CliRunOutcome {
@@ -132,6 +141,8 @@ export function buildCliChildEnv(params: {
   apiUrl?: string | null | undefined;
   jobToken?: string | null | undefined;
   anthropicApiKey?: string | null | undefined;
+  /** V3-11c: ключ Gemini CLI (`authMode = api_key`). */
+  geminiApiKey?: string | null | undefined;
   localEndpoint?: CliLocalEndpoint | null | undefined;
 }): NodeJS.ProcessEnv {
   const username = resolveOsUsername();
@@ -166,6 +177,13 @@ export function buildCliChildEnv(params: {
     env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1';
   } else if (params.anthropicApiKey) {
     env['ANTHROPIC_API_KEY'] = params.anthropicApiKey;
+  }
+  if (params.geminiApiKey) {
+    env['GEMINI_API_KEY'] = params.geminiApiKey;
+  }
+  // Gemini CLI с аккаунтом Google Workspace / Code Assist требует проект GCP (не секрет).
+  if (process.env['GOOGLE_CLOUD_PROJECT']?.trim()) {
+    env['GOOGLE_CLOUD_PROJECT'] = process.env['GOOGLE_CLOUD_PROJECT'].trim();
   }
   return env;
 }
@@ -298,6 +316,102 @@ function nonNegInt(val: unknown): number {
   return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : 0;
 }
 
+function asRecord(val: unknown): Record<string, unknown> | null {
+  return typeof val === 'object' && val !== null && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * V3-11c: строка `-o stream-json` Gemini CLI (≥ 0.70): `init { session_id, model }`,
+ * `message { role, content, delta? }`, `tool_use { tool_name, tool_id, parameters }`,
+ * `tool_result`, `error { severity, message }`, `result { status, error?, stats }`.
+ */
+export function parseGeminiStreamJsonLine(line: string): StreamJsonEvent {
+  const trimmed = line.trim();
+  if (!trimmed) return { kind: 'ignore' };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { kind: 'invalid_json', raw: trimmed.slice(0, 500) };
+  }
+  const obj = asRecord(parsed);
+  if (!obj) return { kind: 'unknown', eventType: typeof parsed };
+  const type = typeof obj['type'] === 'string' ? obj['type'] : 'unknown';
+
+  switch (type) {
+    case 'init':
+      return {
+        kind: 'init',
+        sessionId: typeof obj['session_id'] === 'string' ? obj['session_id'] : null,
+        model: typeof obj['model'] === 'string' ? obj['model'] : null,
+      };
+    case 'message': {
+      if (obj['role'] !== 'assistant' || typeof obj['content'] !== 'string') {
+        return { kind: 'ignore' };
+      }
+      return { kind: 'assistant_delta', text: obj['content'] };
+    }
+    case 'tool_use': {
+      if (typeof obj['tool_name'] !== 'string') return { kind: 'ignore' };
+      return {
+        kind: 'assistant',
+        sessionId: null,
+        blocks: [
+          {
+            type: 'tool_use',
+            ...(typeof obj['tool_id'] === 'string' && { id: obj['tool_id'] }),
+            name: obj['tool_name'],
+            ...(obj['parameters'] !== undefined && { input: obj['parameters'] }),
+          },
+        ],
+      };
+    }
+    case 'result': {
+      const stats = asRecord(obj['stats']) ?? {};
+      const models = asRecord(stats['models']);
+      const error = asRecord(obj['error']);
+      const isError = obj['status'] === 'error';
+      return {
+        kind: 'result',
+        sessionId: null,
+        isError,
+        resultText: isError
+          ? typeof error?.['message'] === 'string'
+            ? error['message']
+            : 'Gemini CLI завершился с ошибкой'
+          : null,
+        modelId: (models ? Object.keys(models)[0] : undefined) ?? null,
+        totalCostUsd: null,
+        inputTokens: nonNegInt(stats['input_tokens']),
+        outputTokens: nonNegInt(stats['output_tokens']),
+        cacheReadTokens: nonNegInt(stats['cached']),
+        cacheWriteTokens: 0,
+      };
+    }
+    default:
+      // `tool_result`, `error` (некритичные предупреждения) — только в дисковый лог.
+      return { kind: 'unknown', eventType: type };
+  }
+}
+
+const GEMINI_LOGIN_UNSUPPORTED_RE = /no longer supported for Gemini Code Assist|antigravity/i;
+
+/**
+ * V3-11c: вход в Gemini CLI через аккаунт Google (Code Assist для физлиц) больше не поддерживается —
+ * подсказываем рабочий путь: ключ AI Studio в режиме «API-ключ».
+ */
+export function withGeminiAuthHint(message: string): string {
+  if (!GEMINI_LOGIN_UNSUPPORTED_RE.test(message)) return message;
+  return `${message}\n\nВход Gemini CLI через аккаунт Google не поддерживается: в Настройках → CLI-агенты переключите Gemini CLI на «API-ключ» (GEMINI_API_KEY из Google AI Studio).`;
+}
+
+/** Разбор строки потока по типу CLI-агента. */
+export function parseCliStreamLine(type: CliAgent['type'], line: string): StreamJsonEvent {
+  return type === 'GEMINI_CLI' ? parseGeminiStreamJsonLine(line) : parseStreamJsonLine(line);
+}
+
 function defaultSpawn(
   command: string,
   args: readonly string[],
@@ -343,6 +457,7 @@ export class CliAgentRunner {
       agentInstructionId: request.agentInstructionId ?? null,
       nodeKey: request.nodeKey ?? null,
       explicitModelId: request.explicitModelId ?? null,
+      localOverride: request.localOverride ?? null,
       ...(request.timeoutMs !== undefined && { timeoutMs: request.timeoutMs }),
       ...(request.killGraceMs !== undefined && { killGraceMs: request.killGraceMs }),
       onSessionId: async (sessionId) => {
@@ -424,12 +539,18 @@ export class CliAgentRunner {
     tenantId: string,
     cliAgent: CliAgent,
     explicitModelId: string | null,
+    override: CliLocalOverride | null = null,
   ): Promise<{ endpoint: CliLocalEndpoint; providerType: ProviderType } | { error: string }> {
-    if (!cliAgent.localProviderId || !cliAgent.localModelId) {
+    if (cliAgent.type !== 'CLAUDE_CLI') {
+      return { error: 'Локальная модель доступна только Claude CLI' };
+    }
+    const providerId = override?.providerId ?? cliAgent.localProviderId;
+    const agentModelId = override?.modelId ?? cliAgent.localModelId;
+    if (!providerId || !agentModelId) {
       return { error: 'Для режима «Локальная модель» у CLI-агента не выбраны провайдер и модель' };
     }
     const provider = await this.prisma.aiProvider.findFirst({
-      where: { id: cliAgent.localProviderId, tenantId },
+      where: { id: providerId, tenantId },
       select: { type: true, baseUrl: true, enabled: true, secretId: true },
     });
     const allowed: readonly ProviderType[] = CLI_LOCAL_PROVIDER_TYPES;
@@ -447,7 +568,7 @@ export class CliAgentRunner {
       endpoint: {
         baseUrl: toAnthropicBaseUrl(provider.baseUrl),
         authToken,
-        modelId: resolveLocalCliModel(explicitModelId, cliAgent.localModelId),
+        modelId: override ? override.modelId : resolveLocalCliModel(explicitModelId, agentModelId),
       },
     };
   }
@@ -465,6 +586,7 @@ export class CliAgentRunner {
     agentInstructionId?: string | null;
     nodeKey: string | null;
     explicitModelId: string | null;
+    localOverride?: CliLocalOverride | null;
     timeoutMs?: number;
     killGraceMs?: number;
     onSessionId?: (sessionId: string) => Promise<void>;
@@ -489,17 +611,22 @@ export class CliAgentRunner {
       const revealed = await this.secrets.reveal(params.tenantId, params.cliAgent.secretId);
       anthropicApiKey = revealed.reveal();
     }
+    const isGemini = params.cliAgent.type === 'GEMINI_CLI';
+    const geminiApiKey = isGemini ? anthropicApiKey : null;
+    if (isGemini) anthropicApiKey = null;
 
     let args = params.args;
     let explicitModelId = params.explicitModelId;
     let localEndpoint: CliLocalEndpoint | null = null;
     let usageProvider: ProviderType =
       params.cliAgent.type === 'GEMINI_CLI' ? 'GEMINI' : 'ANTHROPIC';
-    if (params.cliAgent.authMode === 'local_provider') {
+    const localOverride = params.localOverride ?? null;
+    if (params.cliAgent.authMode === 'local_provider' || localOverride) {
       const local = await this.resolveLocalEndpoint(
         params.tenantId,
         params.cliAgent,
         explicitModelId,
+        localOverride,
       );
       if ('error' in local) {
         return {
@@ -524,6 +651,7 @@ export class CliAgentRunner {
       apiUrl: params.apiUrl,
       jobToken: params.jobToken,
       anthropicApiKey,
+      geminiApiKey,
       localEndpoint,
     });
 
@@ -557,9 +685,27 @@ export class CliAgentRunner {
       await params.onSessionId?.(sessionId);
     };
 
+    // V3-11c: дельты Gemini склеиваются в один текстовый блок до инструмента/итога.
+    let pendingText = '';
+    let fullText = '';
+    const flushPendingText = async (): Promise<void> => {
+      if (!pendingText.trim()) {
+        pendingText = '';
+        return;
+      }
+      const text = pendingText;
+      pendingText = '';
+      lastAssistantText = SecretScrubber.scrubString(text);
+      await params.onAssistantBlock?.({ type: 'text', text });
+    };
+
     const handleLine = async (line: string): Promise<void> => {
-      const event = parseStreamJsonLine(line);
+      const event = parseCliStreamLine(params.cliAgent.type, line);
       switch (event.kind) {
+        case 'assistant_delta':
+          pendingText += event.text;
+          fullText += event.text;
+          return;
         case 'ignore':
           return;
         case 'invalid_json':
@@ -579,6 +725,7 @@ export class CliAgentRunner {
           return;
         }
         case 'assistant': {
+          await flushPendingText();
           await recordSessionId(event.sessionId);
           for (const block of event.blocks) {
             if (block.type === 'text' && block.text) {
@@ -589,7 +736,14 @@ export class CliAgentRunner {
           return;
         }
         case 'result': {
+          await flushPendingText();
           await recordSessionId(event.sessionId);
+          if (event.resultText === null && !event.isError && fullText.trim()) {
+            // Gemini CLI не повторяет ответ в `result`: итог — весь текст ассистента.
+            const scrubbed = SecretScrubber.scrubString(fullText.trim());
+            summary = scrubbed;
+            await params.onResultSummary?.(scrubbed);
+          }
           if (event.resultText !== null) {
             const scrubbed = SecretScrubber.scrubString(event.resultText);
             summary = scrubbed;
@@ -604,7 +758,11 @@ export class CliAgentRunner {
 
           const provider = usageProvider;
           const source = params.cliAgent.type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli';
-          const modelId = event.modelId ?? explicitModelId ?? initModel ?? 'claude-cli-default';
+          const modelId =
+            event.modelId ??
+            explicitModelId ??
+            initModel ??
+            (isGemini ? 'gemini-cli-default' : 'claude-cli-default');
           // Локальная модель бесплатна: «стоимость» из прайса Claude CLI к ней не относится.
           const costUsd = localEndpoint ? 0 : event.totalCostUsd;
           const costSource = costUsd !== null ? 'reported' : 'unknown';
@@ -715,6 +873,7 @@ export class CliAgentRunner {
       stdoutBuffer = '';
     }
     await lineChain;
+    await flushPendingText();
     if (params.agentJobId && this.agentLogs) {
       await this.agentLogs.close(params.agentJobId).catch(() => {});
     }
@@ -738,6 +897,8 @@ export class CliAgentRunner {
           }`;
       }
     }
+
+    if (errorMessage && isGemini) errorMessage = withGeminiAuthHint(errorMessage);
 
     return {
       ok,

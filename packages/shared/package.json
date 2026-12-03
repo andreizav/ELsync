@@ -18,6 +18,11 @@
       "@elsync/source": "./src/console-core.ts",
       "types": "./dist/console-core.d.ts",
       "default": "./dist/console-core.js"
+    },
+    "./orchestrator": {
+      "@elsync/source": "./src/orchestrator.ts",
+      "types": "./dist/orchestrator.d.ts",
+      "default": "./dist/orchestrator.js"
     }
   },
   "files": [

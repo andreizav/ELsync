@@ -157,7 +157,12 @@ export const AgentPromptSchema = z
     nodeKind: NodeKindSchema.optional(),
     elementKind: ElementKindSchema.optional(),
     /** `modelId` не задан — модель CLI по умолчанию, `--model` не передаётся (§11.2). */
-    model: z.strictObject({ agent: CliAgentKindSchema, modelId: z.string().min(1).optional() }),
+    model: z.strictObject({
+      agent: CliAgentKindSchema,
+      modelId: z.string().min(1).optional(),
+      /** V3-11c: Claude CLI на модели `modelId` этого локального провайдера (LM Studio / Ollama). */
+      localProviderId: IdSchema.optional(),
+    }),
     toggles: z.record(z.string(), z.boolean()).optional(),
     /** Только CHAT_FILE_WRITE: тред Чата проекта, из которого создана задача. */
     chatThreadId: IdSchema.optional(),

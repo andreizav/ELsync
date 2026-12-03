@@ -33,7 +33,13 @@ import { RedisService } from '../redis/redis.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { WorktreeService } from '../worktrees/worktree.service.js';
 import { CliAgentRunner, type CliRunOutcome } from './cli-agent-runner.service.js';
-import { buildAgentSystemPrompt, buildClaudeCliArgs } from './cli-args.builder.js';
+import {
+  buildAgentSystemPrompt,
+  buildClaudeCliArgs,
+  buildGeminiCliArgs,
+  buildGeminiPolicyToml,
+  buildGeminiWorkspaceSettings,
+} from './cli-args.builder.js';
 
 export const AGENT_JOBS_QUEUE_NAME = 'agent-jobs';
 
@@ -261,11 +267,17 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
         { encoding: 'utf8', mode: 0o600 },
       );
 
-      // Профиль `routine_build` определяет явную модель (§10.2, §11.2); пустой → без `--model`.
-      const explicitModelId = await this.resolveRoutineBuildModel(
-        data.tenantId,
-        prompt.model.modelId,
-      );
+      const isGemini = job.cliAgent.type === 'GEMINI_CLI';
+      // V3-11c: локальная модель, выбранная в пульте, — Claude CLI на LM Studio / Ollama.
+      const localOverride =
+        !isGemini && prompt.model.localProviderId && prompt.model.modelId
+          ? { providerId: prompt.model.localProviderId, modelId: prompt.model.modelId }
+          : null;
+      // Профиль `routine_build` определяет явную модель Claude (§10.2, §11.2); пустой → без
+      // `--model`. Gemini CLI берёт только явно выбранную модель Gemini (профиль — про Claude).
+      const explicitModelId = isGemini
+        ? (prompt.model.modelId?.trim() ?? null)
+        : await this.resolveRoutineBuildModel(data.tenantId, prompt.model.modelId);
 
       const experienceHits = await this.fetchExperienceHits(data.tenantId, data.promptText);
       const systemPrompt = buildAgentSystemPrompt({
@@ -276,13 +288,35 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
         experienceHits,
       });
 
-      const cliArgs = buildClaudeCliArgs({
-        prompt: data.promptText,
-        mcpConfigPath: mcpJsonPath,
-        systemPrompt,
-        modelId: explicitModelId,
-        resumeSessionId: data.mode === 'resume' ? job.cliSessionId : null,
-      });
+      let cliArgs: string[];
+      if (isGemini) {
+        // MCP-шлюз elsync и политика инструментов — в файлах worktree (вне git).
+        await this.worktrees.ensureWorktreeGitExclude(job.worktree.path, '.gemini/');
+        const geminiDir = path.join(job.worktree.path, '.gemini');
+        await mkdir(geminiDir, { recursive: true });
+        await writeFile(
+          path.join(geminiDir, 'settings.json'),
+          buildGeminiWorkspaceSettings({ mcpBinPath, apiUrl, jobToken }),
+          { encoding: 'utf8', mode: 0o600 },
+        );
+        const policyPath = path.join(elsyncDir, 'gemini-policy.toml');
+        await writeFile(policyPath, buildGeminiPolicyToml(), 'utf8');
+        cliArgs = buildGeminiCliArgs({
+          prompt: data.promptText,
+          systemPrompt,
+          policyPath,
+          modelId: explicitModelId,
+          resume: data.mode === 'resume' && job.cliSessionId !== null,
+        });
+      } else {
+        cliArgs = buildClaudeCliArgs({
+          prompt: data.promptText,
+          mcpConfigPath: mcpJsonPath,
+          systemPrompt,
+          modelId: explicitModelId,
+          resumeSessionId: data.mode === 'resume' ? job.cliSessionId : null,
+        });
+      }
 
       await this.prisma.agentJob.update({
         where: { id: job.id },
@@ -312,6 +346,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
         apiUrl,
         jobToken,
         explicitModelId,
+        localOverride,
       });
 
       const current = await this.prisma.agentJob.findFirst({

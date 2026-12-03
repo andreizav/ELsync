@@ -27,6 +27,7 @@ import {
   type RealtimeRoom,
 } from '@elsync/shared';
 import { estimateTokens } from '@elsync/shared/console-core';
+import { orchestratorForChatTarget } from '@elsync/shared/orchestrator';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
 import {
@@ -266,7 +267,9 @@ const CONSOLE_HINTS: readonly string[] = [
                       type="button"
                       data-testid="draft-send-to-orchestrator"
                       class="rounded-[var(--el-radius)] border border-[var(--el-accent)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--el-accent)] hover:bg-[rgba(47,129,247,0.12)] disabled:opacity-50"
-                      [disabled]="handingOffId() !== null"
+                      [disabled]="handingOffId() !== null || !handoffTargetLabel()"
+                      [attr.title]="handoffHint()"
+                      [attr.data-orchestrator]="handoffTargetLabel() || null"
                       (click)="handOffToOrchestrator(draft.text, msg.id)"
                     >
                       {{
@@ -275,6 +278,7 @@ const CONSOLE_HINTS: readonly string[] = [
                           : 'INSTRUCTION_CARD.SEND_TO_ORCHESTRATOR'
                         ) | translate
                       }}
+                      {{ handoffTargetLabel() && '· ' + handoffTargetLabel() }}
                     </button>
                   </div>
                 </div>
@@ -284,7 +288,9 @@ const CONSOLE_HINTS: readonly string[] = [
                     type="button"
                     data-testid="msg-send-to-orchestrator"
                     class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-2 py-0.5 text-[11px] text-[var(--el-text-muted)] hover:border-[var(--el-accent)] hover:text-[var(--el-text)] disabled:opacity-50"
-                    [disabled]="handingOffId() !== null"
+                    [disabled]="handingOffId() !== null || !handoffTargetLabel()"
+                    [attr.title]="handoffHint()"
+                    [attr.data-orchestrator]="handoffTargetLabel() || null"
                     (click)="handOffToOrchestrator(msg.content, msg.id)"
                   >
                     ⚡
@@ -294,6 +300,7 @@ const CONSOLE_HINTS: readonly string[] = [
                         : 'INSTRUCTION_CARD.SEND_TO_ORCHESTRATOR'
                       ) | translate
                     }}
+                    {{ handoffTargetLabel() && '· ' + handoffTargetLabel() }}
                   </button>
                 </div>
               }
@@ -452,6 +459,29 @@ export class ChatPanelComponent {
 
   readonly isConsole = computed(() => this.variant() !== 'drawer');
   readonly isPhone = computed(() => this.variant() === 'phone');
+  /**
+   * V3-11c: «Отдать CLI-оркестратору» уходит тому, кто выбран в списке моделей
+   * (CLI-агент, модель Anthropic/Gemini → свой CLI, локальная модель → Claude CLI на ней).
+   */
+  readonly handoffChoice = computed(() => {
+    const target = this.selectedTarget();
+    const key = this.selectedTargetKey();
+    const option = this.models.options().find((o) => o.key === key);
+    return orchestratorForChatTarget(target, option?.providerType);
+  });
+  readonly handoffTargetLabel = computed(() => {
+    const choice = this.handoffChoice();
+    if (!choice.ok) return '';
+    const agent = this.translate.instant(`WIZARD.AGENT_${choice.agent}`);
+    return choice.modelId ? `${agent} · ${choice.modelId}` : agent;
+  });
+  readonly handoffHint = computed(() => {
+    const target = this.handoffTargetLabel();
+    return target
+      ? this.translate.instant('INSTRUCTION_CARD.SEND_TO_HINT', { target })
+      : this.translate.instant('INSTRUCTION_CARD.UNSUPPORTED_TARGET');
+  });
+
   readonly selectedTargetLabel = computed(
     () => this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.label ?? null,
   );
@@ -568,8 +598,15 @@ export class ChatPanelComponent {
     try {
       const ctx = this.consoleContext();
       const currentThread = this.thread();
-      const sel = this.selectedTarget();
-      const targetOrchestrator = sel?.type === 'cli' ? sel.agent : 'claude_cli';
+      const choice = this.handoffChoice();
+      if (!choice.ok) {
+        throw new Error(this.translate.instant('INSTRUCTION_CARD.UNSUPPORTED_TARGET'));
+      }
+      const targetOrchestrator = choice.agent;
+      const model = {
+        ...(choice.modelId !== undefined && { modelId: choice.modelId }),
+        ...(choice.localProviderId !== undefined && { localProviderId: choice.localProviderId }),
+      };
 
       let body: CreateAgentInstructionRequestV3;
       if (ctx?.scopeType === 'NODE' && ctx.nodeId && ctx.workflowId) {
@@ -580,6 +617,7 @@ export class ChatPanelComponent {
           namespace: `workflow:${ctx.workflowId}`,
           promptText: trimmed,
           targetOrchestrator,
+          ...model,
           ...(currentThread && { chatSessionId: currentThread.id }),
           sourceMessageId,
         };
@@ -594,6 +632,7 @@ export class ChatPanelComponent {
           namespace: `workflow:${wfId}`,
           promptText: trimmed,
           targetOrchestrator,
+          ...model,
           ...(currentThread && { chatSessionId: currentThread.id }),
           sourceMessageId,
         };
@@ -603,6 +642,7 @@ export class ChatPanelComponent {
           namespace: 'default',
           promptText: trimmed,
           targetOrchestrator,
+          ...model,
           ...(currentThread && { chatSessionId: currentThread.id }),
           sourceMessageId,
         };

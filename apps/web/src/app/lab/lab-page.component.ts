@@ -28,6 +28,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { MOCK_HEALTH } from '../testing/mock-fixtures';
 import { MockBackend } from '../dev/mock-api/mock-backend';
 import { ChatPanelComponent } from '../features/chat/chat-panel.component';
+import { CliAgentsTabComponent } from '../features/settings/tabs/cli-agents-tab.component';
 import { PhoneConsoleComponent } from '../features/phone/phone-console.component';
 import { PhoneDataScreenComponent } from '../features/phone/phone-data-screen.component';
 import { PhoneFrameComponent } from '../features/phone/phone-frame.component';
@@ -131,6 +132,7 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     TokenBudgetsPanelComponent,
     RunStepLogComponent,
     ChatPanelComponent,
+    CliAgentsTabComponent,
     PhoneConsoleComponent,
     PhoneDataScreenComponent,
     PhoneFrameComponent,
@@ -659,6 +661,19 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       <els-user-input-card [request]="userInput" />
                     </div>
                   }
+                  @case ('cli-orchestrators') {
+                    <div class="flex flex-wrap gap-6" data-testid="lab-cli-orchestrators">
+                      <div class="h-[40rem] w-[420px] border border-[var(--el-border)]">
+                        <els-chat-panel
+                          variant="phone"
+                          [thread]="filled(s) ? geminiThread : null"
+                        />
+                      </div>
+                      <div class="w-[720px] border border-[var(--el-border)] p-3">
+                        <els-cli-agents-tab />
+                      </div>
+                    </div>
+                  }
                   @case ('subagent-instructions') {
                     <els-lab-subagent-instructions />
                   }
@@ -715,6 +730,10 @@ export class LabPageComponent implements OnDestroy {
   readonly configSchema = CONFIG_SCHEMA;
   readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
   readonly streamThread = MOCK_STREAM_THREAD;
+  /** V3-11c: тред с выбранным Gemini CLI — «Отдать CLI-оркестратору» уходит ему. */
+  readonly geminiThread = this.chatThread
+    ? { ...this.chatThread, target: { type: 'cli' as const, agent: 'gemini_cli' as const } }
+    : null;
   readonly userInput = MOCK_USER_INPUT;
   readonly executionItems = EXECUTION_ITEMS;
   /** V3-14: If → две ветки → Merge, порты из манифестов `flow.*.action`. */

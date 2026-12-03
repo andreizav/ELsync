@@ -7,7 +7,7 @@ import {
   type ChatThread,
   type ConsoleContext,
 } from '@elsync/shared';
-import { buildClaudeReadOnlyChatArgs } from '../agents/cli-args.builder.js';
+import { buildReadOnlyChatArgsFor } from '../agents/cli-args.builder.js';
 import { CliAgentRunner } from '../agents/cli-agent-runner.service.js';
 import { CliAgentsService } from '../agents/cli-agents.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -312,13 +312,13 @@ export class ChatEngineService {
       turns.at(-1)?.content ?? '',
     ].join('\n\n');
 
-    const args = buildClaudeReadOnlyChatArgs({
+    const args = buildReadOnlyChatArgsFor(cliAgent.type, {
       prompt: promptText,
       systemPrompt: CLI_SYSTEM_CONTRACT,
       modelId: thread.target.modelId,
     });
-    // cwd = ELSYNC_REPO_DIR допустим исключительно в read-only режиме (`--permission-mode plan`,
-    // `--allowedTools Read,Glob,Grep`, без Edit/Write/Bash/MCP записи), инвариант §1.12.
+    // cwd = ELSYNC_REPO_DIR допустим исключительно в read-only режиме (Claude: `--permission-mode
+    // plan`, `--allowedTools Read,Glob,Grep`; Gemini: `--approval-mode plan`; без MCP), §1.12.
     const repoDir = path.resolve(process.env['ELSYNC_REPO_DIR']?.trim() || process.cwd());
     const outcome = await this.cliRunner.runReadOnlyChat({
       tenantId,
