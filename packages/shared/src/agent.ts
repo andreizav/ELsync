@@ -3,6 +3,7 @@ import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
 import { SecretInputSchema, SecretMetaSchema, SettingKeySchema } from './settings.js';
 
+/** @deprecated V2 — используйте `AgentJobKindV3Schema` (V3, снимается в V3-28). */
 export const AgentJobKindSchema = z.enum([
   'CREATE_ROUTINE',
   'EDIT_ROUTINE',
@@ -12,13 +13,19 @@ export const AgentJobKindSchema = z.enum([
   /** Режим «Создание файлов» Чата проекта (§3.7): скиллы, README, docs, отчёты — через worktree. */
   'CHAT_FILE_WRITE',
 ]);
+/** @deprecated V2 — используйте `AgentJobKindV3` (V3, снимается в V3-28). */
 export type AgentJobKind = z.infer<typeof AgentJobKindSchema>;
 
-/** Вид worktree (≡ Prisma `WorktreeKind`); ветка `feat/<kind>-<slug>`. */
+/**
+ * Вид worktree (≡ Prisma `WorktreeKind`); ветка `feat/<kind>-<slug>`.
+ * @deprecated V2 — используйте `WorktreeKindV3Schema` (V3, снимается в V3-28).
+ */
 export const WorktreeKindSchema = z.enum(['ROUTINE', 'ELEMENT', 'SETTING', 'CHAT']);
+/** @deprecated V2 — используйте `WorktreeKindV3` (V3, снимается в V3-28). */
 export type WorktreeKind = z.infer<typeof WorktreeKindSchema>;
 
 /**
+ * @deprecated V2-пути (до V3-08); V3 — `AGENT_V3_PATH_ALLOWLIST`.
  * Path-allowlist гейта (§10.6, elsync-core §6): что задача может менять без отдельного CONFIRM.
  * Glob относительно корня репозитория; запреты гейта (миграции, `.env*`, `docker/**`, `scripts/**`)
  * действуют поверх списка.
@@ -40,8 +47,82 @@ export const CHAT_FILE_WRITE_PATH_ALLOWLIST = [
   'reports/**',
 ] as const;
 
-export function agentPathAllowlist(kind: AgentJobKind): readonly string[] {
-  return kind === 'CHAT_FILE_WRITE' ? CHAT_FILE_WRITE_PATH_ALLOWLIST : AGENT_BASE_PATH_ALLOWLIST;
+// ── V3 (spec §3.6, §12) ──────────────────────────────────────────────
+
+/**
+ * Виды агентских задач V3. Временное имя: `AgentJobKind` — V2-форма (enum БД, сервер);
+ * значения переименовываются миграцией 🔒 V3-05 и кодом V3-08.
+ */
+export const AgentJobKindV3Schema = z.enum([
+  'CREATE_WORKFLOW',
+  'EDIT_WORKFLOW',
+  'EDIT_NODE',
+  'CREATE_NODE',
+  'ADD_SETTING',
+  'CHAT_FILE_WRITE',
+]);
+export type AgentJobKindV3 = z.infer<typeof AgentJobKindV3Schema>;
+
+/** Вид worktree V3; ветка `feat/<kind>-<slug>` (`workflow`, `node`, `setting`, `chat`). */
+export const WorktreeKindV3Schema = z.enum(['WORKFLOW', 'NODE', 'SETTING', 'CHAT']);
+export type WorktreeKindV3 = z.infer<typeof WorktreeKindV3Schema>;
+
+const JOB_KIND_V2_TO_V3: Record<AgentJobKind, AgentJobKindV3> = {
+  CREATE_ROUTINE: 'CREATE_WORKFLOW',
+  EDIT_ROUTINE: 'EDIT_WORKFLOW',
+  EDIT_NODE: 'EDIT_NODE',
+  CREATE_ELEMENT: 'CREATE_NODE',
+  ADD_SETTING: 'ADD_SETTING',
+  CHAT_FILE_WRITE: 'CHAT_FILE_WRITE',
+};
+const WORKTREE_KIND_V2_TO_V3: Record<WorktreeKind, WorktreeKindV3> = {
+  ROUTINE: 'WORKFLOW',
+  ELEMENT: 'NODE',
+  SETTING: 'SETTING',
+  CHAT: 'CHAT',
+};
+
+export function agentJobKindToV3(kind: AgentJobKind): AgentJobKindV3 {
+  return JOB_KIND_V2_TO_V3[kind];
+}
+
+export function worktreeKindToV3(kind: WorktreeKind): WorktreeKindV3 {
+  return WORKTREE_KIND_V2_TO_V3[kind];
+}
+
+/** Имя ветки агента V3: `feat/workflow-<slug>`, `feat/node-<key>`, `feat/setting-<key>`, `feat/chat-<slug>`. */
+export function agentBranchName(kind: WorktreeKindV3, slug: string): string {
+  const safe = slug
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `feat/${kind.toLowerCase()}-${safe}`;
+}
+
+/** Path-allowlist V3 (spec §12): узлы в `nodes/**`, скиллы сценариев в `.claude/skills/workflows/**`. */
+export const AGENT_V3_PATH_ALLOWLIST = [
+  'apps/server/src/nodes/**',
+  'apps/web/src/app/nodes/**',
+  'packages/shared/src/nodes/**',
+  'config/settings/definitions/**',
+  'apps/web/src/assets/i18n/**',
+  '.claude/skills/workflows/**',
+] as const;
+
+const AGENT_TRANSITION_PATH_ALLOWLIST: readonly string[] = [
+  ...AGENT_V3_PATH_ALLOWLIST,
+  ...AGENT_BASE_PATH_ALLOWLIST.filter(
+    (p) => !(AGENT_V3_PATH_ALLOWLIST as readonly string[]).includes(p),
+  ),
+];
+
+/**
+ * Что задача может менять без отдельного CONFIRM. На переходе (до V3-08) — пути V3 плюс V2
+ * (`elements/**`, `.claude/skills/routines/**`); `CHAT_FILE_WRITE` — только документация и скиллы.
+ */
+export function agentPathAllowlist(kind: AgentJobKind | AgentJobKindV3): readonly string[] {
+  if (kind === 'CHAT_FILE_WRITE') return CHAT_FILE_WRITE_PATH_ALLOWLIST;
+  return AGENT_TRANSITION_PATH_ALLOWLIST;
 }
 
 export const AgentJobStatusSchema = z.enum([

@@ -21,6 +21,7 @@ export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
  * Идентификаторы: во всех контрактах, REST и WS `nodeId` ≡ `GraphNode.id` ≡ `NodeInstance.nodeKey`
  * (стабилен между версиями); `TriggerSpec.id` ≡ `Trigger.triggerKey`. Суррогатные
  * `NodeInstance.id` / `Trigger.id` наружу не отдаются (§6.1).
+ * @deprecated V2 — используйте `GraphNodeV3Schema` (V3, снимается в V3-28).
  */
 export const GraphNodeSchema = z.strictObject({
   /** uuid v7, создаётся вместе с узлом и не меняется при правке config/label/позиции. */
@@ -39,8 +40,10 @@ export const GraphNodeSchema = z.strictObject({
   approved: z.boolean(),
   position: z.strictObject({ x: z.number(), y: z.number() }),
 });
+/** @deprecated V2 — используйте `GraphNodeV3` (V3, снимается в V3-28). */
 export type GraphNode = z.infer<typeof GraphNodeSchema>;
 
+/** @deprecated V2 — используйте `GraphEdgeV3Schema` (V3, снимается в V3-28). */
 export const GraphEdgeSchema = z
   .strictObject({
     id: IdSchema,
@@ -53,6 +56,7 @@ export const GraphEdgeSchema = z
     message: 'ребро не может замыкать узел сам на себя',
     path: ['to'],
   });
+/** @deprecated V2 — используйте `GraphEdgeV3` (V3, снимается в V3-28). */
 export type GraphEdge = z.infer<typeof GraphEdgeSchema>;
 
 // ── Триггеры (§5.1) ─────────────────────────────────────────────────
@@ -73,7 +77,10 @@ const triggerBase = {
   enabled: z.boolean(),
 };
 
-/** Реактивные триггеры берут путь/папку из узла-источника, поэтому `sourceNodeId` у них обязателен. */
+/**
+ * Реактивные триггеры берут путь/папку из узла-источника, поэтому `sourceNodeId` у них обязателен.
+ * @deprecated V2 — используйте `GraphNodeV3.activation (TriggerActivation)` (V3, снимается в V3-28).
+ */
 export const TriggerSpecSchema = z.discriminatedUnion('type', [
   z.strictObject({
     ...triggerBase,
@@ -107,11 +114,13 @@ export const TriggerSpecSchema = z.discriminatedUnion('type', [
     config: z.unknown(),
   }),
 ]);
+/** @deprecated V2 — используйте `TriggerActivation` (V3, снимается в V3-28). */
 export type TriggerSpec = z.infer<typeof TriggerSpecSchema>;
 
 /**
  * Граф рутины. Здесь — только структурная целостность (уникальные id, ссылки на существующие узлы);
  * DAG, запрет join, kinds и configSchema проверяет валидатор графа (T04).
+ * @deprecated V2 — используйте `WorkflowGraphSchema` (V3, снимается в V3-28).
  */
 export const RoutineGraphSchema = z
   .strictObject({
@@ -152,6 +161,7 @@ export const RoutineGraphSchema = z
       }
     });
   });
+/** @deprecated V2 — используйте `WorkflowGraph` (V3, снимается в V3-28). */
 export type RoutineGraph = z.infer<typeof RoutineGraphSchema>;
 
 /** Slug — часть имени ветки (`feat/routine-<slug>`) и пути скилла, поэтому только [a-z0-9-]. */
@@ -161,6 +171,7 @@ export const RoutineSlugSchema = z
   .max(64)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'slug: строчные латинские буквы, цифры и одиночные дефисы');
 
+/** @deprecated V2 — используйте `WorkflowSchema` (V3, снимается в V3-28). */
 export const RoutineSchema = z.strictObject({
   id: IdSchema,
   tenantId: TenantIdSchema,
@@ -179,9 +190,13 @@ export const RoutineSchema = z.strictObject({
   publishedVersionId: IdSchema.optional(),
   worktreeJobId: IdSchema.optional(),
 });
+/** @deprecated V2 — используйте `Workflow` (V3, снимается в V3-28). */
 export type Routine = z.infer<typeof RoutineSchema>;
 
-/** Экспорт рутины (без секретов). */
+/**
+ * Экспорт рутины (без секретов).
+ * @deprecated V2 — используйте `WorkflowExportSchema` (V3, снимается в V3-28).
+ */
 export const RoutineExportSchema = z.strictObject({
   format: z.literal('elsync.routine'),
   formatVersion: z.literal(1),
@@ -197,6 +212,7 @@ export const RoutineExportSchema = z.strictObject({
   graph: RoutineGraphSchema,
   elements: z.array(z.strictObject({ key: ElementKeySchema, version: SemverSchema })),
 });
+/** @deprecated V2 — используйте `WorkflowExport` (V3, снимается в V3-28). */
 export type RoutineExport = z.infer<typeof RoutineExportSchema>;
 
 // ── Папки и REST DTO рутин (§8.2, T04) ────────────────────────────────
@@ -275,6 +291,7 @@ export const UpdateFolderRequestSchema = z
   });
 export type UpdateFolderRequest = z.infer<typeof UpdateFolderRequestSchema>;
 
+/** @deprecated V2 — используйте `WorkflowVersionSchema` (V3, снимается в V3-28). */
 export const RoutineVersionViewSchema = z.strictObject({
   id: IdSchema,
   routineId: IdSchema,
@@ -286,13 +303,16 @@ export const RoutineVersionViewSchema = z.strictObject({
   createdBy: z.string().min(1),
   createdAt: IsoDateTimeSchema,
 });
+/** @deprecated V2 — используйте `WorkflowVersion` (V3, снимается в V3-28). */
 export type RoutineVersionView = z.infer<typeof RoutineVersionViewSchema>;
 
+/** @deprecated V2 — используйте `WorkflowDetailSchema` (V3, снимается в V3-28). */
 export const RoutineDetailSchema = z.strictObject({
   routine: RoutineSchema,
   draftVersion: RoutineVersionViewSchema.nullable(),
   publishedVersion: RoutineVersionViewSchema.nullable(),
 });
+/** @deprecated V2 — используйте `WorkflowDetail` (V3, снимается в V3-28). */
 export type RoutineDetail = z.infer<typeof RoutineDetailSchema>;
 
 export const CreateRoutineRequestSchema = z.strictObject({

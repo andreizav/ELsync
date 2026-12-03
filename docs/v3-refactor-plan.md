@@ -97,7 +97,7 @@
   - `execution-data.ts`: `IBinaryFileRef`, `INodeExecutionData`, `ExecutionItemMeta`, Zod (лимит 256 КБ на сериализованный `json`, `file://` только внутри `ELSYNC_ARTIFACTS_DIR`), `packItems/unpackItems`, `fromLegacyPayload()/toLegacyPayload()` для старых снапшотов.
   - *Что увидеть:* `/lab` → «ExecutionData viewer» (новый компонент инспекции батча на фикстурах: json-дерево, бинарные ссылки, lineage, pairedItem) — его же переиспользует журнал шагов в V3-13.
   - *Приёмка:* юнит-тесты схем и адаптера legacy ↔ V3 (круговое преобразование без потерь для `text|json|file|image|link`).
-- [ ] **V3-04 — `@elsync/shared`: `Node`, `Workflow`, `Run`, `Chat`, `Agent`, `Mcp`** (`feat/v3-p1-contracts`)
+- [x] **V3-04 — `@elsync/shared`: `Node`, `Workflow`, `Run`, `Chat`, `Agent`, `Mcp`** (`feat/v3-p1-contracts`)
   - `node.ts` (вместо `element.ts`): `NodeKind`, `NodeManifest`, `NodeExposureSchema { asMcp, asApi, visibility, mcpToolName?, scopes }` (всё opt-in), `uiSchema`, `executionModel`, `outputPorts`.
   - `workflow.ts` (вместо `routine.ts`): `Workflow`, `WorkflowVersion`, `WorkflowGraph { schemaVersion: 2 }`, `GraphNode`, `GraphEdge { fromPort, toPort }`, `TriggerActivation`; `migrateGraphV1toV2()` (SOURCE + `TriggerSpec` → узел TRIGGER), `WorkflowExport { format: 'elsync.workflow', formatVersion: 2 }` + импорт v1.
   - `run.ts` → `WorkflowRun`, `WorkflowRunStep`, `DeliveryReceipt`; `chat.ts` → `ChatScopeType = 'PROJECT' | 'WORKFLOW' | 'NODE'`; `agent.ts` → `WorktreeKind = 'WORKFLOW' | 'NODE' | 'SETTING' | 'CHAT'`, `agentPathAllowlist` (новые пути + старые до V3-06); `memory.ts`, `instructions.ts`, `mcp.ts`, `realtime.ts` (`workflow.*` события).
