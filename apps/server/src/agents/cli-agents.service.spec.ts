@@ -13,6 +13,8 @@ import {
   discoverGeminiBinary,
   extractCliVersion,
   isAgyBinary,
+  parseAgyModelsOutput,
+  readClaudeModelCatalog,
   type CliVersionExecutor,
 } from './cli-agents.service.js';
 
@@ -302,6 +304,103 @@ describe('CliAgentsService', () => {
       expect(prisma.aiProvider.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: PROVIDER_ID, tenantId: 'owner' } }),
       );
+    });
+  });
+
+  describe('listModels — реальные модели CLI (agy models и каталог Claude CLI)', () => {
+    it('parseAgyModelsOutput разбирает вывод agy models и отбрасывает спиннер', () => {
+      const raw = [
+        '\r⠋ Fetching available models...\rgemini-4-neon-high\tGemini 4 Neon (High)',
+        'gemini-4-carbon-medium         Gemini 4 Carbon (Medium)',
+        'gemini-4-neon-high\tДубликат',
+        '',
+      ].join('\n');
+      expect(parseAgyModelsOutput(raw)).toEqual([
+        { id: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+        { id: 'gemini-4-carbon-medium', displayName: 'Gemini 4 Carbon (Medium)' },
+      ]);
+    });
+
+    it('readClaudeModelCatalog читает свежий файл каталога (main перед overflow) и contextWindow', async () => {
+      const home = await mkdtemp(path.join(tmpdir(), 'elsync-claude-cat-'));
+      try {
+        const { mkdir } = await import('node:fs/promises');
+        const catDir = path.join(home, '.claude', 'cache', 'model-catalog');
+        await mkdir(catDir, { recursive: true });
+        await writeFile(
+          path.join(catDir, 'old.json'),
+          JSON.stringify({
+            fetchedAt: 100,
+            catalog: { config: { models: [{ id: 'old-model', name: 'Old', section: 'main' }] } },
+          }),
+          'utf8',
+        );
+        await writeFile(
+          path.join(catDir, 'fresh.json'),
+          JSON.stringify({
+            fetchedAt: 200,
+            catalog: {
+              config: {
+                models: [
+                  {
+                    id: 'claude-haiku-4-5',
+                    name: 'Haiku 4.5',
+                    section: 'overflow',
+                    runtime: { max_input_tokens: 200_000 },
+                  },
+                  {
+                    id: 'claude-opus-5-5',
+                    name: 'Opus 5.5',
+                    section: 'main',
+                    runtime: { max_input_tokens: 1_000_000 },
+                  },
+                ],
+              },
+            },
+          }),
+          'utf8',
+        );
+        expect(await readClaudeModelCatalog(home)).toEqual([
+          { id: 'claude-opus-5-5', displayName: 'Opus 5.5', contextWindow: 1_000_000 },
+          { id: 'claude-haiku-4-5', displayName: 'Haiku 4.5', contextWindow: 200_000 },
+        ]);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    });
+
+    it('listModels вызывает agy models и кэширует ответ на 60 с', async () => {
+      let calls = 0;
+      const execMock: CliVersionExecutor = async (_bin, args) => {
+        expect(args).toEqual(['models']);
+        calls += 1;
+        return {
+          stdout: 'gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n',
+          stderr: '',
+        };
+      };
+      const prisma = {
+        cliAgent: {
+          findFirst: vi.fn(async () => ({
+            id: 'gem-agy',
+            tenantId: 'owner',
+            type: 'GEMINI_CLI',
+            binPath: '/Users/test/.local/bin/agy',
+            authMode: 'subscription_login',
+            lastCheckOk: true,
+          })),
+        },
+      } as unknown as PrismaService;
+      const audit = { record: vi.fn(async () => {}) } as unknown as AuditService;
+
+      const svc = new CliAgentsService(prisma, audit, execMock);
+      const first = await svc.listModels('owner', 'gem-agy');
+      const second = await svc.listModels('owner', 'gem-agy');
+      expect(first).toEqual([
+        { id: 'gemini-4-carbon-medium', displayName: 'Gemini 4 Carbon (Medium)' },
+      ]);
+      expect(second).toEqual(first);
+      expect(calls).toBe(1);
     });
   });
 });

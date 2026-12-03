@@ -1,5 +1,11 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import type { ChatTarget, CliAgentType, ProviderModelInfo, ProviderType } from '@elsync/shared';
+import type {
+  ChatTarget,
+  CliAgentType,
+  CliAgentView,
+  ProviderModelInfo,
+  ProviderType,
+} from '@elsync/shared';
 import { contextWindowFor, isChatCapableModelId } from '@elsync/shared/console-core';
 import { TranslateService } from '@ngx-translate/core';
 import { providerBadge } from '../features/settings/tabs/provider-models';
@@ -32,6 +38,14 @@ export function serializeChatTarget(target: ChatTarget): string {
 
 function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
   return type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli';
+}
+
+function cliSourceLabel(cli: CliAgentView): string {
+  if (cli.type === 'CLAUDE_CLI') return 'Claude CLI';
+  const base = cli.binPath.split(/[\\/]/).at(-1)?.toLowerCase() ?? '';
+  return base === 'agy' || base.startsWith('agy.') || base.startsWith('fake-agy')
+    ? 'Antigravity CLI'
+    : 'Gemini CLI';
 }
 
 /**
@@ -69,11 +83,19 @@ export class ConnectedModelsService {
         this.api.listCliAgents().catch(() => []),
       ]);
       const enabled = providers.filter((p) => p.enabled);
-      const modelLists = await Promise.all(
-        enabled.map((p) =>
-          this.api.listProviderModels(p.id).catch((): ProviderModelInfo[] | null => null),
+      const activeCli = cliAgents.filter((c) => c.lastCheckOk !== false);
+      const [modelLists, cliModelLists] = await Promise.all([
+        Promise.all(
+          enabled.map((p) =>
+            this.api.listProviderModels(p.id).catch((): ProviderModelInfo[] | null => null),
+          ),
         ),
-      );
+        Promise.all(
+          activeCli.map((c) =>
+            this.api.listCliAgentModels(c.id).catch((): ProviderModelInfo[] => []),
+          ),
+        ),
+      ]);
       const modelsByProvider = new Map<string, ProviderModelInfo[]>();
       enabled.forEach((provider, index) => {
         const models = (modelLists[index] ?? []).filter((m) => isChatCapableModelId(m.id));
@@ -98,9 +120,9 @@ export class ConnectedModelsService {
         }
       });
 
-      for (const cli of cliAgents) {
-        if (cli.lastCheckOk === false) continue;
+      activeCli.forEach((cli, cliIndex) => {
         const agent = cliAgentToKind(cli.type);
+        const sourceLabel = cliSourceLabel(cli);
         const target: ChatTarget = { type: 'cli', agent };
         const cliLabel = this.translate.instant('CHAT.TARGET_CLI_DEFAULT', { agent });
         options.push({
@@ -112,6 +134,22 @@ export class ConnectedModelsService {
           group: 'cli',
           contextWindow: contextWindowFor(cli.type === 'GEMINI_CLI' ? 'gemini' : 'claude'),
         });
+
+        // Реальные модели самого CLI (каталог Claude Code CLI или `agy models`).
+        const cliModels = (cliModelLists[cliIndex] ?? []).filter((m) => isChatCapableModelId(m.id));
+        for (const model of cliModels) {
+          const modelTarget: ChatTarget = { type: 'cli', agent, modelId: model.id };
+          const display = model.displayName ?? model.id;
+          options.push({
+            key: serializeChatTarget(modelTarget),
+            label: `${sourceLabel}: ${display}`,
+            target: modelTarget,
+            modelName: display,
+            sourceName: `${sourceLabel} · ${model.id}`,
+            group: 'cli',
+            contextWindow: contextWindowFor(model.id, model.contextWindow),
+          });
+        }
 
         // Claude CLI поверх LM Studio / Ollama: read-only ответы CLI на локальной модели.
         const local =
@@ -138,7 +176,7 @@ export class ConnectedModelsService {
             });
           }
         }
-      }
+      });
     } finally {
       this.options.set(options);
       this.loaded.set(true);

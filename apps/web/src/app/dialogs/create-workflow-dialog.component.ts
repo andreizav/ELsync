@@ -3,7 +3,12 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
-import type { CliAgentView, ExecutionMode, FolderTreeNode } from '@elsync/shared';
+import type {
+  CliAgentView,
+  ExecutionMode,
+  FolderTreeNode,
+  ProviderModelInfo,
+} from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { ShellStoreService } from '../core/shell-store.service';
@@ -122,7 +127,12 @@ function cliKind(agent: CliAgentView): CliAgentKind {
           <div class="grid grid-cols-2 gap-2">
             <label class="flex flex-col gap-1">
               <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.AGENT' | translate }}</span>
-              <select name="agent" class="els-input" [(ngModel)]="agent">
+              <select
+                name="agent"
+                class="els-input"
+                [ngModel]="agent()"
+                (ngModelChange)="onAgentChange($event)"
+              >
                 @for (option of agentOptions(); track option) {
                   <option [value]="option">{{ 'WIZARD.AGENT_' + option | translate }}</option>
                 }
@@ -130,12 +140,21 @@ function cliKind(agent: CliAgentView): CliAgentKind {
             </label>
             <label class="flex flex-col gap-1">
               <span class="text-[var(--el-text-muted)]">{{ 'WIZARD.MODEL' | translate }}</span>
-              <input
-                name="model"
-                class="els-input"
-                [placeholder]="'WIZARD.MODEL_DEFAULT' | translate"
-                [(ngModel)]="modelId"
-              />
+              @if (currentCliModels().length > 0) {
+                <select name="model" class="els-input" [(ngModel)]="modelId">
+                  <option value="">{{ 'WIZARD.MODEL_DEFAULT' | translate }}</option>
+                  @for (m of currentCliModels(); track m.id) {
+                    <option [value]="m.id">{{ m.displayName ?? m.id }}</option>
+                  }
+                </select>
+              } @else {
+                <input
+                  name="model"
+                  class="els-input"
+                  [placeholder]="'WIZARD.MODEL_DEFAULT' | translate"
+                  [(ngModel)]="modelId"
+                />
+              }
             </label>
           </div>
           <fieldset class="flex gap-3">
@@ -207,12 +226,13 @@ export class CreateWorkflowDialogComponent {
   readonly promptQuery = signal(this.data?.promptText ?? '');
   inputMode: 'text' | 'voice' = 'text';
   executionMode: ExecutionMode = this.data?.executionMode ?? 'auto';
-  agent: CliAgentKind = 'claude_cli';
+  readonly agent = signal<CliAgentKind>('claude_cli');
   modelId = '';
   emptyWorkflow = false;
   readonly submitting = signal(false);
   readonly errorText = signal('');
   private readonly cliAgents = signal<CliAgentView[]>([]);
+  private readonly modelsByAgent = signal<Partial<Record<CliAgentKind, ProviderModelInfo[]>>>({});
 
   readonly agentOptions = computed<CliAgentKind[]>(() => {
     const kinds = new Set(this.cliAgents().map(cliKind));
@@ -220,15 +240,40 @@ export class CreateWorkflowDialogComponent {
     return [...kinds];
   });
 
+  readonly currentCliModels = computed<ProviderModelInfo[]>(
+    () => this.modelsByAgent()[this.agent()] ?? [],
+  );
+
   constructor() {
-    void this.api
-      .listCliAgents()
-      .then((agents) => {
-        this.cliAgents.set(agents);
-        const preferred = agents.find((a) => a.isDefault);
-        if (preferred) this.agent = cliKind(preferred);
-      })
-      .catch(() => undefined);
+    void this.loadCliAgentsAndModels();
+  }
+
+  onAgentChange(next: CliAgentKind): void {
+    this.agent.set(next);
+    const list = this.modelsByAgent()[next] ?? [];
+    if (this.modelId && !list.some((m) => m.id === this.modelId)) {
+      this.modelId = '';
+    }
+  }
+
+  private async loadCliAgentsAndModels(): Promise<void> {
+    try {
+      const agents = await this.api.listCliAgents();
+      this.cliAgents.set(agents);
+      const preferred = agents.find((a) => a.isDefault);
+      if (preferred) this.agent.set(cliKind(preferred));
+      const entries = await Promise.all(
+        agents
+          .filter((a) => a.lastCheckOk !== false)
+          .map(
+            async (a) =>
+              [cliKind(a), await this.api.listCliAgentModels(a.id).catch(() => [])] as const,
+          ),
+      );
+      this.modelsByAgent.set(Object.fromEntries(entries));
+    } catch {
+      // игнорируем при недоступности сервера
+    }
   }
 
   flatFolders(): FolderTreeNode[] {
@@ -306,7 +351,7 @@ export class CreateWorkflowDialogComponent {
       text: this.promptText.trim(),
       inputMode: this.inputMode,
       folderId: this.folderId,
-      model: { agent: this.agent, ...(modelId && { modelId }) },
+      model: { agent: this.agent(), ...(modelId && { modelId }) },
     });
     const workflowId = job.prompt.workflowId ?? job.prompt.routineId;
     if (!workflowId) throw new Error('сервер не вернул сценарий задачи');

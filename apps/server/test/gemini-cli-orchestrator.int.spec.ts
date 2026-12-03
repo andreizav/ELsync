@@ -361,11 +361,20 @@ describe('V3-11c: Gemini CLI как CLI-оркестратор', () => {
     });
     expect(patched.status).toBe(200);
 
+    const cliModels = z
+      .array(z.object({ id: z.string(), displayName: z.string().optional() }))
+      .parse((await api('GET', `/cli-agents/${geminiRow.id}/models`)).json);
+    expect(cliModels).toEqual([
+      { id: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+      { id: 'gemini-4-carbon-medium', displayName: 'Gemini 4 Carbon (Medium)' },
+      { id: 'gemini-pro-orchestrator-neon', displayName: 'Orchestrator (Neon)' },
+    ]);
+
     const thread = ChatThreadSchema.parse(
       (
         await api('POST', '/chat/threads', {
           title: 'Antigravity CLI чат',
-          target: { type: 'cli', agent: 'gemini_cli' },
+          target: { type: 'cli', agent: 'gemini_cli', modelId: 'gemini-4-carbon-medium' },
         })
       ).json,
     );
@@ -387,10 +396,12 @@ describe('V3-11c: Gemini CLI как CLI-оркестратор', () => {
       await readFile(path.join(repoDir, '.elsync', 'fake-agy-report.json'), 'utf8'),
     ) as {
       mode: string | null;
+      model: string | null;
       mcpConfig: unknown;
       sessionSettings: { permissions: { deny: string[] } };
     };
     expect(chatReport.mode).toBeNull();
+    expect(chatReport.model).toBe('gemini-4-carbon-medium');
     expect(chatReport.mcpConfig).toBeNull();
     expect(chatReport.sessionSettings.permissions.deny).toContain('command(*)');
     expect(chatReport.sessionSettings.permissions.deny).toContain('write_file(*)');

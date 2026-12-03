@@ -74,6 +74,10 @@
   border-radius: var(--el-radius, 8px);
 }
 
+.cdk-overlay-pane .els-model-menu.mat-mdc-menu-panel {
+  max-height: min(68vh, 440px);
+}
+
 /* Нативные модальные диалоги (fallback / confirmation). */
 dialog:modal {
   background-color: var(--el-bg-overlay);

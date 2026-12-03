@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -10,6 +11,7 @@ import {
   type CliAgentView,
   type CliAuthMode,
   type PatchCliAgentRequest,
+  type ProviderModelInfo,
 } from '@elsync/shared';
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -40,6 +42,118 @@ const CLI_AGENT_INCLUDE = {
 } as const;
 
 const VERSION_CHECK_TIMEOUT_MS = 10_000;
+const CLI_MODELS_CACHE_TTL_MS = 60_000;
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
+
+/**
+ * Разбирает табличный вывод `agy models` (`<id>\t<displayName>` или 2+ пробела между колонками).
+ * Спиннеры/прогресс (`\r⠋ Fetching...`) и ANSI-коды отбрасываются.
+ */
+export function parseAgyModelsOutput(raw: string): ProviderModelInfo[] {
+  const seen = new Set<string>();
+  const models: ProviderModelInfo[] = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const afterCarriage = rawLine.includes('\r') ? (rawLine.split('\r').at(-1) ?? '') : rawLine;
+    const cleaned = afterCarriage.replace(ANSI_ESCAPE_RE, '').trim();
+    if (!cleaned) continue;
+    const match = /^([a-z0-9][a-z0-9._-]*)(?:\t+|\s{2,})(.+)$/i.exec(cleaned);
+    if (!match?.[1] || !match[2]) continue;
+    const id = match[1].trim();
+    const displayName = match[2].trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    models.push({ id, displayName });
+  }
+  return models;
+}
+
+interface ClaudeCatalogModelRaw {
+  id?: unknown;
+  name?: unknown;
+  section?: unknown;
+  runtime?: { max_input_tokens?: unknown } | null;
+}
+
+/**
+ * Читает живой каталог моделей Claude Code CLI из `<claudeHome>/.claude/cache/model-catalog/*.json`
+ * (самый свежий файл по `fetchedAt` / `mtimeMs`). Секция `main` идёт первой, затем `overflow`.
+ */
+export async function readClaudeModelCatalog(claudeHomeDir: string): Promise<ProviderModelInfo[]> {
+  // Claude CLI хранит каталог в `~/.claude/cache/model-catalog` (или `<ELSYNC_CLAUDE_HOME>/.claude/...`).
+  const candidates = [
+    path.join(claudeHomeDir, '.claude', 'cache', 'model-catalog'),
+    path.join(claudeHomeDir, 'cache', 'model-catalog'),
+  ];
+  let catalogDir: string | null = null;
+  for (const dir of candidates) {
+    try {
+      if ((await stat(dir)).isDirectory()) {
+        catalogDir = dir;
+        break;
+      }
+    } catch {
+      // проверяем следующий путь
+    }
+  }
+  if (!catalogDir) return [];
+
+  let entries: string[];
+  try {
+    entries = (await readdir(catalogDir)).filter((f) => f.endsWith('.json'));
+  } catch {
+    return [];
+  }
+  if (entries.length === 0) return [];
+
+  let bestScore = -1;
+  let bestModels: ClaudeCatalogModelRaw[] = [];
+  for (const file of entries) {
+    const fullPath = path.join(catalogDir, file);
+    try {
+      const [content, st] = await Promise.all([readFile(fullPath, 'utf8'), stat(fullPath)]);
+      const parsed = JSON.parse(content) as {
+        fetchedAt?: unknown;
+        catalog?: { config?: { models?: unknown } };
+      };
+      const rawModels = parsed?.catalog?.config?.models;
+      if (!Array.isArray(rawModels) || rawModels.length === 0) continue;
+      const score =
+        typeof parsed.fetchedAt === 'number' && Number.isFinite(parsed.fetchedAt)
+          ? parsed.fetchedAt
+          : st.mtimeMs;
+      if (score > bestScore) {
+        bestScore = score;
+        bestModels = rawModels as ClaudeCatalogModelRaw[];
+      }
+    } catch {
+      // битый файл кэша пропускается
+    }
+  }
+
+  const ordered = [
+    ...bestModels.filter((m) => m.section === 'main'),
+    ...bestModels.filter((m) => m.section !== 'main'),
+  ];
+  const seen = new Set<string>();
+  const out: ProviderModelInfo[] = [];
+  for (const item of ordered) {
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const displayName =
+      typeof item.name === 'string' && item.name.trim().length > 0 ? item.name.trim() : id;
+    const maxInput = item.runtime?.max_input_tokens;
+    out.push({
+      id,
+      displayName,
+      ...(typeof maxInput === 'number' &&
+        Number.isFinite(maxInput) &&
+        maxInput > 0 && { contextWindow: Math.trunc(maxInput) }),
+    });
+  }
+  return out;
+}
 
 /**
  * Ищет исполняемый файл `name` на `PATH` без запуска оболочки. Каталог разворачивается в реальный
@@ -147,6 +261,10 @@ export function toCliAgentView(row: CliAgentWithSecret): CliAgentView {
 @Injectable()
 export class CliAgentsService {
   private readonly execVersion: CliVersionExecutor;
+  private readonly modelsCache = new Map<
+    string,
+    { expiresAt: number; models: ProviderModelInfo[] }
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -293,6 +411,8 @@ export class CliAgentsService {
       return saved;
     });
 
+    this.invalidateModelsCache(row.id);
+
     return {
       ok,
       checkedAt: checkedAt.toISOString(),
@@ -300,6 +420,61 @@ export class CliAgentsService {
       output,
       agent: toCliAgentView(updated),
     };
+  }
+
+  /**
+   * Реально доступные модели конкретного CLI-агента (`GET /api/v1/cli-agents/:id/models`):
+   * - `GEMINI_CLI` на `agy`: живой вывод `agy models`;
+   * - `CLAUDE_CLI` (`subscription_login` / `api_key`): актуальный каталог `~/.claude/cache/model-catalog`;
+   * - `local_provider`: пусто (локальные модели подставляются из LM Studio / Ollama).
+   */
+  async listModels(tenantId: string, id: string): Promise<ProviderModelInfo[]> {
+    const row = await this.prisma.cliAgent.findFirst({ where: { id, tenantId } });
+    if (!row) {
+      throw new ElsyncError('CLI_AGENT_NOT_FOUND', 'CLI-агент не найден', { id }, { status: 404 });
+    }
+    if (row.lastCheckOk === false) return [];
+
+    const cacheKey = `${tenantId}:${row.id}:${row.binPath}:${row.authMode}`;
+    const cached = this.modelsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.models;
+    }
+
+    const claudeHome = process.env['ELSYNC_CLAUDE_HOME']?.trim() || homedir();
+    let models: ProviderModelInfo[] = [];
+
+    if (row.type === 'GEMINI_CLI' && isAgyBinary(row.binPath)) {
+      const safeEnv: NodeJS.ProcessEnv = {
+        PATH: defaultCliSearchPath(),
+        HOME: claudeHome,
+      };
+      try {
+        const res = await this.execVersion(row.binPath, ['models'], {
+          env: safeEnv,
+          timeout: VERSION_CHECK_TIMEOUT_MS,
+        });
+        models = parseAgyModelsOutput(res.stdout ?? '');
+      } catch {
+        models = [];
+      }
+    } else if (row.type === 'CLAUDE_CLI' && row.authMode !== 'local_provider') {
+      models = await readClaudeModelCatalog(claudeHome);
+    }
+
+    if (models.length > 0) {
+      this.modelsCache.set(cacheKey, {
+        expiresAt: Date.now() + CLI_MODELS_CACHE_TTL_MS,
+        models,
+      });
+    }
+    return models;
+  }
+
+  private invalidateModelsCache(agentId: string): void {
+    for (const key of this.modelsCache.keys()) {
+      if (key.includes(`:${agentId}:`)) this.modelsCache.delete(key);
+    }
   }
 
   async patch(
@@ -384,6 +559,7 @@ export class CliAgentsService {
       return row;
     });
 
+    this.invalidateModelsCache(id);
     return toCliAgentView(updated);
   }
 

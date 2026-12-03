@@ -80,4 +80,55 @@ describe('ConnectedModelsService (V3-11a)', () => {
     expect(service.options().every((o) => o.target.type === 'provider')).toBe(true);
     expect(listProviderModels).toHaveBeenCalledTimes(2);
   });
+
+  it('раскрывает реальные модели CLI-агентов (Claude CLI и Antigravity CLI) рядом с пунктом по умолчанию', async () => {
+    const agyCli: CliAgentView = {
+      ...cli(true),
+      id: '01937a5e-00dd-7000-8000-0000000000dd',
+      type: 'GEMINI_CLI',
+      binPath: '/Users/test/.local/bin/agy',
+      isDefault: false,
+    };
+    TestBed.configureTestingModule({
+      providers: provideWebTest({
+        api: {
+          listProviders: () => Promise.resolve([]),
+          listCliAgents: () => Promise.resolve([cli(true), agyCli]),
+          listCliAgentModels: (id: string) =>
+            Promise.resolve(
+              id === agyCli.id
+                ? [{ id: 'gemini-4-carbon-medium', displayName: 'Gemini 4 Carbon (Medium)' }]
+                : [
+                    {
+                      id: 'claude-opus-5-5',
+                      displayName: 'Opus 5.5',
+                      contextWindow: 1_000_000,
+                    },
+                  ],
+            ),
+        },
+      }),
+    });
+    const service = TestBed.inject(ConnectedModelsService);
+    await service.refresh();
+
+    expect(service.options().map((o) => o.key)).toEqual([
+      'cli:claude_cli:',
+      'cli:claude_cli:claude-opus-5-5',
+      'cli:gemini_cli:',
+      'cli:gemini_cli:gemini-4-carbon-medium',
+    ]);
+    const opusOpt = service.options().find((o) => o.key === 'cli:claude_cli:claude-opus-5-5');
+    expect(opusOpt).toMatchObject({
+      modelName: 'Opus 5.5',
+      sourceName: 'Claude CLI · claude-opus-5-5',
+      contextWindow: 1_000_000,
+    });
+    const agyOpt = service.options().find((o) => o.key === 'cli:gemini_cli:gemini-4-carbon-medium');
+    expect(agyOpt).toMatchObject({
+      modelName: 'Gemini 4 Carbon (Medium)',
+      sourceName: 'Antigravity CLI · gemini-4-carbon-medium',
+      contextWindow: 1_000_000,
+    });
+  });
 });
