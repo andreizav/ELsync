@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,8 @@ import type { PrismaService } from '../database/prisma.service.js';
 import {
   CliAgentsService,
   discoverClaudeBinary,
+  discoverCliBinary,
+  discoverGeminiBinary,
   extractCliVersion,
   type CliVersionExecutor,
 } from './cli-agents.service.js';
@@ -25,8 +28,34 @@ describe('CliAgentsService', () => {
       await writeFile(realClaude, '#!/bin/sh\necho 2.1.330\n', 'utf8');
       await chmod(realClaude, 0o755);
 
-      expect(discoverClaudeBinary(`${nonExec}${path.delimiter}${execDir}`)).toBe(realClaude);
+      // Каталог разворачивается в реальный путь (на macOS tmpdir — ссылка /var → /private/var).
+      expect(discoverClaudeBinary(`${nonExec}${path.delimiter}${execDir}`)).toBe(
+        path.join(realpathSync(execDir), 'claude'),
+      );
       expect(discoverClaudeBinary(nonExec)).toBeNull();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('discoverGeminiBinary: временный каталог fnm (ссылка) → постоянный путь установки', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'elsync-cli-fnm-'));
+    try {
+      const { mkdir, symlink } = await import('node:fs/promises');
+      const installBin = path.join(dir, 'node-versions', 'v24', 'installation', 'bin');
+      await mkdir(installBin, { recursive: true });
+      const gemini = path.join(installBin, 'gemini');
+      await writeFile(gemini, '#!/usr/bin/env node\n', 'utf8');
+      await chmod(gemini, 0o755);
+      // fnm кладёт в PATH `fnm_multishells/<pid>/bin` — ссылку на установку, живущую до конца оболочки.
+      const multishell = path.join(dir, 'fnm_multishells', '42699_1');
+      await mkdir(path.dirname(multishell), { recursive: true });
+      await symlink(path.join(dir, 'node-versions', 'v24', 'installation'), multishell);
+
+      const found = discoverGeminiBinary(path.join(multishell, 'bin'));
+      expect(found).toBe(path.join(realpathSync(installBin), 'gemini'));
+      expect(found).not.toContain('fnm_multishells');
+      expect(discoverCliBinary('gemini', path.join(dir, 'nope'))).toBeNull();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

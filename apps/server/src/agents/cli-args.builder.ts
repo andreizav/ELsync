@@ -259,3 +259,161 @@ export function withCliModelArg(args: readonly string[], modelId: string): strin
   out.splice(start, 0, '--model', modelId);
   return out;
 }
+
+// ── V3-11c: Gemini CLI (`gemini` ≥ 0.70, headless `-p`, `-o stream-json`, Policy Engine) ──
+
+/** Shell-команды, которые Gemini CLI выполняет без подтверждения (зеркало `CLAUDE_ALLOWED_TOOLS`). */
+export const GEMINI_ALLOWED_SHELL_PREFIXES = [
+  'pnpm build',
+  'pnpm typecheck',
+  'pnpm test',
+  'pnpm --filter',
+  'git status',
+  'git diff',
+  'git add',
+  'git commit',
+] as const;
+
+/** Запрещено всегда (зеркало `CLAUDE_DISALLOWED_TOOLS`); остальное в headless — `ask_user` → deny. */
+export const GEMINI_DENIED_SHELL_PREFIXES = [
+  'git push',
+  'git reset',
+  'git checkout main',
+  'rm -rf',
+] as const;
+
+/** Чтение `.env*` и `secrets/**` запрещено (RE2 по JSON-аргументам инструмента). */
+const GEMINI_SECRET_PATH_PATTERN = String.raw`(^|[/"])\.env|/secrets/`;
+
+function tomlString(value: string): string {
+  return JSON.stringify(value);
+}
+
+function tomlArray(values: readonly string[]): string {
+  return `[${values.map(tomlString).join(', ')}]`;
+}
+
+/**
+ * Политика Gemini CLI задачи worktree (`--policy`). В headless-режиме всё, что требует
+ * подтверждения, запрещается, поэтому allowlist shell-команд работает как `--allowedTools` Claude.
+ * Правки файлов разрешает `--approval-mode auto_edit`; MCP-шлюз `elsync` — `trust` в settings.
+ */
+export function buildGeminiPolicyToml(): string {
+  const rules: string[] = [
+    [
+      '[[rule]]',
+      `toolName = ${tomlString('run_shell_command')}`,
+      `commandPrefix = ${tomlArray(GEMINI_DENIED_SHELL_PREFIXES)}`,
+      'decision = "deny"',
+      'priority = 900',
+      'denyMessage = "Запрещено правилами elsync (§10.2)"',
+    ].join('\n'),
+    [
+      '[[rule]]',
+      `toolName = ${tomlArray(['read_file', 'read_many_files', 'write_file', 'replace'])}`,
+      `argsPattern = ${tomlString(GEMINI_SECRET_PATH_PATTERN)}`,
+      'decision = "deny"',
+      'priority = 900',
+      'denyMessage = "Секреты и .env недоступны агенту"',
+    ].join('\n'),
+    [
+      '[[rule]]',
+      `toolName = ${tomlArray(['web_fetch', 'google_web_search'])}`,
+      'decision = "deny"',
+      'priority = 800',
+    ].join('\n'),
+    [
+      '[[rule]]',
+      `toolName = ${tomlString('run_shell_command')}`,
+      `commandPrefix = ${tomlArray(GEMINI_ALLOWED_SHELL_PREFIXES)}`,
+      'decision = "allow"',
+      'priority = 500',
+    ].join('\n'),
+  ];
+  return `# elsync: политика Gemini CLI для задачи worktree (генерируется, не редактировать)\n\n${rules.join('\n\n')}\n`;
+}
+
+/** Содержимое `.gemini/settings.json` worktree: MCP-шлюз elsync (stdio) с JOB-токеном. */
+export function buildGeminiWorkspaceSettings(input: {
+  mcpBinPath: string;
+  apiUrl: string;
+  jobToken: string;
+}): string {
+  return JSON.stringify(
+    {
+      mcpServers: {
+        elsync: {
+          command: 'node',
+          args: [input.mcpBinPath],
+          env: { ELSYNC_API_URL: input.apiUrl, ELSYNC_JOB_TOKEN: input.jobToken },
+          trust: true,
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
+export interface GeminiCliArgsBuildInput {
+  prompt: string;
+  systemPrompt: string;
+  policyPath: string;
+  modelId?: string | null | undefined;
+  /** Продолжение диалога задачи: сессия worktree — последняя в его проекте. */
+  resume?: boolean;
+}
+
+/**
+ * У Gemini CLI нет `--append-system-prompt` (а `GEMINI_SYSTEM_MD` заменяет системный промпт
+ * целиком), поэтому правила задачи идут преамбулой к промпту.
+ */
+export function geminiPromptWithContract(systemPrompt: string, prompt: string): string {
+  return `${systemPrompt}\n\n---\nЗадача:\n${prompt}`;
+}
+
+function withGeminiModel(args: string[], modelId: string | null | undefined): string[] {
+  const trimmed = modelId?.trim();
+  return trimmed ? [...args, '-m', trimmed] : args;
+}
+
+/** Аргументы Gemini CLI для задачи worktree (§10.2): правки — auto_edit, shell — по политике. */
+export function buildGeminiCliArgs(input: GeminiCliArgsBuildInput): string[] {
+  const args = [
+    '-o',
+    'stream-json',
+    '--approval-mode',
+    'auto_edit',
+    '--skip-trust',
+    '--allowed-mcp-server-names',
+    'elsync',
+    '--policy',
+    input.policyPath,
+  ];
+  if (input.resume) args.push('--resume', 'latest');
+  return [
+    ...withGeminiModel(args, input.modelId),
+    '-p',
+    geminiPromptWithContract(input.systemPrompt, input.prompt),
+  ];
+}
+
+/** Read-only чат через Gemini CLI: `--approval-mode plan` (только чтение), без MCP. */
+export function buildGeminiReadOnlyChatArgs(input: CliReadOnlyChatArgsInput): string[] {
+  const args = ['-o', 'stream-json', '--approval-mode', 'plan', '--skip-trust'];
+  return [
+    ...withGeminiModel(args, input.modelId),
+    '-p',
+    geminiPromptWithContract(input.systemPrompt, input.prompt),
+  ];
+}
+
+/** Read-only аргументы чата по типу CLI-агента. */
+export function buildReadOnlyChatArgsFor(
+  type: 'CLAUDE_CLI' | 'GEMINI_CLI',
+  input: CliReadOnlyChatArgsInput,
+): string[] {
+  return type === 'GEMINI_CLI'
+    ? buildGeminiReadOnlyChatArgs(input)
+    : buildClaudeReadOnlyChatArgs(input);
+}

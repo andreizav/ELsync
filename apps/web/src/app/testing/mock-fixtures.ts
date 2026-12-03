@@ -436,6 +436,22 @@ export const MOCK_CLI_AGENTS: CliAgentView[] = [
     lastCheckOk: true,
     lastCheckOutput: 'claude 3.2.0 (local provider)',
   }),
+  // V3-11c: Gemini CLI — второй CLI-оркестратор (вход через аккаунт Google).
+  CliAgentViewSchema.parse({
+    id: '01937a5e-0c01-7000-8000-00000000c002',
+    tenantId: TENANT,
+    type: 'GEMINI_CLI',
+    binPath: '/opt/homebrew/bin/gemini',
+    version: '0.70.0',
+    isDefault: false,
+    authMode: 'subscription_login',
+    secretId: null,
+    localProviderId: null,
+    localModelId: null,
+    lastCheckAt: '2026-12-01T08:00:00.000Z',
+    lastCheckOk: true,
+    lastCheckOutput: '0.70.0',
+  }),
 ];
 
 export const MOCK_GOOGLE_ACCOUNTS: GoogleAccountView[] = [

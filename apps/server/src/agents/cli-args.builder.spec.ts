@@ -10,6 +10,12 @@ import {
   isAnthropicModelId,
   resolveLocalCliModel,
   withCliModelArg,
+  GEMINI_ALLOWED_SHELL_PREFIXES,
+  GEMINI_DENIED_SHELL_PREFIXES,
+  buildGeminiCliArgs,
+  buildGeminiPolicyToml,
+  buildGeminiWorkspaceSettings,
+  buildReadOnlyChatArgsFor,
 } from './cli-args.builder.js';
 
 describe('CliArgsBuilder (§10.2)', () => {
@@ -171,5 +177,99 @@ describe('локальная модель для Claude CLI', () => {
     expect(replaced.filter((a) => a === 'qwen')).toHaveLength(1);
     expect(replaced).not.toContain('opus');
     expect(replaced.slice(-2)).toEqual(['--', '--model']);
+  });
+});
+
+describe('Gemini CLI (V3-11c)', () => {
+  it('задача worktree: stream-json, auto_edit, политика, только MCP elsync, промпт с контрактом — последним', () => {
+    const args = buildGeminiCliArgs({
+      prompt: 'Добавь узел',
+      systemPrompt: 'ПРАВИЛА',
+      policyPath: '/wt/.elsync/gemini-policy.toml',
+      modelId: 'gemini-2.5-pro',
+    });
+    expect(args).toEqual([
+      '-o',
+      'stream-json',
+      '--approval-mode',
+      'auto_edit',
+      '--skip-trust',
+      '--allowed-mcp-server-names',
+      'elsync',
+      '--policy',
+      '/wt/.elsync/gemini-policy.toml',
+      '-m',
+      'gemini-2.5-pro',
+      '-p',
+      'ПРАВИЛА\n\n---\nЗадача:\nДобавь узел',
+    ]);
+    expect(args).not.toContain('yolo');
+  });
+
+  it('без модели — без -m; продолжение — --resume latest (сессия worktree)', () => {
+    const args = buildGeminiCliArgs({
+      prompt: 'дальше',
+      systemPrompt: 'S',
+      policyPath: '/p.toml',
+      modelId: '  ',
+      resume: true,
+    });
+    expect(args).not.toContain('-m');
+    expect(args.slice(args.indexOf('--resume'), args.indexOf('--resume') + 2)).toEqual([
+      '--resume',
+      'latest',
+    ]);
+  });
+
+  it('read-only чат: --approval-mode plan, без MCP и без политики записи', () => {
+    const args = buildReadOnlyChatArgsFor('GEMINI_CLI', { prompt: 'вопрос', systemPrompt: 'S' });
+    expect(args.slice(0, 5)).toEqual([
+      '-o',
+      'stream-json',
+      '--approval-mode',
+      'plan',
+      '--skip-trust',
+    ]);
+    expect(args).not.toContain('--allowed-mcp-server-names');
+    expect(args.at(-2)).toBe('-p');
+    // Claude по-прежнему получает свои флаги.
+    expect(buildReadOnlyChatArgsFor('CLAUDE_CLI', { prompt: 'q', systemPrompt: 'S' })).toContain(
+      '--permission-mode',
+    );
+  });
+
+  it('политика: запреты (push/reset/rm -rf, .env, веб) выше allowlist shell-команд', () => {
+    const toml = buildGeminiPolicyToml();
+    const rules = toml.split('[[rule]]').slice(1);
+    expect(rules).toHaveLength(4);
+    expect(rules[0]).toContain('"git push"');
+    expect(rules[0]).toContain('"rm -rf"');
+    expect(rules[0]).toContain('decision = "deny"');
+    expect(rules[1]).toContain('argsPattern');
+    expect(rules[1]).toContain('decision = "deny"');
+    expect(rules[2]).toContain('"web_fetch"');
+    expect(rules[3]).toContain('"pnpm test"');
+    expect(rules[3]).toContain('decision = "allow"');
+    const priority = (rule: string): number => Number(/priority = (\d+)/.exec(rule)?.[1]);
+    expect(priority(rules[0] ?? '')).toBeGreaterThan(priority(rules[3] ?? ''));
+    expect(GEMINI_ALLOWED_SHELL_PREFIXES).not.toContain('git push');
+    expect(GEMINI_DENIED_SHELL_PREFIXES).toContain('git checkout main');
+  });
+
+  it('settings.json worktree: MCP-шлюз elsync с JOB-токеном и trust', () => {
+    const settings = JSON.parse(
+      buildGeminiWorkspaceSettings({
+        mcpBinPath: '/repo/apps/server/dist/mcp/stdio/main.js',
+        apiUrl: 'http://127.0.0.1:3000',
+        jobToken: 'job-tok',
+      }),
+    ) as { mcpServers: Record<string, unknown> };
+    expect(Object.keys(settings.mcpServers)).toEqual(['elsync']);
+    expect(settings.mcpServers['elsync']).toEqual({
+      command: 'node',
+      args: ['/repo/apps/server/dist/mcp/stdio/main.js'],
+      env: { ELSYNC_API_URL: 'http://127.0.0.1:3000', ELSYNC_JOB_TOKEN: 'job-tok' },
+      trust: true,
+    });
   });
 });

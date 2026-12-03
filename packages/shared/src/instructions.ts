@@ -194,6 +194,11 @@ export const CreateAgentInstructionRequestV3Schema = z
     targetOrchestrator: InstructionOrchestratorSchema.default('claude_cli'),
     /** Явная модель CLI; без неё — профиль `routine_build` или модель CLI по умолчанию. */
     modelId: z.string().min(1).max(200).optional(),
+    /**
+     * V3-11c: локальный провайдер (LM Studio / Ollama), на модели `modelId` которого работает
+     * Claude CLI — когда в списке моделей пульта выбрана локальная модель.
+     */
+    localProviderId: IdSchema.optional(),
     chatSessionId: IdSchema.optional(),
     sourceMessageId: IdSchema.optional(),
   })
@@ -204,6 +209,22 @@ export const CreateAgentInstructionRequestV3Schema = z
         message: 'scopeId обязателен для WORKFLOW и NODE',
         path: ['scopeId'],
       });
+    }
+    if (r.localProviderId !== undefined) {
+      if (r.targetOrchestrator !== 'claude_cli') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'локальная модель доступна только Claude CLI',
+          path: ['localProviderId'],
+        });
+      }
+      if (r.modelId === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'для локального провайдера нужен modelId',
+          path: ['modelId'],
+        });
+      }
     }
     if (r.scopeType === 'NODE' && r.workflowId === undefined) {
       ctx.addIssue({
