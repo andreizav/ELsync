@@ -294,7 +294,7 @@ export class PreviewInstanceManager implements OnModuleInit, OnModuleDestroy {
       await this.cleanupEntry(existing);
     }
 
-    const routineId = wt.routineId ?? null;
+    const routineId = wt.workflowId ?? null;
     const entry: ManagedPreview = {
       tenantId,
       jobId,

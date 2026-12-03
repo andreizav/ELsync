@@ -170,7 +170,7 @@ describe('MemoryService', () => {
   describe('tenant_id принудителен', () => {
     it('search всегда фильтрует по tenant_id и добавляет только разрешённые фильтры', async () => {
       await memory.search({
-        tenantId: 'local',
+        tenantId: 'owner',
         vector: vector(),
         kinds: ['routine_prompt', 'routine_architecture'],
         success: true,
@@ -181,7 +181,7 @@ describe('MemoryService', () => {
         using: 'dense',
         filter: {
           must: [
-            { key: 'tenant_id', match: { value: 'local' } },
+            { key: 'tenant_id', match: { value: 'owner' } },
             { key: 'namespace', match: { value: 'routine:x' } },
             { key: 'kind', match: { any: ['routine_prompt', 'routine_architecture'] } },
             { key: 'success', match: { value: true } },
@@ -207,7 +207,7 @@ describe('MemoryService', () => {
     });
 
     it('произвольный Qdrant-фильтр в запрос не пролезает', async () => {
-      const smuggled = { tenantId: 'local', vector: vector(), filter: { must: [] } };
+      const smuggled = { tenantId: 'owner', vector: vector(), filter: { must: [] } };
       await expect(memory.search(smuggled)).rejects.toMatchObject({
         code: 'MEMORY_INVALID_REQUEST',
       });
@@ -215,14 +215,14 @@ describe('MemoryService', () => {
     });
 
     it('upsert подставляет tenant_id из запроса', async () => {
-      await memory.upsert({ tenantId: 'local', points: [point] });
+      await memory.upsert({ tenantId: 'owner', points: [point] });
       expect(client.upsert).toHaveBeenCalledWith(EXPERIENCE_COLLECTION, {
         wait: true,
         points: [
           {
             id: point.id,
             vector: { dense: point.vector },
-            payload: { ...point.payload, tenant_id: 'local' },
+            payload: { ...point.payload, tenant_id: 'owner' },
           },
         ],
       });
@@ -230,7 +230,7 @@ describe('MemoryService', () => {
 
     it('upsert отклоняет чужой tenant_id в payload и запрос без tenantId', async () => {
       const foreign = { ...point, payload: { ...point.payload, tenant_id: 'other' } };
-      await expect(memory.upsert({ tenantId: 'local', points: [foreign] })).rejects.toMatchObject({
+      await expect(memory.upsert({ tenantId: 'owner', points: [foreign] })).rejects.toMatchObject({
         code: 'MEMORY_INVALID_REQUEST',
       });
       // @ts-expect-error — tenantId обязателен на уровне типов
@@ -251,24 +251,24 @@ describe('MemoryService', () => {
           },
         ],
       });
-      await expect(memory.search({ tenantId: 'local', vector: vector() })).rejects.toMatchObject({
+      await expect(memory.search({ tenantId: 'owner', vector: vector() })).rejects.toMatchObject({
         code: 'MEMORY_TENANT_MISMATCH',
       });
     });
   });
 
   it('вектор не той размерности отклоняется', async () => {
-    await expect(memory.search({ tenantId: 'local', vector: [0.1, 0.2] })).rejects.toMatchObject({
+    await expect(memory.search({ tenantId: 'owner', vector: [0.1, 0.2] })).rejects.toMatchObject({
       code: 'MEMORY_INVALID_REQUEST',
     });
   });
 
   it('ошибка подготовки коллекции не кэшируется: следующий вызов пробует снова', async () => {
     client.collectionExists.mockRejectedValueOnce(new Error('fetch failed'));
-    await expect(memory.search({ tenantId: 'local', vector: vector() })).rejects.toThrow(
+    await expect(memory.search({ tenantId: 'owner', vector: vector() })).rejects.toThrow(
       'fetch failed',
     );
-    await expect(memory.search({ tenantId: 'local', vector: vector() })).resolves.toEqual([]);
+    await expect(memory.search({ tenantId: 'owner', vector: vector() })).resolves.toEqual([]);
   });
 
   describe('health', () => {
@@ -300,11 +300,11 @@ describe('MemoryService', () => {
         points: [
           {
             id: point.id,
-            payload: { ...point.payload, tenant_id: 'local' },
+            payload: { ...point.payload, tenant_id: 'owner' },
           },
         ],
       });
-      const res = await memory.searchExperience('local', {
+      const res = await memory.searchExperience('owner', {
         query: 'фото',
         kinds: ['routine_prompt'],
         limit: 5,
@@ -317,7 +317,7 @@ describe('MemoryService', () => {
         points: [{ id: 'foreign', payload: { ...point.payload, tenant_id: 'other' } }],
       });
       await expect(
-        memory.searchExperience('local', { query: 'фото', limit: 5 }),
+        memory.searchExperience('owner', { query: 'фото', limit: 5 }),
       ).rejects.toMatchObject({ code: 'MEMORY_TENANT_MISMATCH' });
     });
   });

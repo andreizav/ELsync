@@ -56,6 +56,20 @@ describe('LabPageComponent (/lab, V3-01)', () => {
     expect(card?.getAttribute('data-state')).toBe('populated');
   });
 
+  it('V3-05: tenant owner в верхней панели и секция tenant-status', async () => {
+    const { root } = await open('/lab?ticket=V3-05');
+    expect(sectionsIn(root)).toEqual(['tenant-status']);
+    expect(root.querySelector('[data-testid="tenant-status"]')?.textContent).toContain('owner');
+    expect(root.querySelector('[data-testid="tenant-status"]')?.textContent).toContain(
+      'workflow_runs',
+    );
+
+    await TestBed.inject(Router).navigateByUrl('/lab?section=top-bar');
+    await new Promise((r) => setTimeout(r));
+    const badge = root.ownerDocument.querySelector('[data-testid="tenant-badge"]');
+    expect(badge?.textContent?.trim()).toBe('tenant: owner');
+  });
+
   it('без mock-API (pnpm dev) показывает предупреждение', async () => {
     const { root } = await open('/lab?section=top-bar', false);
     expect(root.querySelector('[data-testid="lab-no-mock"]')).not.toBeNull();

@@ -194,7 +194,7 @@ describe('RunStepLogComponent', () => {
     await TestBed.inject(RealtimeService).handleIncoming({
       type: 'run.step.updated',
       ts: '2026-11-29T10:00:02.000Z',
-      tenantId: 'local',
+      tenantId: 'owner',
       data: {
         runId: RUN_ID,
         stepId: STEPS[3]?.id,

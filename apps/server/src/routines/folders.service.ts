@@ -27,21 +27,21 @@ export class FoldersService {
         where: { tenantId },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       }),
-      this.prisma.routine.findMany({
+      this.prisma.workflow.findMany({
         where: { tenantId, status: { not: 'ARCHIVED' } },
         orderBy: { name: 'asc' },
       }),
-      this.prisma.run.findMany({
+      this.prisma.workflowRun.findMany({
         where: { tenantId },
         orderBy: { queuedAt: 'desc' },
-        select: { id: true, routineId: true, status: true, queuedAt: true, finishedAt: true },
+        select: { id: true, workflowId: true, status: true, queuedAt: true, finishedAt: true },
       }),
     ]);
 
     const latestRunByRoutine = new Map<string, FolderRoutineSummary['lastRun']>();
     for (const run of runs) {
-      if (!latestRunByRoutine.has(run.routineId)) {
-        latestRunByRoutine.set(run.routineId, {
+      if (!latestRunByRoutine.has(run.workflowId)) {
+        latestRunByRoutine.set(run.workflowId, {
           id: run.id,
           status: run.status as RunStatus,
           queuedAt: run.queuedAt.toISOString(),
@@ -186,7 +186,7 @@ export class FoldersService {
       }
       const [childCount, routineCount] = await Promise.all([
         tx.folder.count({ where: { tenantId, parentId: id } }),
-        tx.routine.count({ where: { tenantId, folderId: id } }),
+        tx.workflow.count({ where: { tenantId, folderId: id } }),
       ]);
       if (childCount > 0 || routineCount > 0) {
         throw new ElsyncError(

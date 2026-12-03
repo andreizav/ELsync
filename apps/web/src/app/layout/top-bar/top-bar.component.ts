@@ -50,6 +50,16 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
           <span>{{ coreStatusKey() | translate }}</span>
         </span>
 
+        @if (tenantId(); as tenant) {
+          <span
+            class="inline-flex items-center rounded-full border border-[var(--el-border)] px-2 py-1 font-mono text-[11px] text-[var(--el-text-muted)]"
+            [attr.title]="'APP.TENANT.HINT' | translate"
+            data-testid="tenant-badge"
+          >
+            {{ 'APP.TENANT.LABEL' | translate: { tenant } }}
+          </span>
+        }
+
         <div class="flex items-center gap-1 border-l border-[var(--el-border)] pl-2">
           <button
             type="button"
@@ -297,6 +307,8 @@ export class TopBarComponent {
 
   readonly coreStatus = input.required<CoreUiStatus>();
   readonly activeRoutineId = input<string | null>(null);
+  /** V3-05: активный tenant (`owner`); null — ещё неизвестен (нет связи с ядром). */
+  readonly tenantId = input<string | null>(null);
   readonly sources = input<ElementCatalogItem[]>([]);
   readonly manipulators = input<ElementCatalogItem[]>([]);
   readonly receivers = input<ElementCatalogItem[]>([]);

@@ -11,13 +11,14 @@ import {
   type RunStepsQuery,
   type RunView,
   type RunsQuery,
+  triggerTypeFromV3,
 } from '@elsync/shared';
 import type { RequestOrigin } from '../auth/auth.types.js';
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_SERVER_DEVICE_ID } from '../database/seed-database.js';
-import { Prisma, type Run as RunRow } from '../generated/prisma/client.js';
+import { Prisma, type WorkflowRun as RunRow } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { GraphValidatorService } from '../routines/graph-validator.service.js';
 import { routineDisabledError } from '../routines/routine-errors.js';
@@ -42,7 +43,7 @@ export class RunsService {
     body: CreateRunRequest,
   ): Promise<RunView> {
     const { tenantId, userId } = origin;
-    const routine = await this.prisma.routine.findFirst({ where: { id: routineId, tenantId } });
+    const routine = await this.prisma.workflow.findFirst({ where: { id: routineId, tenantId } });
     if (!routine) {
       throw new ElsyncError(
         'ROUTINE_NOT_FOUND',
@@ -77,7 +78,7 @@ export class RunsService {
       );
     }
 
-    const version = await this.prisma.routineVersion.findFirst({
+    const version = await this.prisma.workflowVersion.findFirst({
       where: { id: versionId, tenantId },
       select: { id: true, status: true, graph: true },
     });
@@ -104,12 +105,12 @@ export class RunsService {
       userId,
     };
 
-    const row = await this.prisma.run.create({
+    const row = await this.prisma.workflowRun.create({
       data: {
         id: runId,
         tenantId,
-        routineId,
-        routineVersionId: versionId,
+        workflowId: routineId,
+        workflowVersionId: versionId,
         status: 'QUEUED',
         target,
         previewJobId,
@@ -136,7 +137,7 @@ export class RunsService {
     );
 
     await this.queue.dispatchRoutine(tenantId, routineId, previewJobId);
-    const fresh = await this.prisma.run.findUnique({ where: { id: runId } });
+    const fresh = await this.prisma.workflowRun.findUnique({ where: { id: runId } });
     return toRunView(fresh ?? row);
   }
 
@@ -170,7 +171,7 @@ export class RunsService {
     const activeWorktree = await this.prisma.worktree.findFirst({
       where: {
         tenantId,
-        routineId: routine.id,
+        workflowId: routine.id,
         previewPort: { not: null },
         status: { in: ['CREATING', 'ACTIVE', 'TESTING', 'READY'] },
       },
@@ -187,10 +188,10 @@ export class RunsService {
   }
 
   async list(tenantId: string, query: RunsQuery): Promise<RunView[]> {
-    const rows = await this.prisma.run.findMany({
+    const rows = await this.prisma.workflowRun.findMany({
       where: {
         tenantId,
-        ...(query.routineId !== undefined && { routineId: query.routineId }),
+        ...(query.routineId !== undefined && { workflowId: query.routineId }),
         ...(query.status !== undefined && { status: query.status }),
       },
       orderBy: { queuedAt: 'desc' },
@@ -200,7 +201,7 @@ export class RunsService {
   }
 
   async getById(tenantId: string, runId: string): Promise<RunView> {
-    const row = await this.prisma.run.findFirst({ where: { id: runId, tenantId } });
+    const row = await this.prisma.workflowRun.findFirst({ where: { id: runId, tenantId } });
     if (!row) {
       throw new ElsyncError('RUN_NOT_FOUND', 'Запуск не найден', { runId }, { status: 404 });
     }
@@ -208,16 +209,16 @@ export class RunsService {
   }
 
   async listSteps(tenantId: string, runId: string, query: RunStepsQuery): Promise<RunStepView[]> {
-    const run = await this.prisma.run.findFirst({
+    const run = await this.prisma.workflowRun.findFirst({
       where: { id: runId, tenantId },
       select: { id: true },
     });
     if (!run) {
       throw new ElsyncError('RUN_NOT_FOUND', 'Запуск не найден', { runId }, { status: 404 });
     }
-    const rows = await this.prisma.runStep.findMany({
+    const rows = await this.prisma.workflowRunStep.findMany({
       where: {
-        runId,
+        workflowRunId: runId,
         tenantId,
         ...(query.status !== undefined && { status: query.status }),
       },
@@ -228,7 +229,7 @@ export class RunsService {
     });
     return rows.map((row) => ({
       id: row.id,
-      runId: row.runId,
+      runId: row.workflowRunId,
       runItemId: row.runItemId,
       itemKey: row.runItem.itemKey,
       itemLabel: row.runItem.label,
@@ -250,9 +251,9 @@ export class RunsService {
     runId: string,
     snapshotId: string,
   ): Promise<PayloadSnapshotView> {
-    const row = await this.prisma.payloadSnapshot.findFirst({
-      where: { id: snapshotId, runId, tenantId },
-      select: { id: true, runId: true, payload: true },
+    const row = await this.prisma.executionSnapshot.findFirst({
+      where: { id: snapshotId, workflowRunId: runId, tenantId },
+      select: { id: true, workflowRunId: true, payload: true },
     });
     if (!row) {
       throw new ElsyncError(
@@ -266,7 +267,7 @@ export class RunsService {
   }
 
   async cancel(tenantId: string, runId: string, actor: AuditActor): Promise<RunView> {
-    const row = await this.prisma.run.findFirst({ where: { id: runId, tenantId } });
+    const row = await this.prisma.workflowRun.findFirst({ where: { id: runId, tenantId } });
     if (!row) {
       throw new ElsyncError('RUN_NOT_FOUND', 'Запуск не найден', { runId }, { status: 404 });
     }
@@ -282,19 +283,27 @@ export class RunsService {
     this.executor.abortActiveRun(runId);
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      await tx.runStep.updateMany({
-        where: { runId, tenantId, status: { in: ['PENDING', 'RUNNING', 'AWAITING_CONFIRM'] } },
+      await tx.workflowRunStep.updateMany({
+        where: {
+          workflowRunId: runId,
+          tenantId,
+          status: { in: ['PENDING', 'RUNNING', 'AWAITING_CONFIRM'] },
+        },
         data: { status: 'SKIPPED', finishedAt: new Date() },
       });
-      await tx.runItem.updateMany({
-        where: { runId, tenantId, status: { in: ['PENDING', 'RUNNING', 'AWAITING_CONFIRM'] } },
+      await tx.workflowRunItem.updateMany({
+        where: {
+          workflowRunId: runId,
+          tenantId,
+          status: { in: ['PENDING', 'RUNNING', 'AWAITING_CONFIRM'] },
+        },
         data: { status: 'SKIPPED' },
       });
       await tx.alert.updateMany({
-        where: { runId, tenantId, status: 'OPEN' },
+        where: { workflowRunId: runId, tenantId, status: 'OPEN' },
         data: { status: 'RESOLVED', resolvedAt: new Date() },
       });
-      const r = await tx.run.update({
+      const r = await tx.workflowRun.update({
         where: { id: runId },
         data: { status: 'ABORTED', finishedAt: new Date() },
       });
@@ -314,10 +323,10 @@ export class RunsService {
     this.realtime.publish(
       tenantId,
       'run.finished',
-      { runId, routineId: updated.routineId, status: 'ABORTED', target: updated.target },
-      { routineId: updated.routineId, runId },
+      { runId, routineId: updated.workflowId, status: 'ABORTED', target: updated.target },
+      { routineId: updated.workflowId, runId },
     );
-    await this.queue.dispatchRoutine(tenantId, updated.routineId, updated.previewJobId);
+    await this.queue.dispatchRoutine(tenantId, updated.workflowId, updated.previewJobId);
     return toRunView(updated);
   }
 
@@ -328,8 +337,8 @@ export class RunsService {
     decision: ConfirmStepDecision,
     actor: AuditActor,
   ): Promise<RunView> {
-    const step = await this.prisma.runStep.findFirst({
-      where: { id: stepId, runId, tenantId },
+    const step = await this.prisma.workflowRunStep.findFirst({
+      where: { id: stepId, workflowRunId: runId, tenantId },
     });
     if (!step) {
       throw new ElsyncError(
@@ -354,17 +363,17 @@ export class RunsService {
 
     const updatedRun = await this.prisma.$transaction(async (tx) => {
       if (decision === 'skip') {
-        await tx.runStep.update({
+        await tx.workflowRunStep.update({
           where: { id: stepId },
           data: { status: 'SKIPPED', finishedAt: new Date() },
         });
       } else {
-        await tx.runStep.update({
+        await tx.workflowRunStep.update({
           where: { id: stepId },
           data: { status: 'PENDING' },
         });
       }
-      await tx.runItem.update({
+      await tx.workflowRunItem.update({
         where: { id: step.runItemId },
         data: { status: 'PENDING' },
       });
@@ -378,13 +387,13 @@ export class RunsService {
         },
         tx,
       );
-      return tx.run.update({
+      return tx.workflowRun.update({
         where: { id: runId },
         data: { status: 'QUEUED' },
       });
     });
 
-    await this.queue.dispatchRoutine(tenantId, updatedRun.routineId, updatedRun.previewJobId);
+    await this.queue.dispatchRoutine(tenantId, updatedRun.workflowId, updatedRun.previewJobId);
     return toRunView(updatedRun);
   }
 }
@@ -393,12 +402,12 @@ export function toRunView(row: RunRow): RunView {
   return {
     id: row.id,
     tenantId: row.tenantId,
-    routineId: row.routineId,
-    routineVersionId: row.routineVersionId,
+    routineId: row.workflowId,
+    routineVersionId: row.workflowVersionId,
     status: row.status,
     target: row.target,
     previewJobId: row.previewJobId,
-    triggerType: row.triggerType,
+    triggerType: triggerTypeFromV3(row.triggerType),
     triggerId: row.triggerId,
     priority: row.priority,
     origin: OriginContextSchema.parse(row.origin),

@@ -8,6 +8,7 @@ import {
   ExperienceSearchResponseSchema,
   GoogleAccountViewSchema,
   HealthResponseSchema,
+  MeResponseSchema,
   LocalProviderDiscoverySchema,
   ModelPriceViewSchema,
   ModelProfileSchema,
@@ -27,6 +28,7 @@ import {
   type ExperienceSearchResponse,
   type GoogleAccountView,
   type HealthResponse,
+  type MeResponse,
   type LocalProviderDiscovery,
   type ModelPriceView,
   type ModelProfile,
@@ -56,7 +58,7 @@ import {
 
 /** Фиксированное «сейчас» стенда: даты фикстур и `ui:snap` детерминированы. */
 export const MOCK_NOW = '2026-12-01T09:30:00.000Z';
-const TENANT = 'local';
+const TENANT = 'owner';
 const DEVICE_ID = '01937a5e-00d0-7000-8000-0000000000d0';
 const PROVIDER_ANTHROPIC = '01937a5e-00a1-7000-8000-0000000000a1';
 const PROVIDER_LMSTUDIO = '01937a5e-00a2-7000-8000-0000000000a2';
@@ -74,6 +76,22 @@ const origin = {
   deviceId: DEVICE_ID,
   accountId: 'google:owner@example.com',
 };
+
+/** `GET /me` в режиме LOCAL_OWNER (V3-05: tenant `owner`). */
+export const MOCK_ME: MeResponse = MeResponseSchema.parse({
+  user: {
+    id: '00000000-0000-4000-8000-000000000001',
+    displayName: 'Владелец',
+    email: null,
+    role: 'OWNER',
+    isLocalOwner: true,
+  },
+  tenantId: TENANT,
+  authMode: 'LOCAL_OWNER',
+  isOwner: true,
+  actions: ['view', 'run', 'edit', 'approve'],
+  grants: [],
+});
 
 export const MOCK_HEALTH: HealthResponse = HealthResponseSchema.parse({
   status: 'ok',

@@ -43,14 +43,14 @@ function createDeps(overrides: { previewRunner?: McpPreviewRunner | null } = {})
   const worktreeDirRef = { current: '' };
 
   const prisma = {
-    elementDefinition: {
+    nodeDefinition: {
       findMany: vi.fn(async () => [
         {
           id: 'ed-1',
-          tenantId: 'local',
+          tenantId: 'owner',
           key: 'image.grayscale',
           version: '1.0.0',
-          kind: 'MANIPULATOR',
+          kind: 'ACTION',
           origin: 'BUILTIN',
           status: 'PUBLISHED',
           name: { ru: 'Ч/б изображение', en: 'Grayscale image' },
@@ -73,7 +73,7 @@ function createDeps(overrides: { previewRunner?: McpPreviewRunner | null } = {})
     agentJob: {
       findFirst: vi.fn(async () => ({
         id: '01937a5e-0001-7000-8000-000000000001',
-        tenantId: 'local',
+        tenantId: 'owner',
         kind: 'ADD_SETTING',
         status: 'RUNNING',
         nodeKey: null,
@@ -143,7 +143,7 @@ function createDeps(overrides: { previewRunner?: McpPreviewRunner | null } = {})
         id: '01937a5e-0020-7000-8000-000000000020',
         score: 0.91,
         payload: {
-          tenant_id: 'local',
+          tenant_id: 'owner',
           namespace: 'routine:r1',
           kind: 'routine_prompt',
           ref: {},
@@ -197,7 +197,7 @@ function createDeps(overrides: { previewRunner?: McpPreviewRunner | null } = {})
 
 const JOB_TOKEN: VerifiedMcpToken = {
   id: 'tok-job',
-  tenantId: 'local',
+  tenantId: 'owner',
   kind: 'JOB',
   jobId: '01937a5e-0001-7000-8000-000000000001',
   elementKeys: [],
@@ -208,7 +208,7 @@ const JOB_TOKEN: VerifiedMcpToken = {
 
 const ELEMENT_TOKEN: VerifiedMcpToken = {
   id: 'tok-elem',
-  tenantId: 'local',
+  tenantId: 'owner',
   kind: 'ELEMENT',
   jobId: null,
   elementKeys: ['image.grayscale'],
@@ -309,7 +309,7 @@ describe('McpToolsService', () => {
       arguments: { query: 'bw photo', k: 3 },
     });
     expect(memory.searchByText).toHaveBeenCalledWith({
-      tenantId: 'local',
+      tenantId: 'owner',
       query: 'bw photo',
       limit: 3,
     });

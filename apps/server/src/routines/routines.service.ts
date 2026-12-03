@@ -13,6 +13,7 @@ import {
   type RoutineImportResponse,
   type RoutineVersionView,
   type UpdateRoutineRequest,
+  triggerTypeToV3,
 } from '@elsync/shared';
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -20,8 +21,8 @@ import { PrismaService } from '../database/prisma.service.js';
 import { ElementStateService } from '../elements/element-state.service.js';
 import {
   Prisma,
-  type Routine as RoutineRow,
-  type RoutineVersion as VersionRow,
+  type Workflow as RoutineRow,
+  type WorkflowVersion as VersionRow,
 } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { computeCursorFingerprint, GraphValidatorService } from './graph-validator.service.js';
@@ -100,16 +101,16 @@ export class RoutinesService {
   }
 
   async getDetail(tenantId: string, id: string): Promise<RoutineDetail> {
-    const routine = await this.prisma.routine.findFirst({ where: { id, tenantId } });
+    const routine = await this.prisma.workflow.findFirst({ where: { id, tenantId } });
     if (!routine) {
       throw new ElsyncError('ROUTINE_NOT_FOUND', 'Рутина не найдена', { id }, { status: 404 });
     }
     const [draft, published] = await Promise.all([
       routine.draftVersionId
-        ? this.prisma.routineVersion.findFirst({ where: { id: routine.draftVersionId, tenantId } })
+        ? this.prisma.workflowVersion.findFirst({ where: { id: routine.draftVersionId, tenantId } })
         : Promise.resolve(null),
       routine.publishedVersionId
-        ? this.prisma.routineVersion.findFirst({
+        ? this.prisma.workflowVersion.findFirst({
             where: { id: routine.publishedVersionId, tenantId },
           })
         : Promise.resolve(null),
@@ -141,7 +142,7 @@ export class RoutinesService {
         tenantId,
         body.slug ?? slugifyRoutineName(body.name),
       );
-      const routine = await tx.routine.create({
+      const routine = await tx.workflow.create({
         data: {
           tenantId,
           folderId: body.folderId,
@@ -154,17 +155,17 @@ export class RoutinesService {
           priority: body.priority,
         },
       });
-      const version = await tx.routineVersion.create({
+      const version = await tx.workflowVersion.create({
         data: {
           tenantId,
-          routineId: routine.id,
+          workflowId: routine.id,
           version: 1,
           status: 'DRAFT',
           graph: EMPTY_GRAPH as unknown as Prisma.InputJsonValue,
           createdBy: actor.userId ?? 'system',
         },
       });
-      const updated = await tx.routine.update({
+      const updated = await tx.workflow.update({
         where: { id: routine.id },
         data: { draftVersionId: version.id },
       });
@@ -199,7 +200,7 @@ export class RoutinesService {
     actor: AuditActor,
   ): Promise<Routine> {
     const updated = await this.prisma.$transaction(async (tx) => {
-      const current = await tx.routine.findFirst({ where: { id, tenantId } });
+      const current = await tx.workflow.findFirst({ where: { id, tenantId } });
       if (!current) {
         throw new ElsyncError('ROUTINE_NOT_FOUND', 'Рутина не найдена', { id }, { status: 404 });
       }
@@ -214,7 +215,7 @@ export class RoutinesService {
           );
         }
       }
-      const next = await tx.routine.update({
+      const next = await tx.workflow.update({
         where: { id },
         data: {
           ...(body.folderId !== undefined && { folderId: body.folderId }),
@@ -271,7 +272,7 @@ export class RoutinesService {
     });
 
     const { versionRow, routineRow } = await this.prisma.$transaction(async (tx) => {
-      const routine = await tx.routine.findFirst({ where: { id: routineId, tenantId } });
+      const routine = await tx.workflow.findFirst({ where: { id: routineId, tenantId } });
       if (!routine) {
         throw new ElsyncError(
           'ROUTINE_NOT_FOUND',
@@ -290,18 +291,18 @@ export class RoutinesService {
       };
 
       const existingDraft = routine.draftVersionId
-        ? await tx.routineVersion.findFirst({ where: { id: routine.draftVersionId, tenantId } })
+        ? await tx.workflowVersion.findFirst({ where: { id: routine.draftVersionId, tenantId } })
         : null;
       const draftHasRuns = existingDraft
-        ? (await tx.run.count({ where: { routineVersionId: existingDraft.id } })) > 0
+        ? (await tx.workflowRun.count({ where: { workflowVersionId: existingDraft.id } })) > 0
         : false;
 
       let version: VersionRow;
       if (existingDraft && existingDraft.status === targetStatus && !draftHasRuns) {
-        await tx.edge.deleteMany({ where: { routineVersionId: existingDraft.id } });
-        await tx.trigger.deleteMany({ where: { routineVersionId: existingDraft.id } });
-        await tx.nodeInstance.deleteMany({ where: { routineVersionId: existingDraft.id } });
-        version = await tx.routineVersion.update({
+        await tx.edge.deleteMany({ where: { workflowVersionId: existingDraft.id } });
+        await tx.triggerState.deleteMany({ where: { workflowVersionId: existingDraft.id } });
+        await tx.nodeInstance.deleteMany({ where: { workflowVersionId: existingDraft.id } });
+        version = await tx.workflowVersion.update({
           where: { id: existingDraft.id },
           data: {
             graph: canonicalGraph as unknown as Prisma.InputJsonValue,
@@ -309,15 +310,15 @@ export class RoutinesService {
           },
         });
       } else {
-        const latest = await tx.routineVersion.findFirst({
-          where: { routineId, tenantId },
+        const latest = await tx.workflowVersion.findFirst({
+          where: { workflowId: routineId, tenantId },
           orderBy: { version: 'desc' },
           select: { version: true },
         });
-        version = await tx.routineVersion.create({
+        version = await tx.workflowVersion.create({
           data: {
             tenantId,
-            routineId,
+            workflowId: routineId,
             version: (latest?.version ?? 0) + 1,
             status: targetStatus,
             graph: canonicalGraph as unknown as Prisma.InputJsonValue,
@@ -337,7 +338,7 @@ export class RoutinesService {
       );
 
       const nextRoutineStatus = routine.publishedVersionId ? routine.status : targetStatus;
-      const updatedRoutine = await tx.routine.update({
+      const updatedRoutine = await tx.workflow.update({
         where: { id: routineId },
         data: {
           draftVersionId: version.id,
@@ -393,7 +394,7 @@ export class RoutinesService {
     options: { gitCommit?: string; previewJobId?: string } = {},
   ): Promise<RoutineVersionView> {
     const { publishedVersion, routineRow } = await this.prisma.$transaction(async (tx) => {
-      const routine = await tx.routine.findFirst({ where: { id: routineId, tenantId } });
+      const routine = await tx.workflow.findFirst({ where: { id: routineId, tenantId } });
       if (!routine) {
         throw new ElsyncError(
           'ROUTINE_NOT_FOUND',
@@ -402,8 +403,8 @@ export class RoutinesService {
           { status: 404 },
         );
       }
-      const target = await tx.routineVersion.findFirst({
-        where: { id: versionId, routineId, tenantId },
+      const target = await tx.workflowVersion.findFirst({
+        where: { id: versionId, workflowId: routineId, tenantId },
       });
       if (!target) {
         throw new ElsyncError(
@@ -417,20 +418,20 @@ export class RoutinesService {
 
       const [nextNodes, nextTriggers] = await Promise.all([
         tx.nodeInstance.findMany({
-          where: { routineVersionId: versionId, tenantId },
-          include: { elementDefinition: true },
+          where: { workflowVersionId: versionId, tenantId },
+          include: { nodeDefinition: true },
         }),
-        tx.trigger.findMany({ where: { routineVersionId: versionId, tenantId } }),
+        tx.triggerState.findMany({ where: { workflowVersionId: versionId, tenantId } }),
       ]);
 
       if (routine.publishedVersionId && routine.publishedVersionId !== versionId) {
         const [prevNodes, prevTriggers] = await Promise.all([
           tx.nodeInstance.findMany({
-            where: { routineVersionId: routine.publishedVersionId, tenantId },
-            include: { elementDefinition: true },
+            where: { workflowVersionId: routine.publishedVersionId, tenantId },
+            include: { nodeDefinition: true },
           }),
-          tx.trigger.findMany({
-            where: { routineVersionId: routine.publishedVersionId, tenantId },
+          tx.triggerState.findMany({
+            where: { workflowVersionId: routine.publishedVersionId, tenantId },
           }),
         ]);
 
@@ -438,12 +439,9 @@ export class RoutinesService {
         for (const nextNode of nextNodes) {
           const prev = prevNodeByKey.get(nextNode.nodeKey);
           if (!prev) continue;
-          const prevMajor = majorSemver(prev.elementDefinition.version);
-          const nextMajor = majorSemver(nextNode.elementDefinition.version);
-          if (
-            prev.elementDefinition.key !== nextNode.elementDefinition.key ||
-            prevMajor !== nextMajor
-          ) {
+          const prevMajor = majorSemver(prev.nodeDefinition.version);
+          const nextMajor = majorSemver(nextNode.nodeDefinition.version);
+          if (prev.nodeDefinition.key !== nextNode.nodeDefinition.key || prevMajor !== nextMajor) {
             await this.elementState.resetMainForNode(
               tenantId,
               routineId,
@@ -463,7 +461,7 @@ export class RoutinesService {
             prev.sourceNodeKey === nextTrigger.sourceNodeKey &&
             prev.cursorFingerprint !== null &&
             prev.cursorFingerprint === nextTrigger.cursorFingerprint;
-          await tx.trigger.update({
+          await tx.triggerState.update({
             where: { id: nextTrigger.id },
             data: {
               cursor:
@@ -474,19 +472,19 @@ export class RoutinesService {
           });
         }
 
-        await tx.trigger.updateMany({
-          where: { routineVersionId: routine.publishedVersionId, tenantId },
+        await tx.triggerState.updateMany({
+          where: { workflowVersionId: routine.publishedVersionId, tenantId },
           data: { enabled: false },
         });
       }
 
       if (options.previewJobId) {
-        await tx.elementState.deleteMany({
-          where: { tenantId, routineId, scope: `preview:${options.previewJobId}` },
+        await tx.nodeState.deleteMany({
+          where: { tenantId, workflowId: routineId, scope: `preview:${options.previewJobId}` },
         });
       }
 
-      const published = await tx.routineVersion.update({
+      const published = await tx.workflowVersion.update({
         where: { id: versionId },
         data: {
           status: 'PUBLISHED',
@@ -494,11 +492,11 @@ export class RoutinesService {
         },
       });
       await tx.nodeInstance.updateMany({
-        where: { routineVersionId: versionId, tenantId },
+        where: { workflowVersionId: versionId, tenantId },
         data: { status: 'PUBLISHED' },
       });
 
-      const updatedRoutine = await tx.routine.update({
+      const updatedRoutine = await tx.workflow.update({
         where: { id: routineId },
         data: {
           status: 'PUBLISHED',
@@ -539,7 +537,7 @@ export class RoutinesService {
   }
 
   async listVersions(tenantId: string, routineId: string): Promise<RoutineVersionView[]> {
-    const routine = await this.prisma.routine.findFirst({ where: { id: routineId, tenantId } });
+    const routine = await this.prisma.workflow.findFirst({ where: { id: routineId, tenantId } });
     if (!routine) {
       throw new ElsyncError(
         'ROUTINE_NOT_FOUND',
@@ -548,8 +546,8 @@ export class RoutinesService {
         { status: 404 },
       );
     }
-    const rows = await this.prisma.routineVersion.findMany({
-      where: { routineId, tenantId },
+    const rows = await this.prisma.workflowVersion.findMany({
+      where: { workflowId: routineId, tenantId },
       orderBy: { version: 'desc' },
     });
     return rows.map(toVersionDto);
@@ -560,8 +558,8 @@ export class RoutinesService {
     routineId: string,
     versionNumber: number,
   ): Promise<RoutineVersionView> {
-    const row = await this.prisma.routineVersion.findFirst({
-      where: { routineId, tenantId, version: versionNumber },
+    const row = await this.prisma.workflowVersion.findFirst({
+      where: { workflowId: routineId, tenantId, version: versionNumber },
     });
     if (!row) {
       throw new ElsyncError(
@@ -621,7 +619,7 @@ export class RoutinesService {
     body: CloneRoutineRequest,
     actor: AuditActor,
   ): Promise<RoutineImportResponse> {
-    const source = await this.prisma.routine.findFirst({ where: { id: routineId, tenantId } });
+    const source = await this.prisma.workflow.findFirst({ where: { id: routineId, tenantId } });
     if (!source) {
       throw new ElsyncError(
         'ROUTINE_NOT_FOUND',
@@ -659,7 +657,7 @@ export class RoutinesService {
       const id = `${node.elementKey}@${node.elementVersion}`;
       if (seen.has(id)) continue;
       seen.add(id);
-      const exists = await this.prisma.elementDefinition.findUnique({
+      const exists = await this.prisma.nodeDefinition.findUnique({
         where: {
           tenantId_key_version: {
             tenantId,
@@ -689,7 +687,7 @@ export class RoutinesService {
       const slug = await this.allocateUniqueSlug(tx, tenantId, baseSlug);
       const name = body.name ?? body.bundle.routine.name;
 
-      const routine = await tx.routine.create({
+      const routine = await tx.workflow.create({
         data: {
           tenantId,
           folderId: body.folderId,
@@ -711,10 +709,10 @@ export class RoutinesService {
           ...(validated && { config: validated.nodesByKey.get(n.id)?.config ?? n.config }),
         })),
       };
-      const version = await tx.routineVersion.create({
+      const version = await tx.workflowVersion.create({
         data: {
           tenantId,
-          routineId: routine.id,
+          workflowId: routine.id,
           version: 1,
           status: 'DRAFT',
           graph: draftGraph as unknown as Prisma.InputJsonValue,
@@ -731,7 +729,7 @@ export class RoutinesService {
           validated.nodesByKey,
         );
       }
-      const updated = await tx.routine.update({
+      const updated = await tx.workflow.update({
         where: { id: routine.id },
         data: { draftVersionId: version.id },
       });
@@ -765,7 +763,7 @@ export class RoutinesService {
 
   async archive(tenantId: string, routineId: string, actor: AuditActor): Promise<Routine> {
     const updated = await this.prisma.$transaction(async (tx) => {
-      const routine = await tx.routine.findFirst({ where: { id: routineId, tenantId } });
+      const routine = await tx.workflow.findFirst({ where: { id: routineId, tenantId } });
       if (!routine) {
         throw new ElsyncError(
           'ROUTINE_NOT_FOUND',
@@ -774,11 +772,11 @@ export class RoutinesService {
           { status: 404 },
         );
       }
-      await tx.trigger.updateMany({
-        where: { routineId, tenantId },
+      await tx.triggerState.updateMany({
+        where: { workflowId: routineId, tenantId },
         data: { enabled: false },
       });
-      const archived = await tx.routine.update({
+      const archived = await tx.workflow.update({
         where: { id: routineId },
         data: { status: 'ARCHIVED' },
       });
@@ -828,9 +826,9 @@ export class RoutinesService {
       await tx.nodeInstance.create({
         data: {
           tenantId,
-          routineId,
-          routineVersionId,
-          elementDefinitionId: meta.elementDefinitionId,
+          workflowId: routineId,
+          workflowVersionId: routineVersionId,
+          nodeDefinitionId: meta.elementDefinitionId,
           nodeKey: node.id,
           label: node.label,
           config: meta.config as Prisma.InputJsonValue,
@@ -847,7 +845,7 @@ export class RoutinesService {
       await tx.edge.create({
         data: {
           tenantId,
-          routineVersionId,
+          workflowVersionId: routineVersionId,
           fromNodeKey: edge.from,
           toNodeKey: edge.to,
           fromPort: edge.fromPort ?? null,
@@ -859,13 +857,15 @@ export class RoutinesService {
       const sourceConfig = trigger.sourceNodeId
         ? nodesByKey.get(trigger.sourceNodeId)?.config
         : undefined;
-      await tx.trigger.create({
+      await tx.triggerState.create({
         data: {
           tenantId,
-          routineId,
-          routineVersionId,
+          workflowId: routineId,
+          workflowVersionId: routineVersionId,
           triggerKey: trigger.id,
-          type: trigger.type,
+          // V3: ключ TRIGGER-узла; у V2-триггера без источника — его собственный id.
+          nodeKey: trigger.sourceNodeId ?? trigger.id,
+          type: triggerTypeToV3(trigger.type),
           enabled: trigger.enabled,
           sourceNodeKey: trigger.sourceNodeId ?? null,
           config: (trigger.config ?? {}) as Prisma.InputJsonValue,
@@ -882,7 +882,7 @@ export class RoutinesService {
   ): Promise<string> {
     for (let i = 0; i < 100; i++) {
       const candidate = i === 0 ? baseSlug : `${baseSlug.slice(0, 56)}-${i + 1}`;
-      const existing = await tx.routine.findUnique({
+      const existing = await tx.workflow.findUnique({
         where: { tenantId_slug: { tenantId, slug: candidate } },
         select: { id: true },
       });
@@ -914,7 +914,7 @@ export function toRoutineDto(row: RoutineRow): Routine {
 export function toVersionDto(row: VersionRow): RoutineVersionView {
   return {
     id: row.id,
-    routineId: row.routineId,
+    routineId: row.workflowId,
     version: row.version,
     status: row.status,
     graph: RoutineGraphSchema.parse(row.graph),

@@ -19,7 +19,7 @@ describe('allowlist-confirm & toUserInputRequestDto', () => {
   it('toUserInputRequestDto отдает options массивом {id,label} и заполняет details для allowlist CONFIRM', () => {
     const row: UserInputRequestRow = {
       id: '01937a5e-0001-7000-8000-000000000001',
-      tenantId: 'local',
+      tenantId: 'owner',
       jobId: '01937a5e-0002-7000-8000-000000000002',
       kind: 'CONFIRM',
       title: ALLOWLIST_CONFIRM_TITLE,

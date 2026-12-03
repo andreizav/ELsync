@@ -17,7 +17,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
-    "secrets:rotate": "prisma generate && tsx --conditions=@elsync/source src/cli/secrets-rotate.ts"
+    "secrets:rotate": "prisma generate && tsx --conditions=@elsync/source src/cli/secrets-rotate.ts",
+    "tenant:migrate-owner": "prisma generate && tsx --conditions=@elsync/source src/cli/tenant-migrate-owner.ts"
   },
   "dependencies": {
     "@elsync/shared": "workspace:*",

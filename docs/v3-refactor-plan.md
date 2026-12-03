@@ -104,7 +104,7 @@
   - Старые имена — `@deprecated` алиасы, чтобы `apps/*` собирались без изменений.
   - *Что увидеть:* `/lab` → карточки узлов TRIGGER/ACTION/DESTINATION и узел с портами `true/false` (на фикстурах V3).
   - *Приёмка:* все тесты `shared` перенесены на новые имена, тесты миграции графа v1 → v2 и импорта `elsync.routine` v1.
-- [ ] **V3-05 — Prisma: доменная модель V3 + tenant `owner`** (`feat/v3-p1-db-rename`) 🔒
+- [x] **V3-05 — Prisma: доменная модель V3 + tenant `owner`** (`feat/v3-p1-db-rename`) 🔒
   - Миграция `v3_domain_rename` (без потери данных): `routines→workflows`, `routine_versions→workflow_versions`, `element_definitions→node_definitions`, `element_states→node_states`, `payload_snapshots→execution_snapshots`, `triggers→trigger_states`; enum `element_kind` → `node_kind` (`SOURCE→TRIGGER`, `MANIPULATOR→ACTION`, `RECEIVER→DESTINATION`), `worktree_kind`, `chat_scope_type`; колонки `routine_id→workflow_id` и т.п.
   - Новые колонки: `namespace text not null default 'default'` в `workflows`, `chat_threads`, `secrets`, `node_definitions`; `node_definitions.visibility` (`private|marketplace`, default `private`), `expose_api/expose_mcp` (default `false`), `mcp_tool_name`, `scopes`.
   - SQL-миграция — **только DDL** (без `UPDATE tenant_id`); data-migration графа: `workflow_versions.graph` v1 → v2 (ключи узлов по таблице выше); tenant `local` → `owner` во всех `tenant_id` — только Node-транзакцией (см. spec §8.3); `pnpm --filter server tenant:migrate-owner [--dry-run]` для Qdrant payload `tenant_id`. Seed — `owner`, идемпотентно.
@@ -112,6 +112,8 @@
   - Prisma-модели и репозитории — новые имена; сервисы пока под старыми именами классов (меняются в V3-06).
   - *Что увидеть:* `pnpm dev` на реальном стеке — существующие сценарии/узлы на месте, в статусной полосе tenant `owner`.
   - *Приёмка:* миграция накатывается на копию dev-БД с данными и на пустую; `enum-parity.spec.ts`; все `test:int` зелёные; повторный запуск seed/скрипта — no-op.
+  - *Итог (2026-12-03):* `20261203120000_v3_domain_rename` — только RENAME/ADD (PK/FK/индексы переименованы под Prisma, `migrate diff --exit-code` = 0 на пустой БД и копии dev); `trigger_states.node_key = COALESCE(source_node_key, trigger_key)` + `secret_hash`, уникальность `(workflow_version_id, node_key)` (валидатор: один триггер на узел); `tenant:migrate-owner` — режимы `rename` (ON UPDATE CASCADE) и `merge` (seed уже создал `owner`), перешифровка секретов, `origin` запусков/снапшотов, Qdrant, `AuditLog`. API остаётся V2 через мосты enum (`*ToV3/*FromV3` в `@elsync/shared`).
+  - *Перенесено:* миграция ключей `node_definitions.key`/`implementation_path` по `NODE_KEY_ALIASES` — в V3-06 (вместе с переходом реестра на ключи V3 и раскладку `nodes/`); `workflow_versions.graph` v1 → v2 — в V3-13 (V2-код читает только граф v1; DAG-раннер V3 — там же).
 - [ ] **V3-06 — Сервер: модули `workflows` и `nodes`, REST/WS V3** (`feat/v3-p1-server-rename`)
   - `routines/` → `workflows/`, `elements/` → `nodes/{triggers,actions,destinations}/<key>/`, `NodeRegistry`, `NodeInvoker`, `NodeStateService`; ключи узлов по таблице, `NODE_KEY_ALIASES`.
   - REST `/api/v1/workflows/*`, `/nodes/*`, `/actions/:slug/invoke` (+ алиасы `/routines/*`, `/elements/*` с заголовком `Deprecation`); WS `workflow.updated`, `workflow.graph.updated`, комнаты `workflow:<id>` (+ дубль старых событий до V3-07).

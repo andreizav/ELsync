@@ -22,7 +22,7 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
 
   beforeAll(async () => {
     prisma = createPrisma(inject('databaseUrl'));
-    const elements = await prisma.elementDefinition.findMany({
+    const elements = await prisma.nodeDefinition.findMany({
       where: { tenantId, key: { in: ['gdrive.folder.source', 'image.grayscale'] } },
     });
     const byKey = new Map(elements.map((e) => [e.key, e.id]));
@@ -31,7 +31,7 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
       gray: byKey.get('image.grayscale') ?? '',
     };
 
-    const routine = await prisma.routine.create({
+    const routine = await prisma.workflow.create({
       data: {
         tenantId,
         folderId: INBOX_FOLDER_ID,
@@ -49,10 +49,10 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
   /** Версия графа целиком: строки RoutineVersion + NodeInstance + Edge + Trigger в одной транзакции. */
   async function saveVersion(version: number, status: 'DEMO' | 'PUBLISHED', grayConfig: object) {
     return prisma.$transaction(async (tx) => {
-      const rv = await tx.routineVersion.create({
+      const rv = await tx.workflowVersion.create({
         data: {
           tenantId,
-          routineId,
+          workflowId: routineId,
           version,
           status,
           graph: { schemaVersion: 1 },
@@ -79,9 +79,9 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
           tx.nodeInstance.create({
             data: {
               tenantId,
-              routineId,
-              routineVersionId: rv.id,
-              elementDefinitionId: n.elementDefinitionId,
+              workflowId: routineId,
+              workflowVersionId: rv.id,
+              nodeDefinitionId: n.elementDefinitionId,
               nodeKey: n.nodeKey,
               label: n.label,
               config: n.config,
@@ -93,14 +93,15 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
         ),
       );
       await tx.edge.create({
-        data: { tenantId, routineVersionId: rv.id, fromNodeKey: SOURCE_KEY, toNodeKey: GRAY_KEY },
+        data: { tenantId, workflowVersionId: rv.id, fromNodeKey: SOURCE_KEY, toNodeKey: GRAY_KEY },
       });
-      await tx.trigger.create({
+      await tx.triggerState.create({
         data: {
           tenantId,
-          routineId,
-          routineVersionId: rv.id,
+          workflowId: routineId,
+          workflowVersionId: rv.id,
           triggerKey: TRIGGER_KEY,
+          nodeKey: SOURCE_KEY,
           type: 'DRIVE_CHANGES',
           sourceNodeKey: SOURCE_KEY,
           config: { pollSec: 60 },
@@ -115,35 +116,35 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
     const v1 = await saveVersion(1, 'PUBLISHED', { provider: 'local' });
     const v2 = await saveVersion(2, 'DEMO', { provider: 'local', nameTemplate: '{name}_bw{ext}' });
 
-    await prisma.routine.update({
+    await prisma.workflow.update({
       where: { id: routineId },
       data: { publishedVersionId: v1.rv.id, draftVersionId: v2.rv.id, status: 'DEMO' },
     });
 
     const rows = await prisma.nodeInstance.findMany({
-      where: { routineId, nodeKey: GRAY_KEY },
-      include: { routineVersion: true },
+      where: { workflowId: routineId, nodeKey: GRAY_KEY },
+      include: { workflowVersion: true },
     });
-    expect(rows.map((r) => r.routineVersion.version).sort()).toEqual([1, 2]);
+    expect(rows.map((r) => r.workflowVersion.version).sort()).toEqual([1, 2]);
     expect(new Set(rows.map((r) => r.id)).size).toBe(2); // суррогатные id разные
-    expect(rows.find((r) => r.routineVersion.version === 2)?.config).toEqual({
+    expect(rows.find((r) => r.workflowVersion.version === 2)?.config).toEqual({
       provider: 'local',
       nameTemplate: '{name}_bw{ext}',
     });
 
-    const triggers = await prisma.trigger.findMany({
-      where: { routineId, triggerKey: TRIGGER_KEY },
+    const triggers = await prisma.triggerState.findMany({
+      where: { workflowId: routineId, triggerKey: TRIGGER_KEY },
     });
     expect(triggers).toHaveLength(2);
 
     // RunStep хранит и точную версию узла, и стабильный ключ: агрегат по nodeKey идёт через версии.
     const runs = await Promise.all(
       [v1, v2].map((v) =>
-        prisma.run.create({
+        prisma.workflowRun.create({
           data: {
             tenantId,
-            routineId,
-            routineVersionId: v.rv.id,
+            workflowId: routineId,
+            workflowVersionId: v.rv.id,
             triggerType: 'MANUAL',
             priority: 1,
             target: v === v1 ? 'MAIN' : 'PREVIEW',
@@ -154,13 +155,19 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
     );
     for (const [i, run] of runs.entries()) {
       const node = [v1, v2][i]?.nodes.find((n) => n.nodeKey === GRAY_KEY);
-      const item = await prisma.runItem.create({
-        data: { tenantId, runId: run.id, itemKey: 'gdrive:1', label: '1.jpg', status: 'SUCCEEDED' },
-      });
-      await prisma.runStep.create({
+      const item = await prisma.workflowRunItem.create({
         data: {
           tenantId,
-          runId: run.id,
+          workflowRunId: run.id,
+          itemKey: 'gdrive:1',
+          label: '1.jpg',
+          status: 'SUCCEEDED',
+        },
+      });
+      await prisma.workflowRunStep.create({
+        data: {
+          tenantId,
+          workflowRunId: run.id,
           runItemId: item.id,
           nodeInstanceId: node?.id ?? '',
           nodeKey: GRAY_KEY,
@@ -168,7 +175,7 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
         },
       });
     }
-    expect(await prisma.runStep.count({ where: { nodeKey: GRAY_KEY } })).toBe(2);
+    expect(await prisma.workflowRunStep.count({ where: { nodeKey: GRAY_KEY } })).toBe(2);
   });
 
   it('внутри одной версии nodeKey и triggerKey уникальны', async () => {
@@ -176,9 +183,9 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
     const duplicate = prisma.nodeInstance.create({
       data: {
         tenantId,
-        routineId,
-        routineVersionId: v3.rv.id,
-        elementDefinitionId: elementIds.gray,
+        workflowId: routineId,
+        workflowVersionId: v3.rv.id,
+        nodeDefinitionId: elementIds.gray,
         nodeKey: GRAY_KEY,
         label: 'дубль',
         config: {},
@@ -189,12 +196,13 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
     });
     await expect(duplicate).rejects.toSatisfy(uniqueViolation);
 
-    const duplicateTrigger = prisma.trigger.create({
+    const duplicateTrigger = prisma.triggerState.create({
       data: {
         tenantId,
-        routineId,
-        routineVersionId: v3.rv.id,
+        workflowId: routineId,
+        workflowVersionId: v3.rv.id,
         triggerKey: TRIGGER_KEY,
+        nodeKey: SOURCE_KEY,
         type: 'MANUAL',
         config: {},
       },
@@ -206,14 +214,19 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
   });
 
   it('ElementState привязан к (routineId, nodeKey, scope): main и preview живут рядом и не зависят от версии', async () => {
-    const base = { tenantId, routineId, nodeKey: SOURCE_KEY, key: 'drive.startPageToken' };
-    await prisma.elementState.create({ data: { ...base, value: { token: 'main-1' } } });
-    await prisma.elementState.create({
+    const base = {
+      tenantId,
+      workflowId: routineId,
+      nodeKey: SOURCE_KEY,
+      key: 'drive.startPageToken',
+    };
+    await prisma.nodeState.create({ data: { ...base, value: { token: 'main-1' } } });
+    await prisma.nodeState.create({
       data: { ...base, scope: 'preview:job-1', value: { token: 'preview-1' } },
     });
 
-    const states = await prisma.elementState.findMany({
-      where: { routineId, nodeKey: SOURCE_KEY },
+    const states = await prisma.nodeState.findMany({
+      where: { workflowId: routineId, nodeKey: SOURCE_KEY },
       orderBy: { scope: 'asc' },
     });
     expect(states.map((s) => [s.scope, s.value])).toEqual([
@@ -222,7 +235,7 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
     ]);
 
     await expect(
-      prisma.elementState.create({ data: { ...base, value: { token: 'dup' } } }),
+      prisma.nodeState.create({ data: { ...base, value: { token: 'dup' } } }),
     ).rejects.toSatisfy(uniqueViolation);
   });
 
@@ -230,9 +243,9 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
     const orphan = prisma.nodeInstance.create({
       data: {
         tenantId,
-        routineId,
-        routineVersionId: randomUUID(),
-        elementDefinitionId: elementIds.gray,
+        workflowId: routineId,
+        workflowVersionId: randomUUID(),
+        nodeDefinitionId: elementIds.gray,
         nodeKey: randomUUID(),
         label: 'сирота',
         config: {},

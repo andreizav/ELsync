@@ -170,6 +170,14 @@ export type DelegateInput = z.infer<typeof DelegateInputSchema>;
 export const McpTokenKindV3Schema = z.enum(['JOB', 'NODE']);
 export type McpTokenKindV3 = z.infer<typeof McpTokenKindV3Schema>;
 
+/** Мосты V2 ↔ V3 для `mcp_token_kind` (enum БД — V3 с 🔒 V3-05). */
+export function mcpTokenKindToV3(kind: McpTokenKind): McpTokenKindV3 {
+  return kind === 'ELEMENT' ? 'NODE' : kind;
+}
+export function mcpTokenKindFromV3(kind: McpTokenKindV3): McpTokenKind {
+  return kind === 'NODE' ? 'ELEMENT' : kind;
+}
+
 /** `update_workflow_graph` (ex-`update_routine_graph`). */
 export const UpdateWorkflowGraphInputSchema = z.strictObject({
   graph: WorkflowGraphSchema,

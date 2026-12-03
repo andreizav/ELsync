@@ -97,7 +97,7 @@ export class UserInputRequestsService {
   ): Promise<AskUserWaitResult> {
     const job = await this.prisma.agentJob.findFirst({
       where: { id: jobId, tenantId },
-      include: { worktree: { select: { routineId: true } } },
+      include: { worktree: { select: { workflowId: true } } },
     });
     if (!job) {
       throw new ElsyncError(
@@ -111,7 +111,7 @@ export class UserInputRequestsService {
     const promptParsed = AgentPromptSchema.safeParse(job.prompt);
     const routineId =
       (promptParsed.success ? promptParsed.data.routineId : undefined) ??
-      job.worktree?.routineId ??
+      job.worktree?.workflowId ??
       undefined;
 
     const requestedMs = input.timeoutMin * 60_000;

@@ -64,7 +64,7 @@ async function mockRealtime(page: Page): Promise<{ emit: (type: string, data: un
   });
   return {
     emit(type, data) {
-      const envelope = { type, ts: new Date().toISOString(), tenantId: 'local', data };
+      const envelope = { type, ts: new Date().toISOString(), tenantId: 'owner', data };
       socket?.send(`42/realtime,${JSON.stringify([type, envelope])}`);
     },
   };

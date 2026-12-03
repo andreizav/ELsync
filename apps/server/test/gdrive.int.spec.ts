@@ -189,11 +189,11 @@ describe('Google Drive OAuth, scope-upgrade и Сценарий 1 ч/б (T06)', 
 
   afterAll(async () => {
     try {
-      await prisma?.run.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflowRun.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.dedupEntry.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.trigger.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.routine.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.triggerState.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflow.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.oAuthConnection.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
     } finally {
       await app?.close();

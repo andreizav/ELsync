@@ -12,6 +12,7 @@ import {
   type OriginContext,
   type PipelineDataPayload,
   type TriggerType,
+  triggerTypeToV3,
 } from '@elsync/shared';
 import { Queue, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
@@ -179,7 +180,7 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async syncAllPublished(): Promise<void> {
-    const published = await this.prisma.routine.findMany({
+    const published = await this.prisma.workflow.findMany({
       where: { status: 'PUBLISHED', publishedVersionId: { not: null } },
       select: { tenantId: true, id: true },
     });
@@ -193,7 +194,7 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
     this.stopRoutinePolls(routineId);
     await this.removeRoutineCronJobs(routineId);
 
-    const routine = await this.prisma.routine.findFirst({
+    const routine = await this.prisma.workflow.findFirst({
       where: { id: routineId, tenantId },
     });
     // Выключенная рутина (U03): триггеры остановлены выше и заново не регистрируются.
@@ -206,11 +207,11 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const version = await this.prisma.routineVersion.findFirst({
+    const version = await this.prisma.workflowVersion.findFirst({
       where: { id: routine.publishedVersionId, tenantId },
       include: {
         triggers: { where: { enabled: true } },
-        nodeInstances: { include: { elementDefinition: true } },
+        nodeInstances: { include: { nodeDefinition: true } },
       },
     });
     if (!version) return;
@@ -222,7 +223,7 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
         const srcNode = nodeByKey.get(trigger.sourceNodeKey);
         if (!srcNode) continue;
         await this.startFileWatch(tenantId, routine.id, routine.priority, trigger, srcNode);
-      } else if (trigger.type === 'CRON') {
+      } else if (trigger.type === 'SCHEDULE') {
         await this.registerCronTrigger(tenantId, routine.id, trigger);
       } else if (trigger.type === 'DRIVE_CHANGES' && trigger.sourceNodeKey) {
         const srcNode = nodeByKey.get(trigger.sourceNodeKey);
@@ -242,12 +243,12 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
       config: unknown;
       contextMode: 'result_only' | 'full_history';
       preserveIncomingKind: boolean;
-      elementDefinition: { key: string; version: string };
+      nodeDefinition: { key: string; version: string };
     },
   ): Promise<void> {
     const handler = this.registry.getHandler(
-      srcNode.elementDefinition.key,
-      srcNode.elementDefinition.version,
+      srcNode.nodeDefinition.key,
+      srcNode.nodeDefinition.version,
     ) as SourceHandler | undefined;
     if (!handler?.watch) return;
 
@@ -365,7 +366,7 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
     handle.pendingPaths.clear();
     if (paths.length === 0) return;
 
-    await this.prisma.trigger.update({
+    await this.prisma.triggerState.update({
       where: { id: handle.triggerId },
       data: {
         cursor: {
@@ -376,10 +377,10 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
     });
 
     // Если для рутины уже есть QUEUED-запуск того же триггера — добавляем items в него (§5.1)
-    const existingQueued = await this.prisma.run.findFirst({
+    const existingQueued = await this.prisma.workflowRun.findFirst({
       where: {
         tenantId: handle.tenantId,
-        routineId: handle.routineId,
+        workflowId: handle.routineId,
         triggerId: handle.triggerId,
         status: 'QUEUED',
       },
@@ -445,19 +446,19 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
   /** Единоразовый опрос DRIVE_CHANGES (для таймера и интеграционных тестов с мок-клиентом). */
   async pollDriveChangesOnce(triggerId: string, routinePriority = 0): Promise<boolean> {
     if (!this.driveClient) return false;
-    const trigger = await this.prisma.trigger.findUnique({
+    const trigger = await this.prisma.triggerState.findUnique({
       where: { id: triggerId },
-      include: { routine: true, routineVersion: { include: { nodeInstances: true } } },
+      include: { workflow: true, workflowVersion: { include: { nodeInstances: true } } },
     });
     if (
       !trigger ||
       !trigger.enabled ||
-      !trigger.routine.enabled ||
-      trigger.routine.status !== 'PUBLISHED'
+      !trigger.workflow.enabled ||
+      trigger.workflow.status !== 'PUBLISHED'
     ) {
       return false;
     }
-    const srcNode = trigger.routineVersion.nodeInstances.find(
+    const srcNode = trigger.workflowVersion.nodeInstances.find(
       (n) => n.nodeKey === trigger.sourceNodeKey,
     );
     const srcCfg = (srcNode?.config ?? {}) as { accountId?: string; folderId?: string };
@@ -467,7 +468,7 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
     const cursor = (trigger.cursor ?? {}) as { startPageToken?: string };
     if (!cursor.startPageToken) {
       const token = await this.driveClient.getStartPageToken(trigger.tenantId, accountId);
-      await this.prisma.trigger.update({
+      await this.prisma.triggerState.update({
         where: { id: triggerId },
         data: { cursor: { startPageToken: token } as Prisma.InputJsonValue },
       });
@@ -479,7 +480,7 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
       accountId,
       cursor.startPageToken,
     );
-    await this.prisma.trigger.update({
+    await this.prisma.triggerState.update({
       where: { id: triggerId },
       data: { cursor: { startPageToken: nextPageToken } as Prisma.InputJsonValue },
     });
@@ -506,7 +507,7 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
     if (relevant.length === 0) return false;
     await this.createAndDispatchRun(
       trigger.tenantId,
-      trigger.routineId,
+      trigger.workflowId,
       triggerId,
       'DRIVE_CHANGES',
       routinePriority,
@@ -522,7 +523,7 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
     routinePriority = 0,
     batchPaths?: readonly string[],
   ): Promise<string> {
-    const routine = await this.prisma.routine.findFirstOrThrow({
+    const routine = await this.prisma.workflow.findFirstOrThrow({
       where: { id: routineId, tenantId },
     });
     if (!routine.enabled) {
@@ -546,15 +547,15 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
       deviceId: LOCAL_SERVER_DEVICE_ID,
     };
 
-    await this.prisma.run.create({
+    await this.prisma.workflowRun.create({
       data: {
         id: runId,
         tenantId,
-        routineId,
-        routineVersionId: routine.publishedVersionId,
+        workflowId: routineId,
+        workflowVersionId: routine.publishedVersionId,
         status: 'QUEUED',
         target: 'MAIN',
-        triggerType,
+        triggerType: triggerTypeToV3(triggerType),
         triggerId,
         priority: computeRunPriority(triggerType, routinePriority),
         origin: origin as unknown as Prisma.InputJsonValue,

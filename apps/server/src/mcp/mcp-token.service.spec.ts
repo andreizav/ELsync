@@ -56,7 +56,7 @@ describe('McpTokenService', () => {
     } as unknown as PrismaService;
 
     const svc = new McpTokenService(prisma);
-    const issued = await svc.issueJobToken('local', '01937a5e-0002-7000-8000-000000000002');
+    const issued = await svc.issueJobToken('owner', '01937a5e-0002-7000-8000-000000000002');
     expect(issued.token.startsWith('elsync_job_')).toBe(true);
     expect(issued.record.last4).toBe(issued.token.slice(-4));
     expect(stored[0]?.['tokenHash']).toBe(hashMcpToken(issued.token));
@@ -64,7 +64,7 @@ describe('McpTokenService', () => {
 
     const verified = await svc.verifyToken(issued.token);
     expect(verified).toMatchObject({
-      tenantId: 'local',
+      tenantId: 'owner',
       kind: 'JOB',
       jobId: '01937a5e-0002-7000-8000-000000000002',
     });
@@ -73,7 +73,7 @@ describe('McpTokenService', () => {
     expect(await svc.verifyToken('wrong-token')).toBeNull();
     await expect(svc.verifyOrThrow('wrong-token')).rejects.toThrow();
 
-    const revokedCount = await svc.revokeJobTokens('local', '01937a5e-0002-7000-8000-000000000002');
+    const revokedCount = await svc.revokeJobTokens('owner', '01937a5e-0002-7000-8000-000000000002');
     expect(revokedCount).toBe(1);
     expect(await svc.verifyToken(issued.token)).toBeNull();
   });
@@ -84,7 +84,7 @@ describe('McpTokenService', () => {
       mcpAccessToken: {
         findUnique: vi.fn(async () => ({
           id: 't1',
-          tenantId: 'local',
+          tenantId: 'owner',
           kind: 'JOB',
           tokenHash: hashMcpToken(token),
           last4: 'mple',
@@ -162,7 +162,7 @@ describe('McpTokenService', () => {
 
     const svc = new McpTokenService(prisma, audit);
     const created = await svc.issueElementToken(
-      'local',
+      'owner',
       {
         label: 'Claude Desktop',
         elementKeys: ['image.grayscale', 'image.grayscale'],
@@ -182,12 +182,12 @@ describe('McpTokenService', () => {
     expect(verified.elementKeys).toEqual(['image.grayscale']);
     expect(verified.createdByUserId).toBe('00000000-0000-4000-8000-000000000001');
 
-    const listed = await svc.listTokens('local', 'ELEMENT');
+    const listed = await svc.listTokens('owner', 'ELEMENT');
     expect(listed).toHaveLength(1);
     expect(JSON.stringify(listed)).not.toContain(created.token);
     expect(listed[0]?.last4).toBe(created.token.slice(-4));
 
-    await svc.revokeToken('local', created.meta.id, {
+    await svc.revokeToken('owner', created.meta.id, {
       userId: '00000000-0000-4000-8000-000000000001',
     });
     expect(auditRecords).toHaveLength(2);
@@ -195,7 +195,7 @@ describe('McpTokenService', () => {
     expect(await svc.verifyToken(created.token)).toBeNull();
 
     await expect(
-      svc.revokeToken('local', '01937a5e-9999-7000-8000-000000000000', { userId: 'u1' }),
+      svc.revokeToken('owner', '01937a5e-9999-7000-8000-000000000000', { userId: 'u1' }),
     ).rejects.toMatchObject({ code: 'MCP_TOKEN_NOT_FOUND' });
   });
 });

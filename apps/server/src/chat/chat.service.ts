@@ -114,7 +114,7 @@ export class ChatService {
       }
     }
     if (body.routineId) {
-      const routine = await this.prisma.routine.findFirst({
+      const routine = await this.prisma.workflow.findFirst({
         where: { id: body.routineId, tenantId },
         select: { id: true },
       });
@@ -134,7 +134,7 @@ export class ChatService {
         title: body.title ?? 'Новый диалог',
         mode: body.mode,
         target: body.target as unknown as Prisma.InputJsonValue,
-        routineId: body.routineId ?? null,
+        workflowId: body.routineId ?? null,
         folderId: body.folderId ?? null,
       },
     });
@@ -497,7 +497,7 @@ export class ChatService {
       threadId: string;
       role: 'user' | 'assistant' | 'system';
       content: string;
-      draftPrompt: unknown;
+      draftWorkflow: unknown;
       fileDiff: unknown;
       tokenUsageId: string | null;
       createdAt: Date;
@@ -512,7 +512,7 @@ export class ChatService {
         role: 'assistant',
         content: parsedReply.reply,
         ...(parsedReply.draftPrompt && {
-          draftPrompt: parsedReply.draftPrompt as unknown as Prisma.InputJsonValue,
+          draftWorkflow: parsedReply.draftPrompt as unknown as Prisma.InputJsonValue,
         }),
         ...(tokenUsageId && { tokenUsageId }),
       },
@@ -569,12 +569,12 @@ export class ChatService {
         select: { id: true, name: true },
         orderBy: { name: 'asc' },
       }),
-      this.prisma.routine.findMany({
+      this.prisma.workflow.findMany({
         where: { tenantId, status: { not: 'ARCHIVED' } },
         select: { id: true, slug: true, name: true, status: true, folderId: true },
         orderBy: { name: 'asc' },
       }),
-      this.prisma.elementDefinition.findMany({
+      this.prisma.nodeDefinition.findMany({
         where: { tenantId, status: { in: ['PUBLISHED', 'DEMO'] } },
         select: { key: true, version: true, kind: true, name: true },
         orderBy: { key: 'asc' },
@@ -585,7 +585,7 @@ export class ChatService {
         orderBy: { key: 'asc' },
       }),
       thread.routineId
-        ? this.prisma.routine.findFirst({
+        ? this.prisma.workflow.findFirst({
             where: { id: thread.routineId, tenantId },
             include: {
               draftVersion: { select: { graph: true } },

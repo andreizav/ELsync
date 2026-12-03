@@ -247,8 +247,8 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
       await prisma?.worktree.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.tokenUsage.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.trigger.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.routine.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.triggerState.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflow.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.cliAgent.deleteMany({
         where: { tenantId: LOCAL_TENANT_ID, agentJobs: { none: {} } },
       });

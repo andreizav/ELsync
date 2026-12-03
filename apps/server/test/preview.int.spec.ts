@@ -341,12 +341,12 @@ describe('PreviewInstanceManager, cookie/HTTP+WS proxy, DEMO preview queue, prev
       await prisma?.mcpAccessToken.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.userInputRequest.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.agentMessage.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.run.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflowRun.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.agentJob.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.worktree.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.nodeInstance.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.trigger.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
-      await prisma?.routine.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.triggerState.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
+      await prisma?.workflow.deleteMany({ where: { tenantId: LOCAL_TENANT_ID } });
       await prisma?.cliAgent.deleteMany({
         where: { tenantId: LOCAL_TENANT_ID, agentJobs: { none: {} } },
       });
@@ -633,12 +633,12 @@ describe('PreviewInstanceManager, cookie/HTTP+WS proxy, DEMO preview queue, prev
       triggers: [],
     });
 
-    await prisma.routine.update({
+    await prisma.workflow.update({
       where: { id: routineId },
       data: { status: 'DEMO' },
     });
-    await prisma.routineVersion.updateMany({
-      where: { routineId },
+    await prisma.workflowVersion.updateMany({
+      where: { workflowId: routineId },
       data: { status: 'DEMO' },
     });
 
@@ -654,7 +654,7 @@ describe('PreviewInstanceManager, cookie/HTTP+WS proxy, DEMO preview queue, prev
       },
       { slugHint: 'demo-queue' },
     );
-    await prisma.routine.update({
+    await prisma.workflow.update({
       where: { id: routineId },
       data: { worktreeJobId: job.id },
     });

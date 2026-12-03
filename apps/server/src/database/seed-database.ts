@@ -1,9 +1,18 @@
-import { elementExposure, type ModelPurpose, type SettingDefinition } from '@elsync/shared';
+import {
+  DEFAULT_TENANT_ID,
+  elementExposure,
+  nodeKindFromElementKind,
+  type ModelPurpose,
+  type SettingDefinition,
+} from '@elsync/shared';
 import { BUILTIN_ELEMENTS } from '../elements/index.js';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
 
-/** Единственный tenant Фазы 1 (§1). */
-export const LOCAL_TENANT_ID = 'local';
+/**
+ * Единственный tenant (spec §8): `owner` с 🔒 V3-05 (переход с `local` — `tenant:migrate-owner`).
+ * @deprecated Переходное имя — используйте `DEFAULT_TENANT_ID` из `@elsync/shared` (снимается в V3-28).
+ */
+export const LOCAL_TENANT_ID = DEFAULT_TENANT_ID;
 
 /**
  * Фиксированные id сидируемых строк: повторный seed находит их по id и не создаёт дублей,
@@ -34,7 +43,7 @@ export interface SeedSummary {
 }
 
 /**
- * Идемпотентный seed Фазы 1 (§6): tenant `local`, OWNER, SERVER-устройство, папка «Входящие»,
+ * Идемпотентный seed (§6, V3): tenant `owner`, OWNER, SERVER-устройство, папка «Входящие»,
  * встроенные ElementDefinition, SettingDefinition, пустые ModelProfile. `ModelPrice` не создаётся.
  *
  * Что принадлежит коду (манифесты элементов, определения настроек) — обновляется при каждом
@@ -48,7 +57,7 @@ export async function seedDatabase(
     async (tx) => {
       await tx.tenant.upsert({
         where: { id: LOCAL_TENANT_ID },
-        create: { id: LOCAL_TENANT_ID, name: 'Local' },
+        create: { id: LOCAL_TENANT_ID, name: 'Owner' },
         update: {},
       });
 
@@ -95,7 +104,7 @@ export async function seedDatabase(
       for (const { manifest, implementationPath } of BUILTIN_ELEMENTS) {
         const exposure = elementExposure(manifest);
         const fields = {
-          kind: manifest.kind,
+          kind: nodeKindFromElementKind(manifest.kind),
           origin: 'BUILTIN',
           status: 'PUBLISHED',
           name: manifest.name,
@@ -112,7 +121,7 @@ export async function seedDatabase(
           exposeMcp: exposure.mcp,
           implementationPath,
         } as const;
-        await tx.elementDefinition.upsert({
+        await tx.nodeDefinition.upsert({
           where: {
             tenantId_key_version: {
               tenantId: LOCAL_TENANT_ID,

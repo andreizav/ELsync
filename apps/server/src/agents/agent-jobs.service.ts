@@ -59,7 +59,7 @@ export class AgentJobsService {
     }
 
     if (body.routineId) {
-      const routine = await this.prisma.routine.findFirst({
+      const routine = await this.prisma.workflow.findFirst({
         where: { id: body.routineId, tenantId },
         select: { id: true },
       });
@@ -119,14 +119,14 @@ export class AgentJobsService {
 
     const updatedJob = await this.prisma.$transaction(async (tx) => {
       if (routineId) {
-        await tx.routine.update({
+        await tx.workflow.update({
           where: { id: routineId },
           data: { worktreeJobId: createdJob.id },
         });
         if (createdJob.worktreeId) {
           await tx.worktree.update({
             where: { id: createdJob.worktreeId },
-            data: { routineId },
+            data: { workflowId: routineId },
           });
         }
       }
@@ -226,7 +226,7 @@ export class AgentJobsService {
   ): Promise<AgentMessage> {
     const job = await this.prisma.agentJob.findFirst({
       where: { id: jobId, tenantId },
-      include: { worktree: { select: { routineId: true } } },
+      include: { worktree: { select: { workflowId: true } } },
     });
     if (!job) {
       throw new ElsyncError(
@@ -263,7 +263,7 @@ export class AgentJobsService {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree?.routineId;
+    const routineId = prompt.routineId ?? job.worktree?.workflowId;
     const nodeKey = body.nodeId ?? null;
 
     const msgRow = await this.prisma.$transaction(async (tx) => {

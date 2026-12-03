@@ -32,6 +32,7 @@ export const LAB_SECTIONS: readonly LabSection[] = [
     states: ['populated', 'empty'],
   },
   { id: 'node-cards-v3', ticket: 'V3-04', source: 'inputs', states: ['populated', 'empty'] },
+  { id: 'tenant-status', ticket: 'V3-05', source: 'inputs', states: ['populated', 'empty'] },
 ];
 
 export function labSectionKey(id: string): string {

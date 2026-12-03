@@ -6,7 +6,7 @@ import type { ElementContext } from './element-handler.js';
 
 describe('PipelineManipulatorAdapter (§1.11, U01)', () => {
   const origin: OriginContext = {
-    tenantId: 'local',
+    tenantId: 'owner',
     namespace: 'test',
     runId: '00000000-0000-4000-8000-000000000002',
     sourceType: 'manual',

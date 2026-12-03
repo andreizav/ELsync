@@ -442,7 +442,7 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
           prisma.worktree.count({ where: { tenantId: LOCAL_TENANT_ID } }),
           prisma.agentMessage.count({ where: { tenantId: LOCAL_TENANT_ID } }),
           prisma.mcpAccessToken.count({ where: { tenantId: LOCAL_TENANT_ID } }),
-          prisma.routine.count({ where: { tenantId: LOCAL_TENANT_ID } }),
+          prisma.workflow.count({ where: { tenantId: LOCAL_TENANT_ID } }),
         ]);
 
       const thread = ChatThreadSchema.parse(
@@ -550,7 +550,7 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
       expect(await prisma.mcpAccessToken.count({ where: { tenantId: LOCAL_TENANT_ID } })).toBe(
         tokensBefore,
       );
-      expect(await prisma.routine.count({ where: { tenantId: LOCAL_TENANT_ID } })).toBe(
+      expect(await prisma.workflow.count({ where: { tenantId: LOCAL_TENANT_ID } })).toBe(
         routinesBefore,
       );
     } finally {

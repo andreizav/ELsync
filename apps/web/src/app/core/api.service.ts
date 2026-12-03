@@ -1,6 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
+  MeResponse,
   AgentGatesResult,
   AgentJobView,
   AgentMessage,
@@ -88,6 +89,11 @@ export class ApiService {
 
   getHealth(): Promise<HealthResponse> {
     return firstValueFrom(this.http.get<HealthResponse>(`${BASE}/health`));
+  }
+
+  /** Текущий пользователь и tenant (V3-05: `owner`). */
+  getMe(): Promise<MeResponse> {
+    return firstValueFrom(this.http.get<MeResponse>(`${BASE}/me`));
   }
 
   getFolderTree(): Promise<FolderTreeNode[]> {
