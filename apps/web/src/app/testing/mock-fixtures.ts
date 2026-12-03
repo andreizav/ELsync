@@ -1,0 +1,487 @@
+import {
+  AiProviderSchema,
+  AlertSchema,
+  ChatMessageSchema,
+  ChatThreadSchema,
+  CliAgentViewSchema,
+  DeviceSchema,
+  ExperienceSearchResponseSchema,
+  GoogleAccountViewSchema,
+  HealthResponseSchema,
+  LocalProviderDiscoverySchema,
+  ModelPriceViewSchema,
+  ModelProfileSchema,
+  PayloadSnapshotViewSchema,
+  RunStepViewSchema,
+  RunViewSchema,
+  SettingDefinitionSchema,
+  SettingValueViewSchema,
+  UsageSummaryResponseSchema,
+  UserInputRequestSchema,
+  type AiProvider,
+  type Alert,
+  type ChatMessage,
+  type ChatThread,
+  type CliAgentView,
+  type Device,
+  type ExperienceSearchResponse,
+  type GoogleAccountView,
+  type HealthResponse,
+  type LocalProviderDiscovery,
+  type ModelPriceView,
+  type ModelProfile,
+  type PayloadSnapshotView,
+  type RunStepView,
+  type RunView,
+  type SettingDefinition,
+  type SettingValueView,
+  type UsageSummaryResponse,
+  type UserInputRequest,
+} from '@elsync/shared';
+import {
+  NODE_BW,
+  NODE_RECEIVER,
+  NODE_SOURCE,
+  ROUTINE_DETAIL,
+  ROUTINE_ID,
+  RUN_ID,
+} from './fixtures';
+
+/**
+ * Реалистичные фикстуры mock-API для `pnpm dev:ui`, `/lab` и `pnpm ui:snap` (V3-01).
+ * Каждый объект проходит Zod-схему контракта из `@elsync/shared` при загрузке модуля —
+ * расхождение фикстуры и контракта ломает тест, а не скриншот.
+ * Расширяются в каждом тикете V3 (ExecutionData, узлы V3, пульт…).
+ */
+
+/** Фиксированное «сейчас» стенда: даты фикстур и `ui:snap` детерминированы. */
+export const MOCK_NOW = '2026-12-01T09:30:00.000Z';
+const TENANT = 'local';
+const DEVICE_ID = '01937a5e-00d0-7000-8000-0000000000d0';
+const PROVIDER_ANTHROPIC = '01937a5e-00a1-7000-8000-0000000000a1';
+const PROVIDER_LMSTUDIO = '01937a5e-00a2-7000-8000-0000000000a2';
+const SECRET_ID = '01937a5e-00b1-7000-8000-0000000000b1';
+const THREAD_ID = '01937a5e-00c1-7000-8000-0000000000c1';
+export const MOCK_JOB_ID = '01937a5e-00e1-7000-8000-0000000000e1';
+const VERSION_ID = ROUTINE_DETAIL.draftVersion?.id ?? '01937a5e-0009-7000-8000-000000000009';
+
+const origin = {
+  tenantId: TENANT,
+  namespace: `routine:${ROUTINE_ID}`,
+  runId: RUN_ID,
+  sourceType: 'manual' as const,
+  triggeredAt: '2026-12-01T09:00:00.000Z',
+  deviceId: DEVICE_ID,
+  accountId: 'google:owner@example.com',
+};
+
+export const MOCK_HEALTH: HealthResponse = HealthResponseSchema.parse({
+  status: 'ok',
+  version: '0.1.0-mock',
+  gitCommit: 'fbf5cc7',
+  publishing: false,
+  components: {
+    db: { status: 'ok' },
+    redis: { status: 'ok' },
+    qdrant: { status: 'ok' },
+    aiWorker: { status: 'ok' },
+    claudeCli: { status: 'degraded', message: 'mock: CLI не установлен' },
+  },
+});
+
+export const MOCK_RUNS: RunView[] = [
+  RunViewSchema.parse({
+    id: RUN_ID,
+    tenantId: TENANT,
+    routineId: ROUTINE_ID,
+    routineVersionId: VERSION_ID,
+    status: 'PARTIAL',
+    target: 'MAIN',
+    previewJobId: null,
+    triggerType: 'MANUAL',
+    triggerId: null,
+    priority: 0,
+    origin,
+    itemsTotal: 3,
+    itemsDone: 2,
+    itemsFailed: 1,
+    itemsSkipped: 0,
+    reprocess: false,
+    queuedAt: '2026-12-01T09:00:00.000Z',
+    startedAt: '2026-12-01T09:00:01.000Z',
+    finishedAt: '2026-12-01T09:00:09.000Z',
+    error: null,
+  }),
+];
+
+const ITEMS = [
+  { key: 'a'.repeat(64), label: 'IMG_0412.jpg' },
+  { key: 'b'.repeat(64), label: 'IMG_0413.jpg' },
+  { key: 'c'.repeat(64), label: 'scan-passport.png' },
+] as const;
+const NODES = [NODE_SOURCE, NODE_BW, NODE_RECEIVER] as const;
+
+function stepId(item: number, node: number): string {
+  return `01937a5e-0${item}${node}0-7000-8000-00000000${item}${node}00`;
+}
+export const MOCK_SNAPSHOT_ID = '01937a5e-00f1-7000-8000-0000000000f1';
+
+export const MOCK_RUN_STEPS: RunStepView[] = ITEMS.flatMap((item, i) =>
+  NODES.map((nodeId, n) => {
+    const failed = i === 2 && n === 1;
+    const skipped = i === 2 && n === 2;
+    const startedAt = `2026-12-01T09:00:0${1 + n}.${i}00Z`;
+    return RunStepViewSchema.parse({
+      id: stepId(i + 1, n + 1),
+      runId: RUN_ID,
+      runItemId: `01937a5e-0${i + 1}00-7000-8000-0000000${i + 1}0000`,
+      itemKey: item.key,
+      itemLabel: item.label,
+      nodeId,
+      status: failed ? 'FAILED' : skipped ? 'SKIPPED' : 'SUCCEEDED',
+      attempt: failed ? 2 : 1,
+      inputSnapshotId: n > 0 ? MOCK_SNAPSHOT_ID : null,
+      outputSnapshotId: failed || skipped ? null : MOCK_SNAPSHOT_ID,
+      error: failed
+        ? { code: 'IMAGE_DECODE_FAILED', message: 'sharp: неподдерживаемый цветовой профиль CMYK' }
+        : null,
+      startedAt: skipped ? null : startedAt,
+      finishedAt: skipped ? null : `2026-12-01T09:00:0${2 + n}.${i}00Z`,
+      durationMs: skipped ? null : 412 + i * 37 + n * 101,
+    });
+  }),
+);
+
+export const MOCK_SNAPSHOT: PayloadSnapshotView = PayloadSnapshotViewSchema.parse({
+  id: MOCK_SNAPSHOT_ID,
+  runId: RUN_ID,
+  kind: 'image',
+  itemKey: ITEMS[0].key,
+  producedBy: { nodeId: NODE_BW, elementKey: 'image.grayscale', elementVersion: '1.0.0' },
+  lineage: ['01937a5e-0100-7000-8000-000000010000'],
+  meta: { width: 4032, height: 3024, grayscale: true },
+  files: [
+    {
+      uri: `file:///var/elsync/artifacts/${RUN_ID}/IMG_0412.jpg`,
+      mime: 'image/jpeg',
+      sizeBytes: 2_481_337,
+      sha256: '3f'.repeat(32),
+      name: 'IMG_0412.jpg',
+    },
+  ],
+  data: { exif: { camera: 'Pixel 9', iso: 100 } },
+  dataBytes: 42,
+  dataTruncated: false,
+  createdAt: '2026-12-01T09:00:03.000Z',
+});
+
+export const MOCK_ALERTS: Alert[] = [
+  AlertSchema.parse({
+    id: '01937a5e-00a9-7000-8000-0000000000a9',
+    runId: RUN_ID,
+    stepId: stepId(3, 2),
+    routineId: ROUTINE_ID,
+    origin,
+    severity: 'error',
+    title: 'Ч/б (sharp): не удалось декодировать scan-passport.png',
+    message:
+      'sharp: неподдерживаемый цветовой профиль CMYK. Устройство: сервер, аккаунт: google:owner@example.com.',
+    actions: ['retry', 'skip_step', 'abort_run'],
+    allowFreeText: true,
+    status: 'OPEN',
+    channels: ['ui'],
+  }),
+];
+
+export const MOCK_DEVICES: Device[] = [
+  DeviceSchema.parse({
+    id: DEVICE_ID,
+    tenantId: TENANT,
+    name: 'Mac mini (сервер)',
+    category: 'SERVER',
+    status: 'ONLINE',
+    capabilities: ['fs.read', 'fs.write', 'stt', 'embed'],
+    networkPolicy: 'LOCAL',
+    lastSeenAt: MOCK_NOW,
+    meta: { os: 'macOS 27', arch: 'arm64' },
+  }),
+  DeviceSchema.parse({
+    id: '01937a5e-00d1-7000-8000-0000000000d1',
+    tenantId: TENANT,
+    name: 'Внешний HDD «Архив»',
+    category: 'EXTERNAL_HDD',
+    status: 'OFFLINE',
+    capabilities: ['fs.read'],
+    networkPolicy: 'LAN_ONLY',
+    lastSeenAt: '2026-11-28T18:12:00.000Z',
+    meta: {},
+  }),
+];
+
+const secretMeta = {
+  secretId: SECRET_ID,
+  label: 'Anthropic API key',
+  last4: 'x9Qa',
+  masked: '••••x9Qa',
+  updatedAt: '2026-11-20T12:00:00.000Z',
+};
+
+export const MOCK_PROVIDERS: AiProvider[] = [
+  AiProviderSchema.parse({
+    id: PROVIDER_ANTHROPIC,
+    type: 'ANTHROPIC',
+    name: 'Anthropic',
+    baseUrl: null,
+    enabled: true,
+    apiKey: secretMeta,
+    lastCheckAt: '2026-12-01T08:00:00.000Z',
+    lastCheckOk: true,
+  }),
+  AiProviderSchema.parse({
+    id: PROVIDER_LMSTUDIO,
+    type: 'LM_STUDIO',
+    name: 'LM Studio (локально)',
+    baseUrl: 'http://localhost:1234/v1',
+    enabled: true,
+    apiKey: null,
+    lastCheckAt: '2026-12-01T08:00:00.000Z',
+    lastCheckOk: false,
+  }),
+];
+
+export const MOCK_PROVIDER_MODELS = [
+  { id: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5' },
+  { id: 'claude-haiku-5-5', displayName: 'Claude Haiku 5.5' },
+];
+
+export const MOCK_LOCAL_DISCOVERY: LocalProviderDiscovery[] = [
+  LocalProviderDiscoverySchema.parse({
+    type: 'LM_STUDIO',
+    baseUrl: 'http://localhost:1234/v1',
+    reachable: true,
+    models: [{ id: 'qwen3-coder-30b', displayName: 'Qwen3 Coder 30B' }],
+    configuredProviderId: null,
+  }),
+  LocalProviderDiscoverySchema.parse({
+    type: 'OLLAMA',
+    baseUrl: 'http://localhost:11434',
+    reachable: true,
+    models: [{ id: 'llama3.2:3b' }, { id: 'nomic-embed-text' }],
+    configuredProviderId: null,
+  }),
+];
+
+export const MOCK_MODEL_PROFILES: ModelProfile[] = (
+  ['routine_build', 'element_runtime', 'alert_resolver', 'stt_postprocess'] as const
+).map((purpose, i) =>
+  ModelProfileSchema.parse({
+    purpose,
+    primary:
+      i < 3 ? { providerId: PROVIDER_ANTHROPIC, modelId: MOCK_PROVIDER_MODELS[i % 2]?.id } : null,
+    fallbacks: i === 0 ? [{ providerId: PROVIDER_LMSTUDIO, modelId: 'qwen3-coder-30b' }] : [],
+  }),
+);
+
+export const MOCK_MODEL_PRICES: ModelPriceView[] = [
+  ModelPriceViewSchema.parse({
+    id: '01937a5e-0a01-7000-8000-00000000a001',
+    provider: 'ANTHROPIC',
+    modelId: 'claude-sonnet-5-5',
+    inputPerMTok: 3,
+    outputPerMTok: 15,
+    cacheReadPerMTok: 0.3,
+    cacheWritePerMTok: 3.75,
+    validFrom: '2026-11-01T00:00:00.000Z',
+  }),
+];
+
+export const MOCK_USAGE: UsageSummaryResponse = UsageSummaryResponseSchema.parse({
+  groupBy: 'model',
+  totalInputTokens: 182_400,
+  totalOutputTokens: 41_250,
+  totalCacheReadTokens: 96_000,
+  totalCacheWriteTokens: 12_000,
+  totalCostUsd: 1.27,
+  unknownCostCalls: 1,
+  buckets: [
+    {
+      key: 'claude-sonnet-5-5',
+      calls: 37,
+      inputTokens: 160_000,
+      outputTokens: 38_000,
+      cacheReadTokens: 96_000,
+      cacheWriteTokens: 12_000,
+      costUsd: 1.27,
+      unknownCostCalls: 0,
+    },
+    {
+      key: 'qwen3-coder-30b',
+      calls: 12,
+      inputTokens: 22_400,
+      outputTokens: 3_250,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: null,
+      unknownCostCalls: 1,
+    },
+  ],
+});
+
+export const MOCK_CLI_AGENTS: CliAgentView[] = [
+  CliAgentViewSchema.parse({
+    id: '01937a5e-0c01-7000-8000-00000000c001',
+    tenantId: TENANT,
+    type: 'CLAUDE_CLI',
+    binPath: '/opt/homebrew/bin/claude',
+    version: '3.2.0',
+    isDefault: true,
+    authMode: 'local_provider',
+    secretId: null,
+    localProviderId: PROVIDER_LMSTUDIO,
+    localModelId: 'qwen3-coder-30b',
+    lastCheckAt: '2026-12-01T08:00:00.000Z',
+    lastCheckOk: true,
+    lastCheckOutput: 'claude 3.2.0 (local provider)',
+  }),
+];
+
+export const MOCK_GOOGLE_ACCOUNTS: GoogleAccountView[] = [
+  GoogleAccountViewSchema.parse({
+    id: '01937a5e-0e01-7000-8000-00000000e001',
+    accountId: 'google:owner@example.com',
+    accountEmail: 'owner@example.com',
+    scopes: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file'],
+    hasDriveReadonly: false,
+    refreshSecret: { ...secretMeta, label: 'Google refresh token' },
+    scopeUpgrades: [],
+    createdAt: '2026-11-15T10:00:00.000Z',
+  }),
+];
+
+export const MOCK_SETTING_DEFINITIONS: SettingDefinition[] = [
+  SettingDefinitionSchema.parse({
+    key: 'google.oauth.clientId',
+    group: 'google',
+    label: { ru: 'Google OAuth Client ID', en: 'Google OAuth Client ID' },
+    type: 'string',
+    required: true,
+    origin: 'BUILTIN',
+  }),
+  SettingDefinitionSchema.parse({
+    key: 'ui.density',
+    group: 'ui',
+    label: { ru: 'Плотность интерфейса', en: 'UI density' },
+    type: 'select',
+    options: ['compact', 'comfortable'],
+    required: false,
+    origin: 'GENERATED',
+  }),
+];
+
+export const MOCK_SETTING_VALUES: SettingValueView[] = [
+  SettingValueViewSchema.parse({
+    key: 'google.oauth.clientId',
+    type: 'string',
+    isSet: true,
+    value: '1234567890-mock.apps.googleusercontent.com',
+    secret: null,
+    updatedAt: '2026-11-15T10:00:00.000Z',
+  }),
+  SettingValueViewSchema.parse({
+    key: 'ui.density',
+    type: 'select',
+    isSet: false,
+    value: null,
+    secret: null,
+    updatedAt: null,
+  }),
+];
+
+export const MOCK_CHAT_THREADS: ChatThread[] = [
+  ChatThreadSchema.parse({
+    id: THREAD_ID,
+    tenantId: TENANT,
+    title: 'Как ускорить ч/б фото?',
+    mode: 'CHAT_ONLY',
+    target: { type: 'provider', providerId: PROVIDER_ANTHROPIC, modelId: 'claude-sonnet-5-5' },
+    routineId: ROUTINE_ID,
+    scopeType: 'PROJECT',
+    createdAt: '2026-12-01T09:10:00.000Z',
+    updatedAt: '2026-12-01T09:12:00.000Z',
+  }),
+];
+
+export const MOCK_CHAT_MESSAGES: ChatMessage[] = [
+  ChatMessageSchema.parse({
+    id: '01937a5e-0f01-7000-8000-00000000f001',
+    tenantId: TENANT,
+    threadId: THREAD_ID,
+    role: 'user',
+    content: 'Почему сценарий «Ч/б фото» упал на scan-passport.png?',
+    status: 'COMPLETED',
+    createdAt: '2026-12-01T09:10:00.000Z',
+  }),
+  ChatMessageSchema.parse({
+    id: '01937a5e-0f02-7000-8000-00000000f002',
+    tenantId: TENANT,
+    threadId: THREAD_ID,
+    role: 'assistant',
+    content:
+      'Файл в профиле **CMYK** — `sharp` без `toColourspace("srgb")` его не декодирует.\n\n1. Нажмите «Повторить» в алерте после правки узла.\n2. Или пропустите шаг — остальные 2 фото уже готовы.',
+    status: 'COMPLETED',
+    modelUsed: 'claude-sonnet-5-5',
+    inputTokens: 1840,
+    outputTokens: 96,
+    createdAt: '2026-12-01T09:10:04.000Z',
+  }),
+];
+
+export const MOCK_EXPERIENCE: ExperienceSearchResponse = ExperienceSearchResponseSchema.parse({
+  mode: 'vector',
+  hits: [
+    {
+      id: 'exp-1',
+      score: 0.91,
+      payload: {
+        tenant_id: TENANT,
+        namespace: 'default',
+        kind: 'routine_architecture',
+        ref: { routineId: ROUTINE_ID },
+        title: 'Ч/б фото из Google Drive',
+        text: 'Папка Drive → sharp grayscale → папка Drive «ЧБ».',
+        graph_summary: 'gdrive.folder.source → image.grayscale → gdrive.folder.receiver',
+        success: true,
+        lang: 'ru',
+        created_at: '2026-11-20T12:00:00.000Z',
+      },
+    },
+    {
+      id: 'exp-2',
+      score: 0.74,
+      payload: {
+        tenant_id: TENANT,
+        namespace: 'default',
+        kind: 'routine_prompt',
+        ref: {},
+        title: 'OCR сканов паспорта',
+        text: 'Сканы из папки → OCR → JSON с полями паспорта.',
+        success: true,
+        lang: 'ru',
+        created_at: '2026-11-22T12:00:00.000Z',
+      },
+    },
+  ],
+});
+
+export const MOCK_USER_INPUT: UserInputRequest = UserInputRequestSchema.parse({
+  id: '01937a5e-0b02-7000-8000-00000000b002',
+  jobId: MOCK_JOB_ID,
+  kind: 'CHOICE',
+  title: 'Куда складывать ч/б копии?',
+  body: 'Агент нашёл две подходящие папки в Google Drive. Выберите одну:',
+  options: [
+    { id: 'bw', label: 'Фото / ЧБ' },
+    { id: 'new', label: 'Создать «Фото ЧБ 2026»' },
+  ],
+  status: 'PENDING',
+});

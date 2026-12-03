@@ -18,7 +18,9 @@
     "lint:sh": "shellcheck scripts/*.sh",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "dev": "pnpm -r --parallel --if-present dev"
+    "dev": "pnpm -r --parallel --if-present dev",
+    "dev:ui": "pnpm --filter @elsync/shared build && pnpm --filter web dev:ui",
+    "ui:snap": "pnpm --filter @elsync/shared build && pnpm --filter web ui:snap"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

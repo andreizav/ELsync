@@ -1,0 +1,414 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type OnDestroy,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import type { ElementCatalogItem, JsonSchema, RoutineGraph, RunProgress } from '@elsync/shared';
+import { TranslatePipe } from '@ngx-translate/core';
+import { MOCK_HEALTH } from '../testing/mock-fixtures';
+import { MockBackend } from '../dev/mock-api/mock-backend';
+import { ChatPanelComponent } from '../features/chat/chat-panel.component';
+import { AgentJobSession } from '../features/agent-job/agent-job.session';
+import { UserInputCardComponent } from '../features/agent-job/user-input-card.component';
+import { LocalProvidersBannerComponent } from '../features/settings/local-providers-banner.component';
+import { NodeConfigFormComponent } from '../features/workspace/node-config-form.component';
+import { RoutineCanvasComponent } from '../features/workspace/routine-canvas.component';
+import { RunStepLogComponent } from '../features/workspace/run-step-log.component';
+import { RoutineTreeComponent } from '../layout/routine-tree/routine-tree.component';
+import { TopBarComponent } from '../layout/top-bar/top-bar.component';
+import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
+import {
+  CATALOG,
+  FOLDER_TREE,
+  NODE_BW,
+  NODE_RECEIVER,
+  NODE_SOURCE,
+  ROUTINE_ID,
+  RUN_ID,
+  SCENARIO_GRAPH,
+} from '../testing/fixtures';
+import { MOCK_CHAT_THREADS, MOCK_USER_INPUT } from '../testing/mock-fixtures';
+import {
+  LAB_SECTIONS,
+  LAB_STATES,
+  effectiveLabState,
+  labSectionKey,
+  parseLabState,
+  type LabSection,
+  type LabState,
+} from './lab-sections';
+
+const EMPTY_GRAPH: RoutineGraph = { schemaVersion: 1, nodes: [], edges: [], triggers: [] };
+
+const RUN_PROGRESS: RunProgress = {
+  runId: RUN_ID,
+  status: 'RUNNING',
+  itemsTotal: 100,
+  itemsDone: 42,
+  itemsFailed: 1,
+  perNode: {
+    [NODE_SOURCE]: { done: 43, failed: 0 },
+    [NODE_BW]: { done: 42, failed: 1 },
+    [NODE_RECEIVER]: { done: 41, failed: 0 },
+  },
+};
+
+const CONFIG_SCHEMA: JsonSchema = {
+  type: 'object',
+  required: ['folderPath'],
+  properties: {
+    folderPath: { type: 'string', title: 'Папка', description: 'Абсолютный путь на устройстве' },
+    quality: { type: 'integer', title: 'Качество JPEG' },
+    keepExif: { type: 'boolean', title: 'Сохранять EXIF' },
+    mode: { type: 'string', title: 'Режим', enum: ['luminance', 'average', 'desaturate'] },
+    extra: { type: 'object', title: 'Доп. параметры (JSON)' },
+  },
+};
+
+function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogItem[] {
+  return CATALOG.filter((item) => item.manifest.kind === kind);
+}
+
+/**
+ * Dev-only галерея компонентов `/lab` (V3-01, UI-First): секции по тикетам и переключатель
+ * состояний `populated / empty / loading / error`. Состояние — в query (`?ticket=&section=&state=`),
+ * поэтому каждое состояние открывается прямой ссылкой (`pnpm ui:snap`).
+ * Для API-секций состояние задаёт сценарий `MockBackend` (есть только в `pnpm dev:ui`).
+ */
+@Component({
+  selector: 'els-lab-page',
+  imports: [
+    RouterLink,
+    TranslatePipe,
+    TopBarComponent,
+    RoutineTreeComponent,
+    RoutineCanvasComponent,
+    NodeConfigFormComponent,
+    RunStepLogComponent,
+    ChatPanelComponent,
+    LocalProvidersBannerComponent,
+    SimilarExperienceComponent,
+    UserInputCardComponent,
+  ],
+  /** Карточки агентской задачи (запрос ввода) работают через сессию задачи. */
+  providers: [AgentJobSession],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'block h-full overflow-auto' },
+  template: `
+    <div class="flex min-h-full flex-col md:flex-row" data-testid="lab-page">
+      <nav
+        [attr.aria-label]="'LAB.SECTIONS' | translate"
+        class="shrink-0 border-b border-[var(--el-border)] bg-[var(--el-bg-surface)] p-3 text-xs md:w-56 md:border-b-0 md:border-r"
+      >
+        <h1 class="mb-2 text-sm font-semibold">🧪 {{ 'LAB.TITLE' | translate }}</h1>
+
+        <p class="mb-1 text-[var(--el-text-muted)]">{{ 'LAB.TICKET_FILTER' | translate }}</p>
+        <div class="mb-3 flex flex-wrap gap-1" data-testid="lab-ticket-filter">
+          <a
+            [routerLink]="[]"
+            [queryParams]="{ ticket: null, section: null }"
+            queryParamsHandling="merge"
+            [class]="chipClass(ticket() === null)"
+            >{{ 'LAB.ALL' | translate }}</a
+          >
+          @for (t of tickets; track t) {
+            <a
+              [routerLink]="[]"
+              [queryParams]="{ ticket: t, section: null }"
+              queryParamsHandling="merge"
+              [class]="chipClass(ticket() === t)"
+              >{{ t }}</a
+            >
+          }
+        </div>
+
+        <p class="mb-1 text-[var(--el-text-muted)]">{{ 'LAB.SECTIONS' | translate }}</p>
+        <ul class="flex flex-wrap gap-1 md:flex-col">
+          <li>
+            <a
+              [routerLink]="[]"
+              [queryParams]="{ section: null }"
+              queryParamsHandling="merge"
+              [class]="linkClass(sectionId() === null)"
+              >{{ 'LAB.ALL_SECTIONS' | translate }}</a
+            >
+          </li>
+          @for (s of ticketSections(); track s.id) {
+            <li>
+              <a
+                [routerLink]="[]"
+                [queryParams]="{ section: s.id }"
+                queryParamsHandling="merge"
+                [class]="linkClass(sectionId() === s.id)"
+                >{{ sectionKey(s.id) + '.TITLE' | translate }}</a
+              >
+            </li>
+          }
+        </ul>
+      </nav>
+
+      <section class="min-w-0 flex-1 space-y-3 p-3 md:p-4">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="text-[var(--el-text-muted)]">{{ 'LAB.STATE' | translate }}</span>
+          <div
+            role="radiogroup"
+            [attr.aria-label]="'LAB.STATE' | translate"
+            class="inline-flex overflow-hidden rounded-[var(--el-radius)] border border-[var(--el-border)]"
+            data-testid="lab-state-switcher"
+          >
+            @for (st of states; track st) {
+              <a
+                role="radio"
+                [attr.aria-checked]="state() === st"
+                [routerLink]="[]"
+                [queryParams]="{ state: st }"
+                queryParamsHandling="merge"
+                [attr.data-state]="st"
+                class="px-2.5 py-1 no-underline"
+                [class]="
+                  state() === st
+                    ? 'bg-[rgba(47,129,247,0.25)] text-[var(--el-text)]'
+                    : 'text-[var(--el-text-muted)] hover:text-[var(--el-text)]'
+                "
+                >{{ 'LAB.STATES.' + st.toUpperCase() | translate }}</a
+              >
+            }
+          </div>
+
+          @if (mock; as backend) {
+            <div
+              class="ml-auto flex flex-wrap items-center gap-1"
+              data-testid="lab-realtime-simulator"
+            >
+              <span class="text-[var(--el-text-muted)]">{{
+                'LAB.REALTIME.TITLE' | translate
+              }}</span>
+              <button type="button" [class]="buttonClass" (click)="simulateRun(backend)">
+                {{ 'LAB.REALTIME.START_RUN' | translate }}
+              </button>
+              <button type="button" [class]="buttonClass" (click)="setCore(backend, 'degraded')">
+                {{ 'LAB.REALTIME.CORE_DEGRADED' | translate }}
+              </button>
+              <button type="button" [class]="buttonClass" (click)="setCore(backend, 'active')">
+                {{ 'LAB.REALTIME.CORE_ACTIVE' | translate }}
+              </button>
+              <button type="button" [class]="buttonClass" (click)="backend.simulateAlert()">
+                {{ 'LAB.REALTIME.ALERT' | translate }}
+              </button>
+            </div>
+          }
+        </div>
+
+        @if (!mock) {
+          <p
+            class="rounded-[var(--el-radius)] border border-[var(--el-demo)] px-3 py-2 text-xs text-[var(--el-demo)]"
+            data-testid="lab-no-mock"
+          >
+            {{ 'LAB.NO_MOCK' | translate }}
+          </p>
+        }
+
+        @if (applied() === renderKey()) {
+          @for (s of visibleSections(); track s.id) {
+            <article
+              class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)]"
+              data-testid="lab-section"
+              [attr.data-section]="s.id"
+              [attr.data-state]="stateFor(s)"
+            >
+              <header
+                class="flex flex-wrap items-center gap-2 border-b border-[var(--el-border)] px-3 py-2 text-xs"
+              >
+                <h2 class="text-sm font-semibold">{{ sectionKey(s.id) + '.TITLE' | translate }}</h2>
+                <span class="rounded border border-[var(--el-border)] px-1.5 text-[10px]">{{
+                  s.ticket
+                }}</span>
+                <span class="text-[var(--el-text-muted)]">{{
+                  sectionKey(s.id) + '.DESC' | translate
+                }}</span>
+                @if (stateFor(s) !== state()) {
+                  <span class="text-[var(--el-demo)]">{{
+                    'LAB.STATE_FALLBACK'
+                      | translate: { state: ('LAB.STATES.' + state().toUpperCase() | translate) }
+                  }}</span>
+                }
+              </header>
+              <div class="p-3">
+                @switch (s.id) {
+                  @case ('top-bar') {
+                    <els-top-bar
+                      [coreStatus]="topBarStatus(stateFor(s))"
+                      [activeRoutineId]="stateFor(s) === 'populated' ? routineId : null"
+                      [sources]="filled(s) ? sources : []"
+                      [manipulators]="filled(s) ? manipulators : []"
+                      [receivers]="filled(s) ? receivers : []"
+                      [openAlertsCount]="filled(s) ? 3 : 0"
+                    />
+                  }
+                  @case ('routine-tree') {
+                    <div class="h-72 w-64 border border-[var(--el-border)]">
+                      <els-routine-tree
+                        [folders]="filled(s) ? folders : []"
+                        [selectedRoutineId]="filled(s) ? routineId : null"
+                      />
+                    </div>
+                  }
+                  @case ('routine-canvas') {
+                    <div class="h-80 border border-[var(--el-border)]">
+                      <els-routine-canvas
+                        [graph]="filled(s) ? graph : emptyGraph"
+                        [runProgress]="filled(s) ? runProgress : null"
+                        [elements]="catalog"
+                      />
+                    </div>
+                  }
+                  @case ('node-config-form') {
+                    <div class="max-w-md">
+                      <els-node-config-form
+                        [schema]="filled(s) ? configSchema : null"
+                        [config]="{
+                          folderPath: '/Users/owner/Pictures',
+                          quality: 85,
+                          keepExif: true,
+                        }"
+                        [editable]="true"
+                      />
+                    </div>
+                  }
+                  @case ('run-step-log') {
+                    <els-run-step-log [runId]="runId" [graph]="graph" runStatus="PARTIAL" />
+                  }
+                  @case ('chat-panel') {
+                    <div class="h-[28rem] max-w-md border border-[var(--el-border)]">
+                      <els-chat-panel [thread]="filled(s) ? chatThread : null" />
+                    </div>
+                  }
+                  @case ('local-providers') {
+                    <els-local-providers-banner />
+                  }
+                  @case ('similar-experience') {
+                    <div class="max-w-md">
+                      <els-similar-experience query="ч/б фото из Drive" />
+                    </div>
+                  }
+                  @case ('user-input-card') {
+                    <div class="max-w-md">
+                      <els-user-input-card [request]="userInput" />
+                    </div>
+                  }
+                }
+              </div>
+            </article>
+          } @empty {
+            <p class="text-xs text-[var(--el-text-muted)]">{{ 'LAB.EMPTY' | translate }}</p>
+          }
+        }
+      </section>
+    </div>
+  `,
+})
+export class LabPageComponent implements OnDestroy {
+  private readonly route = inject(ActivatedRoute);
+  readonly mock = inject(MockBackend, { optional: true });
+
+  private readonly params = toSignal(this.route.queryParamMap, {
+    initialValue: this.route.snapshot.queryParamMap,
+  });
+
+  readonly states = LAB_STATES;
+  readonly tickets = [...new Set(LAB_SECTIONS.map((s) => s.ticket))].sort();
+  readonly ticket = computed(() => this.params().get('ticket'));
+  readonly sectionId = computed(() => this.params().get('section'));
+  readonly state = computed(() => parseLabState(this.params().get('state')));
+
+  readonly ticketSections = computed(() => {
+    const ticket = this.ticket();
+    return LAB_SECTIONS.filter((s) => ticket === null || s.ticket === ticket);
+  });
+  readonly visibleSections = computed(() => {
+    const id = this.sectionId();
+    return this.ticketSections().filter((s) => id === null || s.id === id);
+  });
+
+  /** Перемонтирование секций при смене состояния: сценарий mock-API ставится до их создания. */
+  readonly renderKey = computed(
+    () => `${this.state()}|${this.ticket() ?? ''}|${this.sectionId() ?? ''}`,
+  );
+  readonly applied = signal<string | null>(null);
+
+  readonly routineId = ROUTINE_ID;
+  readonly runId = RUN_ID;
+  readonly graph = SCENARIO_GRAPH;
+  readonly emptyGraph = EMPTY_GRAPH;
+  readonly runProgress = RUN_PROGRESS;
+  readonly catalog = CATALOG;
+  readonly sources = byKind('SOURCE');
+  readonly manipulators = byKind('MANIPULATOR');
+  readonly receivers = byKind('RECEIVER');
+  readonly folders = FOLDER_TREE;
+  readonly configSchema = CONFIG_SCHEMA;
+  readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
+  readonly userInput = MOCK_USER_INPUT;
+  readonly buttonClass =
+    'rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 hover:border-[var(--el-accent)]';
+
+  constructor() {
+    effect(() => {
+      const key = this.renderKey();
+      this.mock?.scenario.set(this.state());
+      this.applied.set(key);
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.mock?.scenario.set('populated');
+  }
+
+  sectionKey(id: string): string {
+    return labSectionKey(id);
+  }
+
+  stateFor(section: LabSection): LabState {
+    return effectiveLabState(section, this.state(), this.mock !== null);
+  }
+
+  filled(section: LabSection): boolean {
+    return this.stateFor(section) === 'populated';
+  }
+
+  topBarStatus(state: LabState): 'active' | 'restarting' | 'offline' {
+    if (state === 'loading') return 'restarting';
+    if (state === 'error') return 'offline';
+    return 'active';
+  }
+
+  simulateRun(backend: MockBackend): void {
+    backend.startRun(ROUTINE_ID);
+  }
+
+  setCore(backend: MockBackend, status: 'active' | 'degraded'): void {
+    backend.emit('core.status', { status, components: MOCK_HEALTH.components });
+  }
+
+  chipClass(active: boolean): string {
+    return `rounded-full border px-2 py-0.5 no-underline ${
+      active
+        ? 'border-[var(--el-accent)] bg-[rgba(47,129,247,0.14)] text-[var(--el-text)]'
+        : 'border-[var(--el-border)] text-[var(--el-text-muted)] hover:text-[var(--el-text)]'
+    }`;
+  }
+
+  linkClass(active: boolean): string {
+    return `block rounded-[var(--el-radius)] px-2 py-1 no-underline ${
+      active
+        ? 'bg-[rgba(47,129,247,0.14)] text-[var(--el-text)]'
+        : 'text-[var(--el-text-muted)] hover:text-[var(--el-text)]'
+    }`;
+  }
+}

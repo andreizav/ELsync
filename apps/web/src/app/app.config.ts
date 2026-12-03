@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import {
   type ApplicationConfig,
   inject,
@@ -10,12 +10,13 @@ import { provideTranslateService } from '@ngx-translate/core';
 import { provideTranslateHttpLoader } from '@ngx-translate/http-loader';
 import { routes } from './app.routes';
 import { I18nService } from './core/i18n.service';
+import { DEV_HTTP_INTERCEPTORS, DEV_PROVIDERS } from './dev/dev-tools';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
-    provideHttpClient(),
+    provideHttpClient(withInterceptors(DEV_HTTP_INTERCEPTORS)),
     provideTranslateService({
       lang: 'ru',
       fallbackLang: 'ru',
@@ -25,5 +26,6 @@ export const appConfig: ApplicationConfig = {
       }),
     }),
     provideAppInitializer(() => inject(I18nService).init()),
+    ...DEV_PROVIDERS,
   ],
 };
