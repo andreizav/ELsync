@@ -1,4 +1,4 @@
-// Раздача собранного web (dist/web/browser) для Playwright: SPA-fallback на index.html.
+// Раздача собранного web (dist/web/browser или STATIC_ROOT) для Playwright: SPA-fallback на index.html.
 // Без E2E_API_URL — смоук без бэкенда (API и Socket.IO мокает тест). С E2E_API_URL — полный e2e:
 // /api и /socket.io (включая WebSocket) проксируются на настоящий сервер, как nginx в docker.
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -7,7 +7,9 @@ import { connect } from 'node:net';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('../dist/web/browser', import.meta.url)));
+const root = process.env['STATIC_ROOT']
+  ? resolve(process.env['STATIC_ROOT'])
+  : resolve(fileURLToPath(new URL('../dist/web/browser', import.meta.url)));
 const port = Number(process.env['E2E_PORT'] ?? 4300);
 const types = {
   '.html': 'text/html; charset=utf-8',

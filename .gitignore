@@ -40,3 +40,6 @@ backups/
 # Playwright (apps/web e2e)
 test-results/
 playwright-report/
+
+# UI-First скриншоты (pnpm ui:snap → reports/ui/<ticket>/)
+reports/ui/

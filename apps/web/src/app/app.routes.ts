@@ -1,4 +1,5 @@
 import type { Routes } from '@angular/router';
+import { DEV_ROUTES } from './dev/dev-tools';
 
 export const routes: Routes = [
   {
@@ -45,6 +46,7 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./features/settings/settings-page.component').then((m) => m.SettingsPageComponent),
   },
+  ...DEV_ROUTES,
   {
     path: '**',
     redirectTo: 'routines',

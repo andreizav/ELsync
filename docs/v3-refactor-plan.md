@@ -81,7 +81,7 @@
 - [x] **V3-00G — Консолидация Git** (см. §0) 🔒
 
 ### Фаза 1 — UI-First стенд, словарь и контракты
-- [ ] **V3-01 — UI-First стенд** (`feat/v3-p1-ui-first-bench`)
+- [x] **V3-01 — UI-First стенд** (`feat/v3-p1-ui-first-bench`)
   - `pnpm dev:ui` — Angular dev-server с HMR на `127.0.0.1:4200` против mock-API (in-memory интерсептор на фикстурах `apps/web/src/app/testing/fixtures.ts`, расширяемых в каждом тикете), без Postgres/Redis.
   - `pnpm ui:snap [--ticket V3-NN]` — Playwright обходит список экранов/состояний и кладёт PNG (desktop 1440×900 + mobile 390×844) в `reports/ui/<ticket>/`; `reports/ui/` в `.gitignore`.
   - Dev-only маршрут `/lab` — галерея состояний компонентов (пустое/загрузка/ошибка/данные), не попадает в prod-сборку (`isDevMode` + отдельный lazy-chunk).

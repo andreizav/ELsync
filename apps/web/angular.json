@@ -61,7 +61,25 @@
             "development": {
               "optimization": false,
               "extractLicenses": false,
-              "sourceMap": true
+              "sourceMap": true,
+              "fileReplacements": [
+                {
+                  "replace": "src/app/dev/dev-tools.ts",
+                  "with": "src/app/dev/dev-tools.development.ts"
+                }
+              ]
+            },
+            "mock": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "outputPath": "dist/web-mock",
+              "fileReplacements": [
+                {
+                  "replace": "src/app/dev/dev-tools.ts",
+                  "with": "src/app/dev/dev-tools.mock.ts"
+                }
+              ]
             }
           },
           "defaultConfiguration": "production"
@@ -74,6 +92,9 @@
             },
             "development": {
               "buildTarget": "web:build:development"
+            },
+            "mock": {
+              "buildTarget": "web:build:mock"
             }
           },
           "defaultConfiguration": "development"

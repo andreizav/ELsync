@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "ng": "ng",
-    "build": "ng build",
+    "build": "ng build && node scripts/check-prod-bundle.mjs",
     "dev": "ng serve --host 127.0.0.1 --port 4200 --proxy-config proxy.conf.json",
     "typecheck": "ngc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit && tsc -p tsconfig.e2e.json",
     "test": "ng test --watch=false",
     "e2e": "ng build && playwright test",
-    "e2e:full": "ng build && playwright test -c playwright.full.config.ts"
+    "e2e:full": "ng build && playwright test -c playwright.full.config.ts",
+    "dev:ui": "ng serve --host 127.0.0.1 --port 4200 --configuration mock",
+    "ui:snap": "node scripts/ui-snap.mjs"
   },
   "dependencies": {
     "@angular/cdk": "^22.3.0",

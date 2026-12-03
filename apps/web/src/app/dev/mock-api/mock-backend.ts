@@ -1,0 +1,427 @@
+import {
+  HttpErrorResponse,
+  HttpHeaders,
+  HttpResponse,
+  type HttpEvent,
+  type HttpRequest,
+} from '@angular/common/http';
+import { Injectable, signal } from '@angular/core';
+import type {
+  Alert,
+  ChatMessage,
+  ErrorResponse,
+  RealtimeEventType,
+  RealtimeEvents,
+  RunProgress,
+  RunView,
+} from '@elsync/shared';
+import { API_PREFIX } from '@elsync/shared/constants';
+import { NEVER, Observable, mergeMap, of, throwError, timer } from 'rxjs';
+import type { RealtimeSocketLike } from '../../core/realtime.service';
+import { CATALOG, FOLDER_TREE, ROUTINE_DETAIL } from '../../testing/fixtures';
+import {
+  MOCK_ALERTS,
+  MOCK_CHAT_MESSAGES,
+  MOCK_CHAT_THREADS,
+  MOCK_CLI_AGENTS,
+  MOCK_DEVICES,
+  MOCK_EXPERIENCE,
+  MOCK_GOOGLE_ACCOUNTS,
+  MOCK_HEALTH,
+  MOCK_LOCAL_DISCOVERY,
+  MOCK_MODEL_PRICES,
+  MOCK_MODEL_PROFILES,
+  MOCK_PROVIDER_MODELS,
+  MOCK_PROVIDERS,
+  MOCK_RUN_STEPS,
+  MOCK_RUNS,
+  MOCK_SETTING_DEFINITIONS,
+  MOCK_SETTING_VALUES,
+  MOCK_SNAPSHOT,
+  MOCK_USAGE,
+} from '../../testing/mock-fixtures';
+
+/** Сценарий ответов mock-API (переключатель состояний `/lab`). */
+export type MockScenario = 'populated' | 'empty' | 'loading' | 'error';
+
+/** Заголовок каждого ответа mock-API; по нему проверка prod-бандла ловит утечку моков. */
+export const MOCK_API_HEADER = 'x-elsync-mock';
+
+export interface MockConfig {
+  /** Искусственная задержка ответа (мс); `ui:snap` ставит 0. */
+  latencyMs: number;
+  /** Пошаговая симуляция `run.progress` после старта запуска. */
+  simulateRuns: boolean;
+}
+
+declare global {
+  interface Window {
+    /** Переопределение конфигурации стенда (Playwright `addInitScript`). */
+    __ELSYNC_MOCK__?: Partial<MockConfig>;
+  }
+}
+
+const BASE = `/${API_PREFIX}`;
+const TENANT = 'local';
+
+type Json = unknown;
+interface MockError {
+  status: number;
+  body: ErrorResponse;
+}
+type HandlerResult = Json | MockError;
+type Handler = (match: RegExpMatchArray, req: HttpRequest<unknown>) => HandlerResult;
+interface Route {
+  method: string;
+  pattern: RegExp;
+  populated: Handler;
+  /** Ответ сценария `empty`; по умолчанию — `[]` для GET и обычный ответ для записи. */
+  empty?: Handler;
+}
+
+function notFound(what: string): MockError {
+  return {
+    status: 404,
+    body: { error: { code: 'NOT_FOUND', message: `mock: ${what} не найден` } },
+  };
+}
+
+function isMockError(value: HandlerResult): value is MockError {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'status' in value &&
+    'body' in value &&
+    typeof (value as { status: unknown }).status === 'number'
+  );
+}
+
+/** Детерминированный uuid для созданных в стенде сущностей. */
+function mockId(n: number): string {
+  const hex = n.toString(16).padStart(12, '0');
+  return `01937a5e-ffff-7000-8000-${hex}`;
+}
+
+/** Сокет Socket.IO без сети: события «сервера» шлёт `MockBackend`. */
+export class MockRealtimeSocket implements RealtimeSocketLike {
+  connected = true;
+  private readonly listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+
+  on(event: string, listener: (...args: unknown[]) => void): this {
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+    return this;
+  }
+
+  /** subscribe/unsubscribe комнат стенд игнорирует: события получают все. */
+  emit(): this {
+    return this;
+  }
+
+  disconnect(): this {
+    this.connected = false;
+    return this;
+  }
+
+  fire(event: string, payload?: unknown): void {
+    for (const listener of this.listeners.get(event) ?? []) listener(payload);
+  }
+}
+
+/**
+ * In-memory бэкенд стенда UI-First (`pnpm dev:ui`, V3-01): REST `/api/v1/**` по фикстурам
+ * `testing/mock-fixtures.ts` и симуляция Realtime. Подключается только конфигурацией сборки
+ * `mock` (`dev-tools.mock.ts`) и не попадает в production-бандл.
+ */
+@Injectable()
+export class MockBackend {
+  readonly scenario = signal<MockScenario>('populated');
+  readonly config: MockConfig = {
+    latencyMs: 150,
+    simulateRuns: true,
+    ...(typeof window === 'undefined' ? {} : window.__ELSYNC_MOCK__),
+  };
+
+  private socket: MockRealtimeSocket | null = null;
+  private seq = 0;
+  private readonly runs: RunView[] = [...MOCK_RUNS];
+  private readonly alerts: Alert[] = [...MOCK_ALERTS];
+  private readonly messages: ChatMessage[] = [...MOCK_CHAT_MESSAGES];
+  private readonly routes: Route[] = this.buildRoutes();
+
+  // ── Realtime ────────────────────────────────────────────────────
+
+  connectSocket(): MockRealtimeSocket {
+    const socket = new MockRealtimeSocket();
+    this.socket = socket;
+    // Слушатели RealtimeService вешаются после фабрики — статус ядра шлём следующей задачей.
+    setTimeout(() => {
+      this.emit('core.status', { status: 'active', components: MOCK_HEALTH.components });
+    }, 0);
+    return socket;
+  }
+
+  emit<K extends RealtimeEventType>(type: K, data: RealtimeEvents[K]): void {
+    this.socket?.fire(type, { type, ts: new Date().toISOString(), tenantId: TENANT, data });
+  }
+
+  /** Новый OPEN-алерт (кнопка `/lab`). */
+  simulateAlert(): void {
+    const base = MOCK_ALERTS[0];
+    if (!base) return;
+    const alert: Alert = { ...base, id: mockId(++this.seq), status: 'OPEN' };
+    this.alerts.unshift(alert);
+    this.emit('alert.created', alert);
+  }
+
+  /** Запуск сценария с пошаговым `run.progress` (как воркер, но в RAM браузера). */
+  startRun(routineId: string): RunView {
+    const base = this.runs[0] ?? MOCK_RUNS[0];
+    if (!base) throw new Error('mock: нет базового запуска');
+    const now = new Date().toISOString();
+    const run: RunView = {
+      ...base,
+      id: mockId(++this.seq),
+      routineId,
+      status: 'QUEUED',
+      itemsTotal: null,
+      itemsDone: 0,
+      itemsFailed: 0,
+      itemsSkipped: 0,
+      queuedAt: now,
+      startedAt: null,
+      finishedAt: null,
+    };
+    this.runs.unshift(run);
+    const lifecycle = { runId: run.id, routineId, target: run.target };
+    this.emit('run.queued', { ...lifecycle, status: 'QUEUED' });
+    if (!this.config.simulateRuns) return run;
+
+    const nodeIds = ROUTINE_DETAIL.draftVersion?.graph.nodes.map((n) => n.id) ?? [];
+    const total = 12;
+    let done = 0;
+    this.emit('run.started', { ...lifecycle, status: 'RUNNING' });
+    const tick = setInterval(() => {
+      done += 1;
+      const finished = done >= total;
+      const progress: RunProgress = {
+        runId: run.id,
+        status: finished ? 'SUCCEEDED' : 'RUNNING',
+        itemsTotal: total,
+        itemsDone: done,
+        itemsFailed: 0,
+        perNode: Object.fromEntries(
+          nodeIds.map((id, i) => [
+            id,
+            { done: Math.max(0, Math.min(total, done + 1 - i)), failed: 0 },
+          ]),
+        ),
+      };
+      this.emit('run.progress', progress);
+      if (finished) {
+        clearInterval(tick);
+        Object.assign(run, {
+          status: 'SUCCEEDED',
+          itemsTotal: total,
+          itemsDone: total,
+          finishedAt: new Date().toISOString(),
+        });
+        this.emit('run.finished', { ...lifecycle, status: 'SUCCEEDED' });
+      }
+    }, 400);
+    return run;
+  }
+
+  // ── REST ────────────────────────────────────────────────────────
+
+  handle(req: HttpRequest<unknown>): Observable<HttpEvent<unknown>> {
+    const url = new URL(req.urlWithParams, 'http://mock');
+    const path = url.pathname.slice(BASE.length) || '/';
+    const route = this.routes.find((r) => r.method === req.method && r.pattern.test(path));
+    const match = route ? path.match(route.pattern) : null;
+    const scenario = path === '/health' ? 'populated' : this.scenario();
+
+    if (scenario === 'loading') return NEVER;
+    if (scenario === 'error') {
+      return this.respond(req, {
+        status: 500,
+        body: { error: { code: 'MOCK_SERVER_ERROR', message: 'mock: сервер ответил ошибкой' } },
+      });
+    }
+
+    let result: HandlerResult;
+    if (!route || !match) {
+      result = req.method === 'GET' ? [] : {};
+    } else if (scenario === 'empty') {
+      result = route.empty
+        ? route.empty(match, req)
+        : req.method === 'GET'
+          ? []
+          : route.populated(match, req);
+    } else {
+      result = route.populated(match, req);
+    }
+    return this.respond(req, result);
+  }
+
+  private respond(
+    req: HttpRequest<unknown>,
+    result: HandlerResult,
+  ): Observable<HttpEvent<unknown>> {
+    const headers = new HttpHeaders({ [MOCK_API_HEADER]: '1' });
+    const url = req.urlWithParams;
+    const delayed = <T>(factory: () => Observable<T>): Observable<T> =>
+      this.config.latencyMs > 0 ? timer(this.config.latencyMs).pipe(mergeMap(factory)) : factory();
+    if (isMockError(result)) {
+      const error = new HttpErrorResponse({
+        status: result.status,
+        error: result.body,
+        headers,
+        url,
+      });
+      return delayed(() => throwError(() => error));
+    }
+    return delayed(() => of(new HttpResponse({ status: 200, body: result, headers, url })));
+  }
+
+  private buildRoutes(): Route[] {
+    const routineId = ROUTINE_DETAIL.routine.id;
+    const json = (req: HttpRequest<unknown>): Record<string, unknown> =>
+      typeof req.body === 'object' && req.body !== null
+        ? (req.body as Record<string, unknown>)
+        : {};
+
+    return [
+      { method: 'GET', pattern: /^\/health$/, populated: () => MOCK_HEALTH },
+      { method: 'GET', pattern: /^\/folders\/tree$/, populated: () => FOLDER_TREE },
+      { method: 'GET', pattern: /^\/elements$/, populated: () => CATALOG },
+      {
+        method: 'GET',
+        pattern: /^\/routines\/([^/]+)$/,
+        populated: (m) => (m[1] === routineId ? ROUTINE_DETAIL : notFound('сценарий')),
+        empty: () => notFound('сценарий'),
+      },
+      {
+        method: 'PUT',
+        pattern: /^\/routines\/([^/]+)\/draft-graph$/,
+        populated: () => ROUTINE_DETAIL.draftVersion,
+      },
+      {
+        method: 'POST',
+        pattern: /^\/routines\/([^/]+)\/runs$/,
+        populated: (m) => this.startRun(m[1] ?? routineId),
+      },
+      { method: 'GET', pattern: /^\/runs$/, populated: () => this.runs },
+      { method: 'GET', pattern: /^\/runs\/([^/]+)\/steps$/, populated: () => MOCK_RUN_STEPS },
+      {
+        method: 'GET',
+        pattern: /^\/runs\/([^/]+)\/snapshots\/([^/]+)$/,
+        populated: () => MOCK_SNAPSHOT,
+        empty: () => notFound('снапшот'),
+      },
+      {
+        method: 'GET',
+        pattern: /^\/alerts$/,
+        populated: (_m, req) => {
+          const status = req.params.get('status');
+          return status ? this.alerts.filter((a) => a.status === status) : this.alerts;
+        },
+      },
+      {
+        method: 'POST',
+        pattern: /^\/alerts\/([^/]+)\/(actions|reply)$/,
+        populated: (m) => {
+          const alert = this.alerts.find((a) => a.id === m[1]);
+          if (!alert) return notFound('алерт');
+          alert.status = 'RESOLVED';
+          this.emit('alert.updated', alert);
+          return alert;
+        },
+      },
+      { method: 'GET', pattern: /^\/devices$/, populated: () => MOCK_DEVICES },
+      { method: 'GET', pattern: /^\/chat\/threads$/, populated: () => MOCK_CHAT_THREADS },
+      {
+        method: 'GET',
+        pattern: /^\/chat\/threads\/([^/]+)\/messages$/,
+        populated: (m) => this.messages.filter((msg) => msg.threadId === m[1]),
+      },
+      {
+        method: 'POST',
+        pattern: /^\/chat\/threads\/([^/]+)\/messages$/,
+        populated: (m, req) => this.postChat(m[1] ?? '', String(json(req)['text'] ?? '')),
+      },
+      { method: 'GET', pattern: /^\/providers$/, populated: () => MOCK_PROVIDERS },
+      {
+        method: 'GET',
+        pattern: /^\/providers\/local-discovery$/,
+        populated: () => MOCK_LOCAL_DISCOVERY,
+      },
+      {
+        method: 'GET',
+        pattern: /^\/providers\/([^/]+)\/models$/,
+        populated: () => MOCK_PROVIDER_MODELS,
+      },
+      { method: 'GET', pattern: /^\/model-profiles$/, populated: () => MOCK_MODEL_PROFILES },
+      { method: 'GET', pattern: /^\/model-prices$/, populated: () => MOCK_MODEL_PRICES },
+      {
+        method: 'GET',
+        pattern: /^\/usage\/summary$/,
+        populated: () => MOCK_USAGE,
+        empty: () => ({
+          ...MOCK_USAGE,
+          totalInputTokens: 0,
+          totalOutputTokens: 0,
+          totalCacheReadTokens: 0,
+          totalCacheWriteTokens: 0,
+          totalCostUsd: 0,
+          unknownCostCalls: 0,
+          buckets: [],
+        }),
+      },
+      { method: 'GET', pattern: /^\/cli-agents$/, populated: () => MOCK_CLI_AGENTS },
+      {
+        method: 'GET',
+        pattern: /^\/integrations\/google\/accounts$/,
+        populated: () => MOCK_GOOGLE_ACCOUNTS,
+      },
+      {
+        method: 'GET',
+        pattern: /^\/settings\/definitions$/,
+        populated: () => MOCK_SETTING_DEFINITIONS,
+      },
+      { method: 'GET', pattern: /^\/settings\/values$/, populated: () => MOCK_SETTING_VALUES },
+      {
+        method: 'GET',
+        pattern: /^\/memory\/experience$/,
+        populated: () => MOCK_EXPERIENCE,
+        empty: () => ({ hits: [], mode: 'fallback' }),
+      },
+    ];
+  }
+
+  private postChat(threadId: string, text: string): Json {
+    const now = new Date().toISOString();
+    const message: ChatMessage = {
+      id: mockId(++this.seq),
+      tenantId: TENANT,
+      threadId,
+      role: 'user',
+      content: text,
+      status: 'COMPLETED',
+      createdAt: now,
+    };
+    const reply: ChatMessage = {
+      id: mockId(++this.seq),
+      tenantId: TENANT,
+      threadId,
+      role: 'assistant',
+      content: `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
+      status: 'COMPLETED',
+      modelUsed: 'mock-model',
+      inputTokens: 120,
+      outputTokens: 24,
+      createdAt: now,
+    };
+    this.messages.push(message, reply);
+    return { message, reply };
+  }
+}

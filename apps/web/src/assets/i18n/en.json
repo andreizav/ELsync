@@ -35,7 +35,9 @@
     "SEARCH_ELEMENTS": "Search elements",
     "NO_ELEMENTS": "No elements found",
     "OPEN_CHAT_DRAWER": "Open project chat",
-    "CLOSE_CHAT_DRAWER": "Close project chat"
+    "CLOSE_CHAT_DRAWER": "Close project chat",
+    "LAB": "🧪 Lab",
+    "LAB_ARIA": "Open UI lab (dev only)"
   },
   "TREE": {
     "SIDEBAR_LABEL": "Folders and routines tree",
@@ -497,5 +499,67 @@
     "TITLE": "Similar experience",
     "EMPTY": "No similar experience yet",
     "APPLY": "Use"
+  },
+  "LAB": {
+    "TITLE": "UI Lab",
+    "TICKET_FILTER": "Ticket",
+    "ALL": "All",
+    "SECTIONS": "Sections",
+    "ALL_SECTIONS": "All sections",
+    "STATE": "State",
+    "STATES": {
+      "POPULATED": "Data",
+      "EMPTY": "Empty",
+      "LOADING": "Loading",
+      "ERROR": "Error"
+    },
+    "STATE_FALLBACK": "State “{{state}}” is not supported — showing data",
+    "NO_MOCK": "Mock API is off (pnpm dev, real server): Empty/Loading/Error states apply only to input-driven sections. Full gallery — pnpm dev:ui.",
+    "EMPTY": "No sections for the selected ticket",
+    "REALTIME": {
+      "TITLE": "Realtime:",
+      "START_RUN": "▶ Run",
+      "CORE_DEGRADED": "Core: degraded",
+      "CORE_ACTIVE": "Core: active",
+      "ALERT": "+ Alert"
+    },
+    "SECTION": {
+      "TOP_BAR": {
+        "TITLE": "Top bar",
+        "DESC": "Core status, catalog, navigation"
+      },
+      "ROUTINE_TREE": {
+        "TITLE": "Workflow tree",
+        "DESC": "Folders and workflows in the sidebar"
+      },
+      "ROUTINE_CANVAS": {
+        "TITLE": "Workflow canvas",
+        "DESC": "Node graph with progress counters"
+      },
+      "NODE_CONFIG_FORM": {
+        "TITLE": "Node config form",
+        "DESC": "Fields from JSON Schema"
+      },
+      "RUN_STEP_LOG": {
+        "TITLE": "Step log",
+        "DESC": "Run steps per item (API)"
+      },
+      "CHAT_PANEL": {
+        "TITLE": "Chat panel",
+        "DESC": "Thread and model picker (API)"
+      },
+      "LOCAL_PROVIDERS": {
+        "TITLE": "Local providers",
+        "DESC": "LM Studio / Ollama discovery (API)"
+      },
+      "SIMILAR_EXPERIENCE": {
+        "TITLE": "Similar experience",
+        "DESC": "Experience memory search (API)"
+      },
+      "USER_INPUT_CARD": {
+        "TITLE": "User input card",
+        "DESC": "Agent question with options"
+      }
+    }
   }
 }

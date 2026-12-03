@@ -5,6 +5,7 @@ import {
   computed,
   inject,
   input,
+  isDevMode,
   output,
   signal,
   viewChild,
@@ -247,6 +248,18 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
           {{ 'NAV.CHAT' | translate }}
         </button>
 
+        @if (devMode) {
+          <a
+            routerLink="/lab"
+            routerLinkActive="border-[var(--el-accent)] bg-[rgba(210,153,34,0.18)]"
+            class="rounded-[var(--el-radius)] border border-[var(--el-demo)] px-2 py-1 text-xs font-medium text-[var(--el-demo)] no-underline hover:bg-[rgba(210,153,34,0.18)]"
+            [attr.aria-label]="'TOPBAR.LAB_ARIA' | translate"
+            data-testid="lab-link"
+          >
+            {{ 'TOPBAR.LAB' | translate }}
+          </a>
+        }
+
         <button
           type="button"
           [matMenuTriggerFor]="langMenu"
@@ -279,6 +292,8 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
 export class TopBarComponent {
   readonly i18n = inject(I18nService);
   readonly translate = inject(TranslateService);
+  /** Ссылка на dev-галерею `/lab` (V3-01): только в dev-сборках, в production её нет. */
+  readonly devMode = isDevMode();
 
   readonly coreStatus = input.required<CoreUiStatus>();
   readonly activeRoutineId = input<string | null>(null);
