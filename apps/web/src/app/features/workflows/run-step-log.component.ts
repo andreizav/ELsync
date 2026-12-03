@@ -13,10 +13,10 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type {
   PayloadSnapshotView,
-  RoutineGraph,
   RunStatus,
   RunStepView,
   StepStatus,
+  WorkflowGraph,
 } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
@@ -26,7 +26,7 @@ import { RealtimeService } from '../../core/realtime.service';
 /** Размер страницы шагов (сервер допускает до 500). */
 export const STEP_LOG_PAGE_SIZE = 200;
 const MAX_STEPS_PER_REQUEST = 500;
-/** Пачка `run.step.updated` за это время → одно перечитывание журнала. */
+/** Пачка `workflow.run.step.updated` за это время → одно перечитывание журнала. */
 const REFRESH_DEBOUNCE_MS = 600;
 
 type SnapshotSide = 'input' | 'output';
@@ -277,7 +277,7 @@ export function groupStepsByItem(steps: readonly RunStepView[]): ItemGroup[] {
 })
 export class RunStepLogComponent {
   readonly runId = input.required<string>();
-  readonly graph = input.required<RoutineGraph>();
+  readonly graph = input.required<WorkflowGraph>();
   /** Статус запуска: смена (в т.ч. финал) перечитывает журнал. */
   readonly runStatus = input<RunStatus | null>(null);
 
@@ -320,10 +320,10 @@ export class RunStepLogComponent {
     });
 
     this.realtime
-      .on('run.step.updated')
+      .on('workflow.run.step.updated')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
-        if (ev.runId === this.runId()) this.scheduleRefresh();
+        if (ev.workflowRunId === this.runId()) this.scheduleRefresh();
       });
 
     this.destroyRef.onDestroy(() => {

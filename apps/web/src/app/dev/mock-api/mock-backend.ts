@@ -12,19 +12,21 @@ import type {
   ErrorResponse,
   RealtimeEventType,
   RealtimeEvents,
-  RunProgress,
   RunView,
+  WorkflowRunProgress,
 } from '@elsync/shared';
-import {
-  nodeCatalogItemFromElement,
-  workflowDetailFromRoutine,
-  workflowFromRoutine,
-  workflowRunFromRunView,
-} from '@elsync/shared';
+import { workflowRunFromRunView } from '@elsync/shared';
 import { API_PREFIX } from '@elsync/shared/constants';
 import { NEVER, Observable, mergeMap, of, throwError, timer } from 'rxjs';
 import type { RealtimeSocketLike } from '../../core/realtime.service';
-import { CATALOG, FOLDER_TREE, ROUTINE_DETAIL } from '../../testing/fixtures';
+import {
+  CATALOG,
+  FOLDER_TREE,
+  NODE_CATALOG,
+  ROUTINE_DETAIL,
+  WORKFLOW_DETAIL,
+  WORKFLOW_ID,
+} from '../../testing/fixtures';
 import {
   MOCK_ALERTS,
   MOCK_CHAT_MESSAGES,
@@ -180,15 +182,15 @@ export class MockBackend {
     this.emit('alert.created', alert);
   }
 
-  /** Запуск сценария с пошаговым `run.progress` (как воркер, но в RAM браузера). */
-  startRun(routineId: string): RunView {
+  /** Запуск сценария с пошаговым `workflow.run.progress` (как воркер, но в RAM браузера). */
+  startRun(workflowId: string): RunView {
     const base = this.runs[0] ?? MOCK_RUNS[0];
     if (!base) throw new Error('mock: нет базового запуска');
     const now = new Date().toISOString();
     const run: RunView = {
       ...base,
       id: mockId(++this.seq),
-      routineId,
+      routineId: workflowId,
       status: 'QUEUED',
       itemsTotal: null,
       itemsDone: 0,
@@ -199,19 +201,19 @@ export class MockBackend {
       finishedAt: null,
     };
     this.runs.unshift(run);
-    const lifecycle = { runId: run.id, routineId, target: run.target };
-    this.emit('run.queued', { ...lifecycle, status: 'QUEUED' });
+    const lifecycle = { workflowRunId: run.id, workflowId, target: run.target };
+    this.emit('workflow.run.queued', { ...lifecycle, status: 'QUEUED' });
     if (!this.config.simulateRuns) return run;
 
-    const nodeIds = ROUTINE_DETAIL.draftVersion?.graph.nodes.map((n) => n.id) ?? [];
+    const nodeIds = WORKFLOW_DETAIL.draftVersion?.graph.nodes.map((n) => n.id) ?? [];
     const total = 12;
     let done = 0;
-    this.emit('run.started', { ...lifecycle, status: 'RUNNING' });
+    this.emit('workflow.run.started', { ...lifecycle, status: 'RUNNING' });
     const tick = setInterval(() => {
       done += 1;
       const finished = done >= total;
-      const progress: RunProgress = {
-        runId: run.id,
+      const progress: WorkflowRunProgress = {
+        workflowRunId: run.id,
         status: finished ? 'SUCCEEDED' : 'RUNNING',
         itemsTotal: total,
         itemsDone: done,
@@ -223,7 +225,7 @@ export class MockBackend {
           ]),
         ),
       };
-      this.emit('run.progress', progress);
+      this.emit('workflow.run.progress', progress);
       if (finished) {
         clearInterval(tick);
         Object.assign(run, {
@@ -232,7 +234,7 @@ export class MockBackend {
           itemsDone: total,
           finishedAt: new Date().toISOString(),
         });
-        this.emit('run.finished', { ...lifecycle, status: 'SUCCEEDED' });
+        this.emit('workflow.run.finished', { ...lifecycle, status: 'SUCCEEDED' });
       }
     }, 400);
     return run;
@@ -301,7 +303,7 @@ export class MockBackend {
   }
 
   private buildRoutes(): Route[] {
-    const routineId = ROUTINE_DETAIL.routine.id;
+    const workflowId = WORKFLOW_ID;
     const json = (req: HttpRequest<unknown>): Record<string, unknown> =>
       typeof req.body === 'object' && req.body !== null
         ? (req.body as Record<string, unknown>)
@@ -312,18 +314,60 @@ export class MockBackend {
       { method: 'GET', pattern: /^\/me$/, populated: () => MOCK_ME },
       { method: 'GET', pattern: /^\/folders\/tree$/, populated: () => FOLDER_TREE },
       { method: 'GET', pattern: /^\/elements$/, populated: () => CATALOG },
-      // V3-06: REST V3 поверх тех же фикстур (переходные представления из @elsync/shared).
+      // V3 REST поверх фикстур V3.
       {
         method: 'GET',
         pattern: /^\/workflows$/,
-        populated: () => [workflowFromRoutine(ROUTINE_DETAIL.routine)],
+        populated: () => [WORKFLOW_DETAIL.workflow],
+      },
+      {
+        method: 'POST',
+        pattern: /^\/workflows$/,
+        populated: () => WORKFLOW_DETAIL,
+      },
+      {
+        method: 'POST',
+        pattern: /^\/workflows\/import$/,
+        populated: () => ({
+          workflow: WORKFLOW_DETAIL.workflow,
+          draftVersion: WORKFLOW_DETAIL.draftVersion,
+          missingNodes: [],
+        }),
       },
       {
         method: 'GET',
         pattern: /^\/workflows\/([^/]+)$/,
-        populated: (m) =>
-          m[1] === routineId ? workflowDetailFromRoutine(ROUTINE_DETAIL) : notFound('сценарий'),
+        populated: (m) => (m[1] === workflowId ? WORKFLOW_DETAIL : notFound('сценарий')),
         empty: () => notFound('сценарий'),
+      },
+      {
+        method: 'PATCH',
+        pattern: /^\/workflows\/([^/]+)$/,
+        populated: (_m, req) => ({ ...WORKFLOW_DETAIL.workflow, ...json(req) }),
+      },
+      {
+        method: 'PUT',
+        pattern: /^\/workflows\/([^/]+)\/draft-graph$/,
+        populated: () => WORKFLOW_DETAIL.draftVersion,
+      },
+      {
+        method: 'POST',
+        pattern: /^\/workflows\/([^/]+)\/clone$/,
+        populated: () => ({
+          workflow: { ...WORKFLOW_DETAIL.workflow, id: mockId(++this.seq), status: 'DRAFT' },
+          draftVersion: WORKFLOW_DETAIL.draftVersion,
+          missingNodes: [],
+        }),
+      },
+      {
+        method: 'POST',
+        pattern: /^\/workflows\/([^/]+)\/archive$/,
+        populated: () => ({ ...WORKFLOW_DETAIL.workflow, status: 'ARCHIVED' }),
+      },
+      {
+        method: 'POST',
+        pattern: /^\/workflows\/([^/]+)\/runs$/,
+        populated: (m) => workflowRunFromRunView(this.startRun(m[1] ?? workflowId), null),
       },
       {
         method: 'GET',
@@ -334,12 +378,12 @@ export class MockBackend {
       {
         method: 'GET',
         pattern: /^\/nodes$/,
-        populated: () => CATALOG.map(nodeCatalogItemFromElement),
+        populated: () => NODE_CATALOG,
       },
       {
         method: 'GET',
         pattern: /^\/routines\/([^/]+)$/,
-        populated: (m) => (m[1] === routineId ? ROUTINE_DETAIL : notFound('сценарий')),
+        populated: (m) => (m[1] === workflowId ? ROUTINE_DETAIL : notFound('сценарий')),
         empty: () => notFound('сценарий'),
       },
       {
@@ -350,7 +394,7 @@ export class MockBackend {
       {
         method: 'POST',
         pattern: /^\/routines\/([^/]+)\/runs$/,
-        populated: (m) => this.startRun(m[1] ?? routineId),
+        populated: (m) => this.startRun(m[1] ?? workflowId),
       },
       { method: 'GET', pattern: /^\/runs$/, populated: () => this.runs },
       { method: 'GET', pattern: /^\/runs\/([^/]+)\/steps$/, populated: () => MOCK_RUN_STEPS },

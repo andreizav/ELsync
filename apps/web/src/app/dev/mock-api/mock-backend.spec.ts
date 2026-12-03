@@ -1,7 +1,7 @@
 import { HttpErrorResponse, HttpRequest, HttpResponse, type HttpEvent } from '@angular/common/http';
 import { FolderTreeNodeSchema, parseRealtimeEnvelope } from '@elsync/shared';
 import { firstValueFrom, type Observable } from 'rxjs';
-import { ROUTINE_ID } from '../../testing/fixtures';
+import { WORKFLOW_ID } from '../../testing/fixtures';
 import { MOCK_API_HEADER, MockBackend } from './mock-backend';
 
 function backend(): MockBackend {
@@ -35,7 +35,7 @@ describe('MockBackend (стенд dev:ui, V3-01)', () => {
     b.scenario.set('empty');
     expect((await body(b.handle(get('/api/v1/alerts')))).body).toEqual([]);
     await expect(
-      firstValueFrom(b.handle(get(`/api/v1/routines/${ROUTINE_ID}`))),
+      firstValueFrom(b.handle(get(`/api/v1/workflows/${WORKFLOW_ID}`))),
     ).rejects.toMatchObject({
       status: 404,
     });
@@ -59,12 +59,17 @@ describe('MockBackend (стенд dev:ui, V3-01)', () => {
     sub.unsubscribe();
   });
 
-  it('симулирует Realtime: core.status при подключении и пошаговый run.progress', async () => {
+  it('симулирует Realtime: core.status при подключении и пошаговый workflow.run.progress', async () => {
     vi.useFakeTimers();
     const b = backend();
     const socket = b.connectSocket();
     const events: string[] = [];
-    for (const type of ['core.status', 'run.queued', 'run.progress', 'run.finished']) {
+    for (const type of [
+      'core.status',
+      'workflow.run.queued',
+      'workflow.run.progress',
+      'workflow.run.finished',
+    ]) {
       socket.on(type, (raw) => {
         parseRealtimeEnvelope(raw); // конверт валиден по контракту
         events.push(type);
@@ -74,11 +79,11 @@ describe('MockBackend (стенд dev:ui, V3-01)', () => {
     expect(events).toEqual(['core.status']);
 
     const res = await body(
-      b.handle(new HttpRequest('POST', `/api/v1/routines/${ROUTINE_ID}/runs`, {})),
+      b.handle(new HttpRequest('POST', `/api/v1/workflows/${WORKFLOW_ID}/runs`, {})),
     );
-    expect(res.body).toMatchObject({ routineId: ROUTINE_ID, status: 'QUEUED' });
+    expect(res.body).toMatchObject({ workflowId: WORKFLOW_ID, status: 'QUEUED' });
     vi.advanceTimersByTime(400 * 12);
-    expect(events.filter((e) => e === 'run.progress')).toHaveLength(12);
-    expect(events.at(-1)).toBe('run.finished');
+    expect(events.filter((e) => e === 'workflow.run.progress')).toHaveLength(12);
+    expect(events.at(-1)).toBe('workflow.run.finished');
   });
 });

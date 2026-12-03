@@ -36,7 +36,7 @@ export const REALTIME_SOCKET_FACTORY = new InjectionToken<RealtimeSocketFactory>
 );
 
 const REALTIME_ROOM_PATTERN =
-  /^(routine|run|job|chat):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  /^(workflow|run|job|chat):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Клиент Socket.IO /realtime с Zod-валидацией конверта и управлением комнатами (§9). */
 @Injectable({ providedIn: 'root' })

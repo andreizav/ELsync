@@ -176,7 +176,7 @@ describe('RunStepLogComponent', () => {
     });
   });
 
-  it('«Только ошибки» запрашивает status=FAILED; run.step.updated перечитывает журнал', async () => {
+  it('«Только ошибки» запрашивает status=FAILED; workflow.run.step.updated перечитывает журнал', async () => {
     const { fixture, root, stepQueries } = setup();
     await vi.waitFor(() => {
       fixture.detectChanges();
@@ -192,13 +192,14 @@ describe('RunStepLogComponent', () => {
 
     const before = stepQueries.length;
     await TestBed.inject(RealtimeService).handleIncoming({
-      type: 'run.step.updated',
+      type: 'workflow.run.step.updated',
       ts: '2026-11-29T10:00:02.000Z',
       tenantId: 'owner',
       data: {
-        runId: RUN_ID,
+        workflowRunId: RUN_ID,
         stepId: STEPS[3]?.id,
         nodeId: NODE_RECEIVER,
+        rootItemId: STEPS[3]?.runItemId,
         itemKey: 'photo-2',
         status: 'RUNNING',
         attempt: 4,

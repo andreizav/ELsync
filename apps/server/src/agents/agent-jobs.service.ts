@@ -174,7 +174,7 @@ export class AgentJobsService {
       tenantId,
       'agent.job.status',
       { jobId: createdJob.id, status: 'QUEUED' },
-      { jobId: createdJob.id, ...(routineId && { routineId }) },
+      { jobId: createdJob.id, ...(routineId && { workflowId: routineId }) },
     );
 
     try {
@@ -327,7 +327,7 @@ export class AgentJobsService {
       tenantId,
       'agent.job.status',
       { jobId, status: 'QUEUED' },
-      { jobId, ...(routineId && { routineId }) },
+      { jobId, ...(routineId && { workflowId: routineId }) },
     );
 
     await this.queue.enqueue({

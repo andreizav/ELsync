@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
-import type { ElementCatalogItem, ElementKind } from '@elsync/shared';
+import type { NodeCatalogItem, NodeKind } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { I18nService } from '../core/i18n.service';
 import { ShellStoreService } from '../core/shell-store.service';
@@ -25,21 +25,19 @@ import { ShellStoreService } from '../core/shell-store.service';
             [class.border-[var(--el-border)]]="filterKind() !== kind"
             (click)="filterKind.set(kind)"
           >
-            {{
-              (kind === 'ALL' ? 'DIALOGS.CATALOG_FILTER_ALL' : 'ELEMENT_KIND.' + kind) | translate
-            }}
+            {{ (kind === 'ALL' ? 'DIALOGS.CATALOG_FILTER_ALL' : 'NODE_KIND.' + kind) | translate }}
           </button>
         }
         <search class="ml-auto flex-1 min-w-40">
           <label for="catalog-search" class="visually-hidden">
-            {{ 'TOPBAR.SEARCH_ELEMENTS' | translate }}
+            {{ 'TOPBAR.SEARCH_NODES' | translate }}
           </label>
           <input
             id="catalog-search"
             type="search"
             [value]="searchQuery()"
             (input)="onSearch($event)"
-            [placeholder]="'TOPBAR.SEARCH_ELEMENTS' | translate"
+            [placeholder]="'TOPBAR.SEARCH_NODES' | translate"
             class="w-full rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-2.5 py-1.5 text-xs text-[var(--el-text)]"
           />
         </search>
@@ -72,13 +70,13 @@ import { ShellStoreService } from '../core/shell-store.service';
                 class="shrink-0 rounded-[var(--el-radius)] border border-[var(--el-accent)] px-2.5 py-1 text-xs text-[var(--el-accent)] hover:bg-[rgba(47,129,247,0.12)]"
                 (click)="dialogRef.close(item)"
               >
-                {{ 'DIALOGS.ELEMENT_ADD_TO_CANVAS' | translate }}
+                {{ 'DIALOGS.NODE_ADD_TO_CANVAS' | translate }}
               </button>
             }
           </li>
         } @empty {
           <li class="py-6 text-center text-xs text-[var(--el-text-muted)]">
-            {{ 'TOPBAR.NO_ELEMENTS' | translate }}
+            {{ 'TOPBAR.NO_NODES' | translate }}
           </li>
         }
       </ul>
@@ -95,19 +93,19 @@ export class CatalogDialogComponent {
   private readonly store = inject(ShellStoreService);
   readonly i18n = inject(I18nService);
 
-  readonly kinds: readonly ('ALL' | ElementKind)[] = ['ALL', 'SOURCE', 'MANIPULATOR', 'RECEIVER'];
-  readonly filterKind = signal<'ALL' | ElementKind>('ALL');
+  readonly kinds: readonly ('ALL' | NodeKind)[] = ['ALL', 'TRIGGER', 'ACTION', 'DESTINATION'];
+  readonly filterKind = signal<'ALL' | NodeKind>('ALL');
   readonly searchQuery = signal('');
 
   readonly canAdd = computed(() => {
-    const detail = this.store.activeRoutineDetail();
-    return Boolean(detail && detail.routine.status !== 'ARCHIVED');
+    const detail = this.store.activeWorkflowDetail();
+    return Boolean(detail && detail.workflow.status !== 'ARCHIVED');
   });
 
   readonly filtered = computed(() => {
     const kind = this.filterKind();
     const q = this.searchQuery().trim().toLowerCase();
-    return this.store.elements().filter((item) => {
+    return this.store.nodes().filter((item) => {
       if (kind !== 'ALL' && item.manifest.kind !== kind) return false;
       if (!q) return true;
       const name = this.i18n.localizedText(item.manifest.name, item.manifest.key).toLowerCase();
@@ -122,7 +120,7 @@ export class CatalogDialogComponent {
 }
 
 @Component({
-  selector: 'els-element-detail-dialog',
+  selector: 'els-node-detail-dialog',
   imports: [MatButtonModule, MatDialogModule, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -146,7 +144,7 @@ export class CatalogDialogComponent {
           class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] p-2"
         >
           <div class="text-[var(--el-text-muted)]">
-            {{ 'DIALOGS.ELEMENT_INPUT_KINDS' | translate }}
+            {{ 'DIALOGS.NODE_INPUT_KINDS' | translate }}
           </div>
           <div class="mt-1 font-mono text-[var(--el-text)]">
             {{
@@ -160,7 +158,7 @@ export class CatalogDialogComponent {
           class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] p-2"
         >
           <div class="text-[var(--el-text-muted)]">
-            {{ 'DIALOGS.ELEMENT_OUTPUT_KINDS' | translate }}
+            {{ 'DIALOGS.NODE_OUTPUT_KINDS' | translate }}
           </div>
           <div class="mt-1 font-mono text-[var(--el-text)]">
             {{
@@ -183,20 +181,20 @@ export class CatalogDialogComponent {
           class="!bg-[var(--el-accent)] !text-white"
           (click)="dialogRef.close(true)"
         >
-          {{ 'DIALOGS.ELEMENT_ADD_TO_CANVAS' | translate }}
+          {{ 'DIALOGS.NODE_ADD_TO_CANVAS' | translate }}
         </button>
       }
     </mat-dialog-actions>
   `,
 })
-export class ElementDetailDialogComponent {
-  readonly dialogRef = inject(MatDialogRef<ElementDetailDialogComponent>);
-  readonly item = inject<ElementCatalogItem>(MAT_DIALOG_DATA);
+export class NodeDetailDialogComponent {
+  readonly dialogRef = inject(MatDialogRef<NodeDetailDialogComponent>);
+  readonly item = inject<NodeCatalogItem>(MAT_DIALOG_DATA);
   private readonly store = inject(ShellStoreService);
   readonly i18n = inject(I18nService);
 
   canAdd(): boolean {
-    const detail = this.store.activeRoutineDetail();
-    return Boolean(detail && detail.routine.status !== 'ARCHIVED');
+    const detail = this.store.activeWorkflowDetail();
+    return Boolean(detail && detail.workflow.status !== 'ARCHIVED');
   }
 }

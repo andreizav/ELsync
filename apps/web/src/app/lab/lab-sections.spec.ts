@@ -13,8 +13,8 @@ describe('lab-sections', () => {
   });
 
   it('неподдерживаемое состояние и API-секции без mock → populated', () => {
-    expect(effectiveLabState(section('routine-tree'), 'error', true)).toBe('populated');
-    expect(effectiveLabState(section('routine-tree'), 'empty', true)).toBe('empty');
+    expect(effectiveLabState(section('workflow-tree'), 'error', true)).toBe('populated');
+    expect(effectiveLabState(section('workflow-tree'), 'empty', true)).toBe('empty');
     expect(effectiveLabState(section('run-step-log'), 'error', true)).toBe('error');
     expect(effectiveLabState(section('run-step-log'), 'error', false)).toBe('populated');
   });

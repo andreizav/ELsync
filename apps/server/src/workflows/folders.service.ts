@@ -58,18 +58,23 @@ export class FoldersService {
         name: f.name,
         sortOrder: f.sortOrder,
         routines: [],
+        workflows: [],
         children: [],
       });
     }
 
     for (const r of routines) {
-      nodes.get(r.folderId)?.routines.push({
+      const summary: FolderRoutineSummary = {
         id: r.id,
         name: r.name,
         slug: r.slug,
         status: r.status,
+        enabled: r.enabled,
         lastRun: latestRunByRoutine.get(r.id) ?? null,
-      });
+      };
+      const folderNode = nodes.get(r.folderId);
+      folderNode?.routines.push(summary);
+      folderNode?.workflows?.push(summary);
     }
 
     const roots: FolderTreeNode[] = [];

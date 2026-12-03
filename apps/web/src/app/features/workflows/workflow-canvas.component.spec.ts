@@ -1,19 +1,19 @@
 import { TestBed } from '@angular/core/testing';
-import type { RunProgress } from '@elsync/shared';
+import type { WorkflowRunProgress } from '@elsync/shared';
 import {
-  CATALOG,
   NODE_BW,
+  NODE_CATALOG,
   NODE_RECEIVER,
   NODE_SOURCE,
   RUN_ID,
-  SCENARIO_GRAPH,
+  WORKFLOW_GRAPH,
 } from '../../testing/fixtures';
 import { provideWebTest } from '../../testing/test-providers';
-import { RoutineCanvasComponent } from './routine-canvas.component';
+import { WorkflowCanvasComponent } from './workflow-canvas.component';
 
-function progress(done: number, perNode: RunProgress['perNode']): RunProgress {
+function progress(done: number, perNode: WorkflowRunProgress['perNode']): WorkflowRunProgress {
   return {
-    runId: RUN_ID,
+    workflowRunId: RUN_ID,
     status: 'RUNNING',
     itemsTotal: 100,
     itemsDone: done,
@@ -22,15 +22,15 @@ function progress(done: number, perNode: RunProgress['perNode']): RunProgress {
   };
 }
 
-describe('RoutineCanvasComponent (@foblex/flow)', () => {
+describe('WorkflowCanvasComponent (@foblex/flow)', () => {
   async function render() {
     await TestBed.configureTestingModule({
-      imports: [RoutineCanvasComponent],
+      imports: [WorkflowCanvasComponent],
       providers: provideWebTest(),
     }).compileComponents();
-    const fixture = TestBed.createComponent(RoutineCanvasComponent);
-    fixture.componentRef.setInput('graph', SCENARIO_GRAPH);
-    fixture.componentRef.setInput('elements', CATALOG);
+    const fixture = TestBed.createComponent(WorkflowCanvasComponent);
+    fixture.componentRef.setInput('graph', WORKFLOW_GRAPH);
+    fixture.componentRef.setInput('nodes', NODE_CATALOG);
     await fixture.whenStable();
     return fixture;
   }

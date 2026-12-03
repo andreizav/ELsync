@@ -231,6 +231,7 @@ export const FolderRoutineSummarySchema = z.strictObject({
   name: z.string().min(1),
   slug: RoutineSlugSchema,
   status: LifecycleStatusSchema,
+  enabled: z.boolean().optional(),
   lastRun: z
     .strictObject({
       id: IdSchema,
@@ -241,6 +242,8 @@ export const FolderRoutineSummarySchema = z.strictObject({
     .nullable(),
 });
 export type FolderRoutineSummary = z.infer<typeof FolderRoutineSummarySchema>;
+export type FolderWorkflowSummary = FolderRoutineSummary;
+export const FolderWorkflowSummarySchema = FolderRoutineSummarySchema;
 
 export interface FolderTreeNode {
   id: string;
@@ -252,6 +255,7 @@ export interface FolderTreeNode {
     name: string;
     slug: string;
     status: LifecycleStatus;
+    enabled?: boolean;
     lastRun: {
       id: string;
       status: RunStatus;
@@ -259,6 +263,7 @@ export interface FolderTreeNode {
       finishedAt: string | null;
     } | null;
   }[];
+  workflows?: FolderWorkflowSummary[];
   children: FolderTreeNode[];
 }
 
@@ -269,6 +274,7 @@ export const FolderTreeNodeSchema: z.ZodType<FolderTreeNode> = z.lazy(() =>
     name: z.string().min(1),
     sortOrder: z.int(),
     routines: z.array(FolderRoutineSummarySchema),
+    workflows: z.array(FolderWorkflowSummarySchema).optional(),
     children: z.array(FolderTreeNodeSchema),
   }),
 );

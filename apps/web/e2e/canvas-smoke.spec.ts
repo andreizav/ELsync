@@ -1,13 +1,13 @@
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import {
-  CATALOG,
   FOLDER_TREE,
   NODE_BW,
+  NODE_CATALOG,
   NODE_RECEIVER,
   NODE_SOURCE,
-  ROUTINE_DETAIL,
-  ROUTINE_ID,
   RUN_ID,
+  WORKFLOW_DETAIL,
+  WORKFLOW_ID,
 } from '../src/app/testing/fixtures';
 
 /** Диагностики @foblex/flow имеют вид FF1011 и т.п. — их в консоли быть не должно. */
@@ -31,10 +31,10 @@ async function mockApi(page: Page): Promise<void> {
         ? HEALTH
         : path === '/folders/tree'
           ? FOLDER_TREE
-          : path === '/elements'
-            ? CATALOG
-            : path === `/routines/${ROUTINE_ID}`
-              ? ROUTINE_DETAIL
+          : path === '/nodes'
+            ? NODE_CATALOG
+            : path === `/workflows/${WORKFLOW_ID}`
+              ? WORKFLOW_DETAIL
               : [];
     await route.fulfill({
       status: 200,
@@ -70,7 +70,7 @@ async function mockRealtime(page: Page): Promise<{ emit: (type: string, data: un
   };
 }
 
-test('холст рутины из 3 узлов без FFxxxx и console.error', async ({ page }) => {
+test('холст сценария из 3 узлов без FFxxxx и console.error', async ({ page }) => {
   const problems: string[] = [];
   page.on('console', (message) => {
     const text = message.text();
@@ -82,19 +82,20 @@ test('холст рутины из 3 узлов без FFxxxx и console.error',
 
   await mockApi(page);
   const realtime = await mockRealtime(page);
-  await page.goto(`/routines/${ROUTINE_ID}`);
+  await page.goto(`/routines/${WORKFLOW_ID}`);
+  await expect(page).toHaveURL(new RegExp(`/workflows/${WORKFLOW_ID}$`));
 
   const nodes = page.locator('[data-node-id]');
   await expect(nodes).toHaveCount(3);
   await expect(page.locator(`[data-node-id="${NODE_BW}"]`)).toHaveClass(/els-flow-node--demo/);
   await expect(page.locator('[data-testid="core-status-badge"]')).toBeVisible();
 
-  // Счётчики узлов — из события run.progress через Socket.IO.
+  // Счётчики узлов — из события workflow.run.progress через Socket.IO.
   await expect
     .poll(() => page.evaluate(() => document.querySelectorAll('[data-node-id]').length))
     .toBe(3);
-  realtime.emit('run.progress', {
-    runId: RUN_ID,
+  realtime.emit('workflow.run.progress', {
+    workflowRunId: RUN_ID,
     status: 'RUNNING',
     itemsTotal: 100,
     itemsDone: 42,
@@ -117,7 +118,7 @@ test('холст рутины из 3 узлов без FFxxxx и console.error',
 test('оверлеи Material непрозрачны (cdk-overlay-pane, панель меню)', async ({ page }) => {
   await mockApi(page);
   await mockRealtime(page);
-  await page.goto(`/routines/${ROUTINE_ID}`);
+  await page.goto(`/workflows/${WORKFLOW_ID}`);
   await page.locator('[data-testid="language-switcher"]').click();
 
   const pane = page.locator('.cdk-overlay-pane').first();
@@ -147,7 +148,7 @@ test('оверлеи Material непрозрачны (cdk-overlay-pane, пане
 test('переключение языка RU → EN меняет интерфейс и lang документа', async ({ page }) => {
   await mockApi(page);
   await mockRealtime(page);
-  await page.goto(`/routines/${ROUTINE_ID}`);
+  await page.goto(`/workflows/${WORKFLOW_ID}`);
   await expect(page.getByRole('button', { name: /Триггеры/ })).toBeVisible();
 
   await page.locator('[data-testid="language-switcher"]').click();

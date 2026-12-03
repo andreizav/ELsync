@@ -114,7 +114,7 @@ export function buildConfig(
   };
 }
 
-/** Форма настроек узла из `configSchema` элемента (§14.2); редактируемая только у DRAFT-рутины. */
+/** Форма настроек узла из `configSchema` узла (§14.2); редактируемая только у DRAFT-сценария. */
 @Component({
   selector: 'els-node-config-form',
   imports: [JsonPipe, TranslatePipe, FolderBrowserComponent],

@@ -10,7 +10,7 @@ import {
 } from './realtime.js';
 
 const RUN_ID = '01937a5e-8f00-7c3a-9b1e-2d4c6e8f0a1b';
-const ROUTINE_ID = '0b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
+const WORKFLOW_ID = '0b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
 
 describe('RealtimeEvents', () => {
   it('покрывает все события §9 и у каждого есть комнаты', () => {
@@ -18,14 +18,19 @@ describe('RealtimeEvents', () => {
       [
         'core.status',
         'tree.changed',
-        'routine.updated',
-        'routine.graph.updated',
-        'run.queued',
-        'run.started',
-        'run.finished',
-        'run.progress',
-        'run.step.updated',
-        'run.step.awaiting_confirm',
+        'workflow.updated',
+        'workflow.graph.updated',
+        'workflow.run.queued',
+        'workflow.run.started',
+        'workflow.run.finished',
+        'workflow.run.progress',
+        'workflow.run.step.updated',
+        'workflow.run.step.awaiting_confirm',
+        'chat.stream.delta',
+        'chat.tool_call',
+        'budget.warning',
+        'budget.exceeded',
+        'ingestion.stats',
         'alert.created',
         'alert.updated',
         'agent.job.status',
@@ -41,19 +46,23 @@ describe('RealtimeEvents', () => {
     expect(Object.keys(REALTIME_EVENT_ROOMS).sort()).toEqual([...REALTIME_EVENT_TYPES].sort());
   });
 
-  it('разбирает конверт run.progress в типизированные данные', () => {
-    const progress: RealtimeEvents['run.progress'] = {
-      runId: RUN_ID,
+  it('V3-07: V2-события routine.*/run.* удалены из карты', () => {
+    expect(REALTIME_EVENT_TYPES.some((t) => /^(routine|run)\./.test(t))).toBe(false);
+  });
+
+  it('разбирает конверт workflow.run.progress в типизированные данные', () => {
+    const progress: RealtimeEvents['workflow.run.progress'] = {
+      workflowRunId: RUN_ID,
       status: 'RUNNING',
       itemsTotal: 100,
       itemsDone: 86,
       itemsFailed: 0,
-      perNode: { [ROUTINE_ID]: { done: 86, failed: 0 } },
+      perNode: { [WORKFLOW_ID]: { done: 86, failed: 0 } },
     };
-    const envelope: RealtimeEnvelope<'run.progress'> = {
-      type: 'run.progress',
+    const envelope: RealtimeEnvelope<'workflow.run.progress'> = {
+      type: 'workflow.run.progress',
       ts: '2026-11-29T10:00:00.000Z',
-      tenantId: 'local',
+      tenantId: 'owner',
       data: progress,
     };
     expect(parseRealtimeEnvelope(envelope)).toEqual(envelope);
@@ -61,11 +70,11 @@ describe('RealtimeEvents', () => {
 
   it('проверяет data по схеме конкретного события', () => {
     const envelope = {
-      type: 'run.progress',
+      type: 'workflow.run.progress',
       ts: '2026-11-29T10:00:00.000Z',
-      tenantId: 'local',
+      tenantId: 'owner',
       data: {
-        runId: RUN_ID,
+        workflowRunId: RUN_ID,
         status: 'RUNNING',
         itemsTotal: -1,
         itemsDone: 0,
@@ -109,8 +118,10 @@ describe('RealtimeEvents', () => {
     expect(ok.success).toBe(true);
   });
 
-  it('подписка только на комнаты routine/run/job/chat с UUID', () => {
+  it('подписка только на комнаты workflow/run/job/chat с UUID', () => {
     const { subscribe } = RealtimeClientEventSchemas;
+    expect(subscribe.safeParse({ room: `workflow:${WORKFLOW_ID}` }).success).toBe(true);
+    expect(subscribe.safeParse({ room: `routine:${WORKFLOW_ID}` }).success).toBe(false);
     expect(subscribe.safeParse({ room: `run:${RUN_ID}` }).success).toBe(true);
     expect(subscribe.safeParse({ room: `chat:${RUN_ID}` }).success).toBe(true);
     expect(subscribe.safeParse({ room: 'tenant:local' }).success).toBe(false);

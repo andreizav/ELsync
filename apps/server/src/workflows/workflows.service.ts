@@ -3,7 +3,9 @@ import { Injectable } from '@nestjs/common';
 import {
   RoutineExportSchema,
   RoutineGraphSchema,
+  migrateGraphV1toV2,
   type CreateRoutineRequest,
+  type ElementKind,
   type Routine,
   type RoutineDetail,
   type RoutineExport,
@@ -189,7 +191,7 @@ export class WorkflowsService {
 
     this.realtime.publish(tenantId, 'tree.changed', {
       folderId: detail.routine.folderId,
-      routineId: detail.routine.id,
+      workflowId: detail.routine.id,
     });
     return detail;
   }
@@ -243,19 +245,17 @@ export class WorkflowsService {
 
     this.realtime.publish(
       tenantId,
-      'routine.updated',
+      'workflow.updated',
       {
-        routineId: updated.id,
+        workflowId: updated.id,
         status: updated.status,
         enabled: updated.enabled,
-        ...(updated.draftVersionId && { draftVersionId: updated.draftVersionId }),
-        ...(updated.publishedVersionId && { publishedVersionId: updated.publishedVersionId }),
       },
-      { routineId: updated.id },
+      { workflowId: updated.id },
     );
     this.realtime.publish(tenantId, 'tree.changed', {
       folderId: updated.folderId,
-      routineId: updated.id,
+      workflowId: updated.id,
     });
     await this.notifyLifecycleChanged(tenantId, updated.id);
     return toRoutineDto(updated);
@@ -362,23 +362,30 @@ export class WorkflowsService {
     });
 
     const view = toVersionDto(versionRow);
+    const kindByKey = new Map<string, ElementKind>();
+    for (const n of view.graph.nodes) {
+      const k = validated.nodesByKey.get(n.id)?.manifest.kind;
+      if (k) kindByKey.set(n.elementKey, k);
+    }
     this.realtime.publish(
       tenantId,
-      'routine.graph.updated',
-      { routineId, versionId: view.id, graph: view.graph },
-      { routineId },
+      'workflow.graph.updated',
+      {
+        workflowId: routineId,
+        versionId: view.id,
+        graph: migrateGraphV1toV2(view.graph, { elementKind: (key) => kindByKey.get(key) }),
+      },
+      { workflowId: routineId },
     );
     this.realtime.publish(
       tenantId,
-      'routine.updated',
+      'workflow.updated',
       {
-        routineId,
+        workflowId: routineId,
         status: routineRow.status,
         enabled: routineRow.enabled,
-        ...(routineRow.draftVersionId && { draftVersionId: routineRow.draftVersionId }),
-        ...(routineRow.publishedVersionId && { publishedVersionId: routineRow.publishedVersionId }),
       },
-      { routineId },
+      { workflowId: routineId },
     );
     return view;
   }
@@ -522,19 +529,17 @@ export class WorkflowsService {
 
     this.realtime.publish(
       tenantId,
-      'routine.updated',
+      'workflow.updated',
       {
-        routineId,
+        workflowId: routineId,
         status: routineRow.status,
         enabled: routineRow.enabled,
-        ...(routineRow.draftVersionId && { draftVersionId: routineRow.draftVersionId }),
-        ...(routineRow.publishedVersionId && { publishedVersionId: routineRow.publishedVersionId }),
       },
-      { routineId },
+      { workflowId: routineId },
     );
     this.realtime.publish(tenantId, 'tree.changed', {
       folderId: routineRow.folderId,
-      routineId,
+      workflowId: routineId,
     });
     await this.notifyLifecycleChanged(tenantId, routineId);
     return toVersionDto(publishedVersion);
@@ -760,7 +765,7 @@ export class WorkflowsService {
 
     this.realtime.publish(tenantId, 'tree.changed', {
       folderId: result.routine.folderId,
-      routineId: result.routine.id,
+      workflowId: result.routine.id,
     });
     return result;
   }
@@ -799,19 +804,17 @@ export class WorkflowsService {
 
     this.realtime.publish(
       tenantId,
-      'routine.updated',
+      'workflow.updated',
       {
-        routineId: updated.id,
+        workflowId: updated.id,
         status: updated.status,
         enabled: updated.enabled,
-        ...(updated.draftVersionId && { draftVersionId: updated.draftVersionId }),
-        ...(updated.publishedVersionId && { publishedVersionId: updated.publishedVersionId }),
       },
-      { routineId: updated.id },
+      { workflowId: updated.id },
     );
     this.realtime.publish(tenantId, 'tree.changed', {
       folderId: updated.folderId,
-      routineId: updated.id,
+      workflowId: updated.id,
     });
     await this.notifyLifecycleChanged(tenantId, updated.id);
     return toRoutineDto(updated);

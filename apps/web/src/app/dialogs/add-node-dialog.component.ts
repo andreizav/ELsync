@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
-import type { ElementKind } from '@elsync/shared';
+import { elementKindFromNodeKind, type NodeKind } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { FolderBrowserComponent } from '../features/agent-job/folder-browser.component';
@@ -11,8 +11,8 @@ import { VoiceButtonComponent } from '../shared/voice-button/voice-button.compon
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
 import { apiErrorMessage } from '../core/api-error';
 
-export interface AddElementDialogData {
-  kind?: ElementKind;
+export interface AddNodeDialogData {
+  kind?: NodeKind;
   promptText?: string;
 }
 
@@ -24,20 +24,20 @@ interface PickedFolder {
   checkUrl: string | null;
 }
 
-/** Переключатели диалога по виду элемента (§14.4): «реактивный триггер», «сохранять тип входа». */
-const TOGGLES: Record<ElementKind, readonly string[]> = {
-  SOURCE: ['reactiveTrigger'],
-  MANIPULATOR: [],
-  RECEIVER: ['preserveIncomingKind'],
+/** Переключатели диалога по виду узла (§14.4): «реактивный триггер», «сохранять тип входа». */
+const TOGGLES: Record<NodeKind, readonly string[]> = {
+  TRIGGER: ['reactiveTrigger'],
+  ACTION: [],
+  DESTINATION: ['preserveIncomingKind'],
 };
 
 /**
- * «+ Добавить элемент» (§14.4): вид → переключатели → промпт с 🎙 → модель. Для Источника —
+ * «+ Добавить узел» (§14.4): вид → переключатели → промпт с 🎙 → модель. Для Триггера —
  * вкладка «Папка» (сервер через браузер ФС или Google Drive) с путём и ссылкой проверки; вкладка
- * «Агент» — свободный промпт. Дальше — задача `CREATE_ELEMENT` (worktree → карточки → публикация).
+ * «Агент» — свободный промпт. Дальше — задача создания узла (worktree → карточки → публикация).
  */
 @Component({
-  selector: 'els-add-element-dialog',
+  selector: 'els-add-node-dialog',
   imports: [
     FormsModule,
     MatButtonModule,
@@ -50,23 +50,21 @@ const TOGGLES: Record<ElementKind, readonly string[]> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h1 mat-dialog-title class="!text-base !font-semibold !text-[var(--el-text)]">
-      {{ 'DIALOGS.ADD_ELEMENT_TITLE' | translate }}
+      {{ 'DIALOGS.ADD_NODE_TITLE' | translate }}
     </h1>
     <mat-dialog-content class="flex min-w-96 flex-col gap-3 !pt-1 text-xs">
       <label class="flex flex-col gap-1">
-        <span class="text-[var(--el-text-muted)]">{{
-          'DIALOGS.ADD_ELEMENT_KIND' | translate
-        }}</span>
+        <span class="text-[var(--el-text-muted)]">{{ 'DIALOGS.ADD_NODE_KIND' | translate }}</span>
         <select
           name="kind"
-          data-testid="element-kind"
+          data-testid="node-kind"
           class="els-input"
           [ngModel]="kind()"
           (ngModelChange)="setKind($event)"
         >
-          <option value="SOURCE">{{ 'ELEMENT_KIND.SOURCE' | translate }}</option>
-          <option value="MANIPULATOR">{{ 'ELEMENT_KIND.MANIPULATOR' | translate }}</option>
-          <option value="RECEIVER">{{ 'ELEMENT_KIND.RECEIVER' | translate }}</option>
+          <option value="TRIGGER">{{ 'NODE_KIND.TRIGGER' | translate }}</option>
+          <option value="ACTION">{{ 'NODE_KIND.ACTION' | translate }}</option>
+          <option value="DESTINATION">{{ 'NODE_KIND.DESTINATION' | translate }}</option>
         </select>
       </label>
 
@@ -77,29 +75,29 @@ const TOGGLES: Record<ElementKind, readonly string[]> = {
             [checked]="toggleValues()[toggle] === true"
             (change)="flip(toggle)"
           />
-          {{ 'ADD_ELEMENT.TOGGLE.' + toggle | translate }}
+          {{ 'ADD_NODE.TOGGLE.' + toggle | translate }}
         </label>
       }
 
-      @if (kind() === 'SOURCE') {
+      @if (kind() === 'TRIGGER') {
         <div class="flex gap-1" role="tablist">
           @for (item of tabs; track item) {
             <button
               type="button"
               role="tab"
               class="rounded px-2 py-0.5"
-              [attr.data-testid]="'element-tab-' + item"
+              [attr.data-testid]="'node-tab-' + item"
               [class.bg-[var(--el-accent)]]="tab() === item"
               [attr.aria-selected]="tab() === item"
               (click)="tab.set(item)"
             >
-              {{ 'ADD_ELEMENT.TAB_' + item.toUpperCase() | translate }}
+              {{ 'ADD_NODE.TAB_' + item.toUpperCase() | translate }}
             </button>
           }
         </div>
       }
 
-      @if (kind() === 'SOURCE' && tab() === 'folder') {
+      @if (kind() === 'TRIGGER' && tab() === 'folder') {
         @if (folder(); as picked) {
           <div
             class="rounded-[var(--el-radius)] border border-[var(--el-success)] p-2"
@@ -113,11 +111,11 @@ const TOGGLES: Record<ElementKind, readonly string[]> = {
                 target="_blank"
                 rel="noopener"
               >
-                {{ 'ADD_ELEMENT.CHECK_LINK' | translate }}
+                {{ 'ADD_NODE.CHECK_LINK' | translate }}
               </a>
             }
             <button type="button" class="ml-2 underline" (click)="folder.set(null)">
-              {{ 'ADD_ELEMENT.CHANGE' | translate }}
+              {{ 'ADD_NODE.CHANGE' | translate }}
             </button>
           </div>
         } @else {
@@ -163,15 +161,13 @@ const TOGGLES: Record<ElementKind, readonly string[]> = {
       }
 
       <label class="flex flex-col gap-1">
-        <span class="text-[var(--el-text-muted)]">{{
-          'DIALOGS.ADD_ELEMENT_PROMPT' | translate
-        }}</span>
+        <span class="text-[var(--el-text-muted)]">{{ 'DIALOGS.ADD_NODE_PROMPT' | translate }}</span>
         <div class="flex items-start gap-2">
           <textarea
             #promptArea
             name="prompt"
             rows="4"
-            data-testid="element-prompt"
+            data-testid="node-prompt"
             class="els-input min-w-0 flex-1"
             [(ngModel)]="promptText"
             (ngModelChange)="promptQuery.set($event)"
@@ -205,7 +201,7 @@ const TOGGLES: Record<ElementKind, readonly string[]> = {
       <button
         mat-flat-button
         type="button"
-        data-testid="element-create"
+        data-testid="node-create"
         [disabled]="!canSubmit()"
         (click)="submit()"
       >
@@ -214,14 +210,14 @@ const TOGGLES: Record<ElementKind, readonly string[]> = {
     </mat-dialog-actions>
   `,
 })
-export class AddElementDialogComponent {
-  readonly dialogRef = inject(MatDialogRef<AddElementDialogComponent>);
-  readonly data = inject<AddElementDialogData | null>(MAT_DIALOG_DATA, { optional: true });
+export class AddNodeDialogComponent {
+  readonly dialogRef = inject(MatDialogRef<AddNodeDialogComponent>);
+  readonly data = inject<AddNodeDialogData | null>(MAT_DIALOG_DATA, { optional: true });
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
 
   readonly tabs = ['folder', 'agent'] as const;
-  readonly kind = signal<ElementKind>(this.data?.kind ?? 'MANIPULATOR');
+  readonly kind = signal<NodeKind>(this.data?.kind ?? 'ACTION');
   readonly tab = signal<'folder' | 'agent'>(this.data?.promptText ? 'agent' : 'folder');
   readonly toggles = signal<readonly string[]>(TOGGLES[this.kind()]);
   readonly toggleValues = signal<Record<string, boolean>>({});
@@ -235,7 +231,7 @@ export class AddElementDialogComponent {
   driveFolderId = '';
   modelId = '';
 
-  setKind(kind: ElementKind): void {
+  setKind(kind: NodeKind): void {
     this.kind.set(kind);
     this.toggles.set(TOGGLES[kind]);
     this.toggleValues.set({});
@@ -273,7 +269,7 @@ export class AddElementDialogComponent {
 
   canSubmit(): boolean {
     if (this.submitting() || !this.promptText.trim()) return false;
-    return !(this.kind() === 'SOURCE' && this.tab() === 'folder' && !this.folder());
+    return !(this.kind() === 'TRIGGER' && this.tab() === 'folder' && !this.folder());
   }
 
   async submit(): Promise<void> {
@@ -281,14 +277,14 @@ export class AddElementDialogComponent {
     this.submitting.set(true);
     this.errorText.set('');
     try {
-      const picked = this.kind() === 'SOURCE' && this.tab() === 'folder' ? this.folder() : null;
+      const picked = this.kind() === 'TRIGGER' && this.tab() === 'folder' ? this.folder() : null;
       // Выбранная папка — часть задачи агента (в AgentPrompt нет отдельного поля под неё).
-      const folderLine = picked ? `\n\nПапка источника: ${picked.provider}:${picked.id}` : '';
+      const folderLine = picked ? `\n\nПапка триггера: ${picked.provider}:${picked.id}` : '';
       const modelId = this.modelId.trim();
       const toggles = this.toggleValues();
       const job = await this.api.createAgentJob({
         kind: 'CREATE_ELEMENT',
-        elementKind: this.kind(),
+        elementKind: elementKindFromNodeKind(this.kind()),
         text: `${this.promptText.trim()}${folderLine}`,
         inputMode: this.inputMode,
         model: { agent: 'claude_cli', ...(modelId && { modelId }) },

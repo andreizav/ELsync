@@ -27,10 +27,10 @@ const outDir = join(repoRoot, 'reports', 'ui', ticket);
 
 /** Фиксированное «сейчас» = MOCK_NOW из testing/mock-fixtures.ts. */
 const FIXED_NOW = '2026-12-01T09:30:00.000Z';
-/** ROUTINE_ID из testing/fixtures.ts (сценарий «Ч/б фото»). */
-const ROUTINE_ID = '0b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
+/** WORKFLOW_ID из testing/fixtures.ts (сценарий «Ч/б фото»). */
+const WORKFLOW_ID = '0b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
 const ROUTES = [
-  ['workflow', `/routines/${ROUTINE_ID}`],
+  ['workflow', `/workflows/${WORKFLOW_ID}`],
   ['chat', '/chat'],
   ['alerts', '/alerts'],
   ['devices', '/devices'],

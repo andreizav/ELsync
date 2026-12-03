@@ -11,7 +11,7 @@ import { VoiceButtonComponent } from '../shared/voice-button/voice-button.compon
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
 import { apiErrorMessage } from '../core/api-error';
 
-export interface CreateRoutineDialogData {
+export interface CreateWorkflowDialogData {
   folderId?: string;
   promptText?: string;
   title?: string;
@@ -25,12 +25,12 @@ function cliKind(agent: CliAgentView): CliAgentKind {
 }
 
 /**
- * Мастер «+ Создать рутину», Этап 1 (§14.3): папка → название (опционально) и промпт с 🎙 →
+ * Мастер «+ Создать сценарий», Этап 1 (§14.3): папка → название (опционально) и промпт с 🎙 →
  * агент/модель → режим выполнения → «Собрать» (`POST /agent-jobs`, `CREATE_ROUTINE`).
- * Экран сборки и Этап 2 (DEMO) — в рабочей области рутины. «Пустая рутина» — ручной режим.
+ * Экран сборки и Этап 2 (DEMO) — в рабочей области сценария. «Пустой сценарий» — ручной режим.
  */
 @Component({
-  selector: 'els-create-routine-dialog',
+  selector: 'els-create-workflow-dialog',
   imports: [
     FormsModule,
     MatButtonModule,
@@ -152,8 +152,8 @@ function cliKind(agent: CliAgentView): CliAgentKind {
             </label>
           </fieldset>
           <label class="flex items-center gap-2 text-[var(--el-text-muted)]">
-            <input type="checkbox" name="empty" [(ngModel)]="emptyRoutine" />
-            {{ 'WIZARD.EMPTY_ROUTINE' | translate }}
+            <input type="checkbox" name="empty" [(ngModel)]="emptyWorkflow" />
+            {{ 'WIZARD.EMPTY_WORKFLOW' | translate }}
           </label>
         }
         @if (errorText(); as message) {
@@ -184,16 +184,16 @@ function cliKind(agent: CliAgentView): CliAgentKind {
             data-testid="wizard-build"
             [disabled]="!canSubmit()"
           >
-            {{ (emptyRoutine ? 'DIALOGS.CREATE' : 'WIZARD.BUILD') | translate }}
+            {{ (emptyWorkflow ? 'DIALOGS.CREATE' : 'WIZARD.BUILD') | translate }}
           </button>
         }
       </mat-dialog-actions>
     </form>
   `,
 })
-export class CreateRoutineDialogComponent {
-  readonly dialogRef = inject(MatDialogRef<CreateRoutineDialogComponent>);
-  readonly data = inject<CreateRoutineDialogData | null>(MAT_DIALOG_DATA, { optional: true });
+export class CreateWorkflowDialogComponent {
+  readonly dialogRef = inject(MatDialogRef<CreateWorkflowDialogComponent>);
+  readonly data = inject<CreateWorkflowDialogData | null>(MAT_DIALOG_DATA, { optional: true });
   private readonly api = inject(ApiService);
   private readonly store = inject(ShellStoreService);
   private readonly router = inject(Router);
@@ -209,7 +209,7 @@ export class CreateRoutineDialogComponent {
   executionMode: ExecutionMode = this.data?.executionMode ?? 'auto';
   agent: CliAgentKind = 'claude_cli';
   modelId = '';
-  emptyRoutine = false;
+  emptyWorkflow = false;
   readonly submitting = signal(false);
   readonly errorText = signal('');
   private readonly cliAgents = signal<CliAgentView[]>([]);
@@ -245,7 +245,7 @@ export class CreateRoutineDialogComponent {
 
   canSubmit(): boolean {
     if (this.submitting() || !this.folderId) return false;
-    return this.emptyRoutine ? this.name.trim().length > 0 : this.promptText.trim().length > 0;
+    return this.emptyWorkflow ? this.name.trim().length > 0 : this.promptText.trim().length > 0;
   }
 
   onVoice(value: string): void {
@@ -276,10 +276,10 @@ export class CreateRoutineDialogComponent {
     this.submitting.set(true);
     this.errorText.set('');
     try {
-      const routineId = this.emptyRoutine ? await this.createEmpty() : await this.startBuild();
+      const workflowId = this.emptyWorkflow ? await this.createEmpty() : await this.startBuild();
       await this.store.refreshTree();
-      this.dialogRef.close(routineId);
-      await this.router.navigate(['/routines', routineId]);
+      this.dialogRef.close(workflowId);
+      await this.router.navigate(['/workflows', workflowId]);
     } catch (error) {
       this.errorText.set(apiErrorMessage(error));
     } finally {
@@ -288,17 +288,17 @@ export class CreateRoutineDialogComponent {
   }
 
   private async createEmpty(): Promise<string> {
-    const detail = await this.api.createRoutine({
+    const detail = await this.api.createWorkflow({
       folderId: this.folderId,
       name: this.name.trim(),
       executionMode: this.executionMode,
       concurrency: 1,
       priority: 0,
     });
-    return detail.routine.id;
+    return detail.workflow.id;
   }
 
-  /** Агент создаёт DRAFT-рутину и worktree; название и режим задаются сразу, если указаны. */
+  /** Агент создаёт DRAFT-сценарий и worktree; название и режим задаются сразу, если указаны. */
   private async startBuild(): Promise<string> {
     const modelId = this.modelId.trim();
     const job = await this.api.createAgentJob({
@@ -308,15 +308,15 @@ export class CreateRoutineDialogComponent {
       folderId: this.folderId,
       model: { agent: this.agent, ...(modelId && { modelId }) },
     });
-    const routineId = job.prompt.routineId;
-    if (!routineId) throw new Error('сервер не вернул сценарий задачи');
+    const workflowId = job.prompt.routineId;
+    if (!workflowId) throw new Error('сервер не вернул сценарий задачи');
     const name = this.name.trim();
     if (name || this.executionMode !== 'auto') {
-      await this.api.updateRoutine(routineId, {
+      await this.api.updateWorkflow(workflowId, {
         ...(name && { name }),
         executionMode: this.executionMode,
       });
     }
-    return routineId;
+    return workflowId;
   }
 }

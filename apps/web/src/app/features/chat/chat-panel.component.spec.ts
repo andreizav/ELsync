@@ -64,7 +64,7 @@ const draftReply: ChatMessage = {
 };
 
 describe('ChatPanelComponent (§14.8)', () => {
-  const dialogs = { openCreateRoutine: vi.fn(), openAddElement: vi.fn() };
+  const dialogs = { openCreateWorkflow: vi.fn(), openAddNode: vi.fn() };
 
   async function render(
     withThread: boolean,
@@ -74,8 +74,8 @@ describe('ChatPanelComponent (§14.8)', () => {
       optionCount: 2,
     },
   ) {
-    dialogs.openCreateRoutine.mockReset();
-    dialogs.openAddElement.mockReset();
+    dialogs.openCreateWorkflow.mockReset();
+    dialogs.openAddNode.mockReset();
     await TestBed.configureTestingModule({
       imports: [ChatPanelComponent],
       providers: [
@@ -172,24 +172,24 @@ describe('ChatPanelComponent (§14.8)', () => {
       await fixture.whenStable();
       expect(root.querySelector('[data-testid="draft-prompt-card"]')).not.toBeNull();
     });
-    const testRoutine = root.querySelector<HTMLButtonElement>(
-      '[data-testid="draft-prompt-test-routine"]',
+    const testWorkflow = root.querySelector<HTMLButtonElement>(
+      '[data-testid="draft-prompt-test-workflow"]',
     );
-    const createElement = root.querySelector<HTMLButtonElement>(
-      '[data-testid="draft-prompt-create-element"]',
+    const createNode = root.querySelector<HTMLButtonElement>(
+      '[data-testid="draft-prompt-create-node"]',
     );
-    expect(testRoutine?.textContent).toContain('Протестировать в создании сценария');
-    expect(createElement?.textContent).toContain('Создать узел по промпту');
+    expect(testWorkflow?.textContent).toContain('Протестировать в создании сценария');
+    expect(createNode?.textContent).toContain('Создать узел по промпту');
 
-    testRoutine?.click();
-    expect(dialogs.openCreateRoutine).toHaveBeenCalledWith({
+    testWorkflow?.click();
+    expect(dialogs.openCreateWorkflow).toHaveBeenCalledWith({
       title: 'Ч/б копии фото',
       promptText: 'Возьми фото из папки Drive и сохрани ч/б копии',
       folderId: FOLDER_ID,
       executionMode: 'auto',
     });
-    createElement?.click();
-    expect(dialogs.openAddElement).toHaveBeenCalledWith(
+    createNode?.click();
+    expect(dialogs.openAddNode).toHaveBeenCalledWith(
       expect.objectContaining({ promptText: 'Возьми фото из папки Drive и сохрани ч/б копии' }),
     );
   });

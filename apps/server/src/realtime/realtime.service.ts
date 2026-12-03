@@ -1,24 +1,20 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
   REALTIME_EVENT_ROOMS,
-  REALTIME_V3_EVENT_ROOMS,
   parseRealtimeEnvelope,
-  parseRealtimeEnvelopeV3,
-  realtimeEventToV3,
   type HealthResponse,
   type RealtimeEnvelope,
   type RealtimeEventType,
   type RealtimeEvents,
   type RealtimeRoomKind,
-  type RealtimeRoomKindV3,
 } from '@elsync/shared';
 import type { Namespace } from 'socket.io';
 import { LOCAL_TENANT_ID } from '../database/seed-database.js';
 import { HealthService } from '../app/health.service.js';
 
 export interface RealtimeRoomContext {
-  /** Комнаты `routine:<id>` (V2) и `workflow:<id>` (V3, V3-06). */
-  routineId?: string;
+  /** Комната `workflow:<id>` (V3-07). */
+  workflowId?: string;
   runId?: string;
   jobId?: string;
   chatId?: string;
@@ -68,45 +64,7 @@ export class RealtimeService implements OnModuleDestroy {
     if (!ns) return envelope;
 
     this.emitTo(ns, this.resolveRooms(tenantId, type, context), type, envelope);
-    this.publishV3Mirror(ns, tenantId, type, data, context);
     return envelope;
-  }
-
-  /**
-   * V3-06: дубль `routine.*`/`run.*` как `workflow.*` в комнаты V3 (`workflow:<id>`, `run:<id>`)
-   * до перехода web в V3-07. Сбой построения дубля не ломает V2-доставку.
-   */
-  private publishV3Mirror<K extends RealtimeEventType>(
-    ns: Namespace,
-    tenantId: string,
-    type: K,
-    data: RealtimeEvents[K],
-    context: RealtimeRoomContext,
-  ): void {
-    try {
-      const mirror = realtimeEventToV3(type, data);
-      if (!mirror) return;
-      const envelope = parseRealtimeEnvelopeV3({
-        type: mirror.type,
-        ts: new Date().toISOString(),
-        tenantId,
-        data: mirror.data,
-      });
-      const kinds: readonly RealtimeRoomKindV3[] = REALTIME_V3_EVENT_ROOMS[mirror.type];
-      const rooms: string[] = [];
-      for (const kind of kinds) {
-        if (kind === 'tenant') rooms.push(`tenant:${tenantId}`);
-        if (kind === 'workflow' && context.routineId) rooms.push(`workflow:${context.routineId}`);
-        if (kind === 'run' && context.runId) rooms.push(`run:${context.runId}`);
-        if (kind === 'job' && context.jobId) rooms.push(`job:${context.jobId}`);
-        if (kind === 'chat' && context.chatId) rooms.push(`chat:${context.chatId}`);
-      }
-      this.emitTo(ns, rooms, mirror.type, envelope);
-    } catch (error) {
-      this.logger.warn(
-        `V3-дубль события ${type} не построен: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
   }
 
   private emitTo(ns: Namespace, rooms: readonly string[], type: string, envelope: unknown): void {
@@ -128,7 +86,7 @@ export class RealtimeService implements OnModuleDestroy {
     const rooms: string[] = [];
     for (const kind of kinds) {
       if (kind === 'tenant') rooms.push(`tenant:${tenantId}`);
-      if (kind === 'routine' && context.routineId) rooms.push(`routine:${context.routineId}`);
+      if (kind === 'workflow' && context.workflowId) rooms.push(`workflow:${context.workflowId}`);
       if (kind === 'run' && context.runId) rooms.push(`run:${context.runId}`);
       if (kind === 'job' && context.jobId) rooms.push(`job:${context.jobId}`);
       if (kind === 'chat' && context.chatId) rooms.push(`chat:${context.chatId}`);

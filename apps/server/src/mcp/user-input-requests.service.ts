@@ -441,7 +441,7 @@ export class UserInputRequestsService {
         tenantId,
         'agent.job.status',
         { jobId, status: 'RUNNING' },
-        { jobId, ...(routineId && { routineId }) },
+        { jobId, ...(routineId && { workflowId: routineId }) },
       );
     }
   }

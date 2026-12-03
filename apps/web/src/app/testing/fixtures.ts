@@ -1,15 +1,22 @@
 import {
   ElementCatalogItemSchema,
   FolderTreeNodeSchema,
+  migrateGraphV1toV2,
+  nodeCatalogItemFromElement,
   RoutineDetailSchema,
+  workflowDetailFromRoutine,
   type ElementCatalogItem,
   type FolderTreeNode,
+  type NodeCatalogItem,
   type RoutineDetail,
   type RoutineGraph,
+  type WorkflowDetail,
+  type WorkflowGraph,
 } from '@elsync/shared';
 
 /** Граф Сценария 1 (§16 T10): Drive → ч/б → Drive; манипулятор — DEMO (правка в worktree). */
 export const ROUTINE_ID = '0b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
+export const WORKFLOW_ID = ROUTINE_ID;
 export const FOLDER_ID = '00000000-0000-4000-8000-000000000003';
 export const NODE_SOURCE = '01937a5e-0001-7000-8000-000000000001';
 export const NODE_BW = '01937a5e-0002-7000-8000-000000000002';
@@ -51,6 +58,8 @@ export const SCENARIO_GRAPH: RoutineGraph = {
   triggers: [],
 };
 
+export const WORKFLOW_GRAPH: WorkflowGraph = migrateGraphV1toV2(SCENARIO_GRAPH);
+
 export const ROUTINE_DETAIL: RoutineDetail = RoutineDetailSchema.parse({
   routine: {
     id: ROUTINE_ID,
@@ -77,37 +86,54 @@ export const ROUTINE_DETAIL: RoutineDetail = RoutineDetailSchema.parse({
   publishedVersion: null,
 });
 
+export const WORKFLOW_DETAIL: WorkflowDetail = workflowDetailFromRoutine(ROUTINE_DETAIL);
+
+const rootWorkflows = [
+  {
+    id: WORKFLOW_ID,
+    name: 'Ч/б фото',
+    slug: 'bw-photos',
+    status: 'DEMO',
+    enabled: true,
+    lastRun: null,
+  },
+  {
+    id: '0c0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b',
+    name: 'Архив',
+    slug: 'archive',
+    status: 'PUBLISHED',
+    enabled: true,
+    lastRun: null,
+  },
+];
+
+const childWorkflows = [
+  {
+    id: '0e0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b',
+    name: 'Черновик OCR',
+    slug: 'ocr-draft',
+    status: 'DRAFT',
+    enabled: true,
+    lastRun: null,
+  },
+];
+
 export const FOLDER_TREE: FolderTreeNode[] = [
   FolderTreeNodeSchema.parse({
     id: FOLDER_ID,
     parentId: null,
     name: 'Фото',
     sortOrder: 0,
-    routines: [
-      { id: ROUTINE_ID, name: 'Ч/б фото', slug: 'bw-photos', status: 'DEMO', lastRun: null },
-      {
-        id: '0c0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b',
-        name: 'Архив',
-        slug: 'archive',
-        status: 'PUBLISHED',
-        lastRun: null,
-      },
-    ],
+    routines: rootWorkflows,
+    workflows: rootWorkflows,
     children: [
       {
         id: '0d0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b',
         parentId: FOLDER_ID,
         name: 'Документы',
         sortOrder: 1,
-        routines: [
-          {
-            id: '0e0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b',
-            name: 'Черновик OCR',
-            slug: 'ocr-draft',
-            status: 'DRAFT',
-            lastRun: null,
-          },
-        ],
+        routines: childWorkflows,
+        workflows: childWorkflows,
         children: [],
       },
     ],
@@ -140,3 +166,5 @@ export const CATALOG: ElementCatalogItem[] = [
   catalogItem('image.grayscale', 'MANIPULATOR', 'Ч/б изображение'),
   catalogItem('gdrive.folder.receiver', 'RECEIVER', 'Папка Google Drive'),
 ];
+
+export const NODE_CATALOG: NodeCatalogItem[] = CATALOG.map(nodeCatalogItemFromElement);

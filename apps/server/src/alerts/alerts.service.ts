@@ -296,20 +296,20 @@ export class AlertsService {
 
     if (shouldFinalize) {
       const progress = await this.executor.computeAndSyncProgress(tenantId, alertRow.workflowRunId);
-      this.realtime.publish(tenantId, 'run.progress', progress, {
-        routineId: alertRow.workflowId,
+      this.realtime.publish(tenantId, 'workflow.run.progress', progress, {
+        workflowId: alertRow.workflowId,
         runId: alertRow.workflowRunId,
       });
       this.realtime.publish(
         tenantId,
-        'run.finished',
+        'workflow.run.finished',
         {
-          runId: alertRow.workflowRunId,
-          routineId: alertRow.workflowId,
+          workflowRunId: alertRow.workflowRunId,
+          workflowId: alertRow.workflowId,
           status: 'PARTIAL',
           target: alertRow.run.target,
         },
-        { routineId: alertRow.workflowId, runId: alertRow.workflowRunId },
+        { workflowId: alertRow.workflowId, runId: alertRow.workflowRunId },
       );
       await this.queue.dispatchRoutine(tenantId, alertRow.workflowId, alertRow.run.previewJobId);
     } else if (shouldDispatch) {

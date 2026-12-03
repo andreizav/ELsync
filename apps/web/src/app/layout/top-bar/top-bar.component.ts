@@ -12,12 +12,12 @@ import {
 } from '@angular/core';
 import { MatMenuModule, type MatMenuTrigger } from '@angular/material/menu';
 import { RouterLink, RouterLinkActive } from '@angular/router';
-import type { ElementCatalogItem } from '@elsync/shared';
+import type { NodeCatalogItem, NodeKind } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { I18nService } from '../../core/i18n.service';
 import type { CoreUiStatus } from '../../core/shell-store.service';
 
-/** Верхняя панель оболочки: статус ядра, экспорт/импорт, дропдауны элементов, навигация и язык (§14.2). */
+/** Верхняя панель оболочки: статус ядра, экспорт/импорт, дропдауны узлов, навигация и язык (§14.2). */
 @Component({
   selector: 'els-top-bar',
   imports: [MatMenuModule, RouterLink, RouterLinkActive, TranslatePipe],
@@ -28,7 +28,7 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
     >
       <div class="flex flex-wrap items-center gap-2">
         <a
-          routerLink="/routines"
+          routerLink="/workflows"
           class="font-semibold tracking-tight text-sm text-[var(--el-text)] no-underline pr-1"
         >
           {{ 'APP.TITLE' | translate }}
@@ -64,7 +64,7 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
           <button
             type="button"
             class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 hover:border-[var(--el-accent)] disabled:opacity-45"
-            [disabled]="!activeRoutineId()"
+            [disabled]="!activeWorkflowId()"
             (click)="exportCurrent.emit()"
           >
             {{ 'TOPBAR.EXPORT' | translate }}
@@ -72,7 +72,7 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
           <button
             type="button"
             class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 hover:border-[var(--el-accent)]"
-            (click)="importRoutine.emit()"
+            (click)="importWorkflow.emit()"
           >
             {{ 'TOPBAR.IMPORT' | translate }}
           </button>
@@ -80,32 +80,32 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
 
         <div class="flex items-center gap-1 border-l border-[var(--el-border)] pl-2">
           <button
-            #sourcesTrigger="matMenuTrigger"
+            #triggersTrigger="matMenuTrigger"
             type="button"
-            [matMenuTriggerFor]="sourcesMenu"
-            (menuOpened)="resetSearch('SOURCE')"
+            [matMenuTriggerFor]="triggersMenu"
+            (menuOpened)="resetSearch('TRIGGER')"
             class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 hover:border-[var(--el-accent)]"
           >
-            {{ 'TOPBAR.SOURCES' | translate }} ▾
+            {{ 'TOPBAR.TRIGGERS' | translate }} ▾
           </button>
-          <mat-menu #sourcesMenu="matMenu">
+          <mat-menu #triggersMenu="matMenu">
             <div class="px-2 pb-1.5 pt-1" (click)="$event.stopPropagation()">
-              <label for="search-sources" class="visually-hidden">
-                {{ 'TOPBAR.SEARCH_ELEMENTS' | translate }}
+              <label for="search-triggers" class="visually-hidden">
+                {{ 'TOPBAR.SEARCH_NODES' | translate }}
               </label>
               <input
-                #sourcesSearchInput
-                id="search-sources"
+                #triggersSearchInput
+                id="search-triggers"
                 type="search"
-                [value]="sourceSearch()"
-                (input)="sourceSearch.set(readInput($event))"
+                [value]="triggerSearch()"
+                (input)="triggerSearch.set(readInput($event))"
                 (keydown)="$event.stopPropagation()"
-                [placeholder]="'TOPBAR.SEARCH_ELEMENTS' | translate"
+                [placeholder]="'TOPBAR.SEARCH_NODES' | translate"
                 class="w-56 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 text-xs text-[var(--el-text)]"
               />
             </div>
-            @for (item of filteredSources(); track item.manifest.key) {
-              <button mat-menu-item type="button" (click)="selectElement.emit(item)">
+            @for (item of filteredTriggers(); track item.manifest.key) {
+              <button mat-menu-item type="button" (click)="selectNode.emit(item)">
                 <span class="flex items-center justify-between gap-2 text-xs">
                   <span>{{ i18n.localizedText(item.manifest.name, item.manifest.key) }}</span>
                   <span class="rounded border border-[var(--el-border)] px-1 text-[10px]">
@@ -115,36 +115,36 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
               </button>
             } @empty {
               <div class="px-3 py-2 text-xs text-[var(--el-text-muted)]">
-                {{ 'TOPBAR.NO_ELEMENTS' | translate }}
+                {{ 'TOPBAR.NO_NODES' | translate }}
               </div>
             }
           </mat-menu>
 
           <button
             type="button"
-            [matMenuTriggerFor]="manipulatorsMenu"
-            (menuOpened)="resetSearch('MANIPULATOR')"
+            [matMenuTriggerFor]="actionsMenu"
+            (menuOpened)="resetSearch('ACTION')"
             class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 hover:border-[var(--el-accent)]"
           >
-            {{ 'TOPBAR.MANIPULATORS' | translate }} ▾
+            {{ 'TOPBAR.ACTIONS' | translate }} ▾
           </button>
-          <mat-menu #manipulatorsMenu="matMenu">
+          <mat-menu #actionsMenu="matMenu">
             <div class="px-2 pb-1.5 pt-1" (click)="$event.stopPropagation()">
-              <label for="search-manipulators" class="visually-hidden">
-                {{ 'TOPBAR.SEARCH_ELEMENTS' | translate }}
+              <label for="search-actions" class="visually-hidden">
+                {{ 'TOPBAR.SEARCH_NODES' | translate }}
               </label>
               <input
-                id="search-manipulators"
+                id="search-actions"
                 type="search"
-                [value]="manipulatorSearch()"
-                (input)="manipulatorSearch.set(readInput($event))"
+                [value]="actionSearch()"
+                (input)="actionSearch.set(readInput($event))"
                 (keydown)="$event.stopPropagation()"
-                [placeholder]="'TOPBAR.SEARCH_ELEMENTS' | translate"
+                [placeholder]="'TOPBAR.SEARCH_NODES' | translate"
                 class="w-56 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 text-xs text-[var(--el-text)]"
               />
             </div>
-            @for (item of filteredManipulators(); track item.manifest.key) {
-              <button mat-menu-item type="button" (click)="selectElement.emit(item)">
+            @for (item of filteredActions(); track item.manifest.key) {
+              <button mat-menu-item type="button" (click)="selectNode.emit(item)">
                 <span class="flex items-center justify-between gap-2 text-xs">
                   <span>{{ i18n.localizedText(item.manifest.name, item.manifest.key) }}</span>
                   <span class="rounded border border-[var(--el-border)] px-1 text-[10px]">
@@ -154,36 +154,36 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
               </button>
             } @empty {
               <div class="px-3 py-2 text-xs text-[var(--el-text-muted)]">
-                {{ 'TOPBAR.NO_ELEMENTS' | translate }}
+                {{ 'TOPBAR.NO_NODES' | translate }}
               </div>
             }
           </mat-menu>
 
           <button
             type="button"
-            [matMenuTriggerFor]="receiversMenu"
-            (menuOpened)="resetSearch('RECEIVER')"
+            [matMenuTriggerFor]="destinationsMenu"
+            (menuOpened)="resetSearch('DESTINATION')"
             class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 hover:border-[var(--el-accent)]"
           >
-            {{ 'TOPBAR.RECEIVERS' | translate }} ▾
+            {{ 'TOPBAR.DESTINATIONS' | translate }} ▾
           </button>
-          <mat-menu #receiversMenu="matMenu">
+          <mat-menu #destinationsMenu="matMenu">
             <div class="px-2 pb-1.5 pt-1" (click)="$event.stopPropagation()">
-              <label for="search-receivers" class="visually-hidden">
-                {{ 'TOPBAR.SEARCH_ELEMENTS' | translate }}
+              <label for="search-destinations" class="visually-hidden">
+                {{ 'TOPBAR.SEARCH_NODES' | translate }}
               </label>
               <input
-                id="search-receivers"
+                id="search-destinations"
                 type="search"
-                [value]="receiverSearch()"
-                (input)="receiverSearch.set(readInput($event))"
+                [value]="destinationSearch()"
+                (input)="destinationSearch.set(readInput($event))"
                 (keydown)="$event.stopPropagation()"
-                [placeholder]="'TOPBAR.SEARCH_ELEMENTS' | translate"
+                [placeholder]="'TOPBAR.SEARCH_NODES' | translate"
                 class="w-56 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 text-xs text-[var(--el-text)]"
               />
             </div>
-            @for (item of filteredReceivers(); track item.manifest.key) {
-              <button mat-menu-item type="button" (click)="selectElement.emit(item)">
+            @for (item of filteredDestinations(); track item.manifest.key) {
+              <button mat-menu-item type="button" (click)="selectNode.emit(item)">
                 <span class="flex items-center justify-between gap-2 text-xs">
                   <span>{{ i18n.localizedText(item.manifest.name, item.manifest.key) }}</span>
                   <span class="rounded border border-[var(--el-border)] px-1 text-[10px]">
@@ -193,7 +193,7 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
               </button>
             } @empty {
               <div class="px-3 py-2 text-xs text-[var(--el-text-muted)]">
-                {{ 'TOPBAR.NO_ELEMENTS' | translate }}
+                {{ 'TOPBAR.NO_NODES' | translate }}
               </div>
             }
           </mat-menu>
@@ -203,7 +203,7 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
       <div class="flex flex-wrap items-center gap-2">
         <nav [attr.aria-label]="'NAV.MAIN_LABEL' | translate" class="flex items-center gap-1">
           <a
-            routerLink="/routines"
+            routerLink="/workflows"
             routerLinkActive="border-[var(--el-accent)] text-[var(--el-text)] bg-[rgba(47,129,247,0.14)]"
             class="rounded-[var(--el-radius)] border border-transparent px-2.5 py-1 text-xs text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
           >
@@ -291,9 +291,9 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
         <button
           type="button"
           class="rounded-[var(--el-radius)] border border-[var(--el-accent)] bg-[rgba(47,129,247,0.14)] px-2.5 py-1 text-xs font-medium text-[var(--el-text)] hover:bg-[rgba(47,129,247,0.25)]"
-          (click)="addElement.emit()"
+          (click)="addNode.emit()"
         >
-          {{ 'TOPBAR.ADD_ELEMENT' | translate }}
+          {{ 'TOPBAR.ADD_NODE' | translate }}
         </button>
       </div>
     </header>
@@ -306,35 +306,35 @@ export class TopBarComponent {
   readonly devMode = isDevMode();
 
   readonly coreStatus = input.required<CoreUiStatus>();
-  readonly activeRoutineId = input<string | null>(null);
+  readonly activeWorkflowId = input<string | null>(null);
   /** V3-05: активный tenant (`owner`); null — ещё неизвестен (нет связи с ядром). */
   readonly tenantId = input<string | null>(null);
-  readonly sources = input<ElementCatalogItem[]>([]);
-  readonly manipulators = input<ElementCatalogItem[]>([]);
-  readonly receivers = input<ElementCatalogItem[]>([]);
+  readonly triggers = input<NodeCatalogItem[]>([]);
+  readonly actions = input<NodeCatalogItem[]>([]);
+  readonly destinations = input<NodeCatalogItem[]>([]);
   readonly openAlertsCount = input(0);
   readonly chatDrawerOpen = input(false);
 
   readonly exportCurrent = output();
-  readonly importRoutine = output();
-  readonly selectElement = output<ElementCatalogItem>();
-  readonly addElement = output();
+  readonly importWorkflow = output();
+  readonly selectNode = output<NodeCatalogItem>();
+  readonly addNode = output();
   readonly toggleChatDrawer = output();
 
-  readonly sourceSearch = signal('');
-  readonly manipulatorSearch = signal('');
-  readonly receiverSearch = signal('');
+  readonly triggerSearch = signal('');
+  readonly actionSearch = signal('');
+  readonly destinationSearch = signal('');
 
-  private readonly sourcesTrigger = viewChild<MatMenuTrigger>('sourcesTrigger');
-  private readonly sourcesSearchInput =
-    viewChild<ElementRef<HTMLInputElement>>('sourcesSearchInput');
+  private readonly triggersTrigger = viewChild<MatMenuTrigger>('triggersTrigger');
+  private readonly triggersSearchInput =
+    viewChild<ElementRef<HTMLInputElement>>('triggersSearchInput');
 
-  readonly filteredSources = computed(() => this.filterItems(this.sources(), this.sourceSearch()));
-  readonly filteredManipulators = computed(() =>
-    this.filterItems(this.manipulators(), this.manipulatorSearch()),
+  readonly filteredTriggers = computed(() =>
+    this.filterItems(this.triggers(), this.triggerSearch()),
   );
-  readonly filteredReceivers = computed(() =>
-    this.filterItems(this.receivers(), this.receiverSearch()),
+  readonly filteredActions = computed(() => this.filterItems(this.actions(), this.actionSearch()));
+  readonly filteredDestinations = computed(() =>
+    this.filterItems(this.destinations(), this.destinationSearch()),
   );
 
   coreStatusKey(): string {
@@ -362,16 +362,16 @@ export class TopBarComponent {
     }
   }
 
-  resetSearch(kind: 'SOURCE' | 'MANIPULATOR' | 'RECEIVER'): void {
-    if (kind === 'SOURCE') this.sourceSearch.set('');
-    if (kind === 'MANIPULATOR') this.manipulatorSearch.set('');
-    if (kind === 'RECEIVER') this.receiverSearch.set('');
+  resetSearch(kind: NodeKind): void {
+    if (kind === 'TRIGGER') this.triggerSearch.set('');
+    if (kind === 'ACTION') this.actionSearch.set('');
+    if (kind === 'DESTINATION') this.destinationSearch.set('');
   }
 
-  focusElementSearch(): void {
-    this.sourcesTrigger()?.openMenu();
+  focusNodeSearch(): void {
+    this.triggersTrigger()?.openMenu();
     setTimeout(() => {
-      this.sourcesSearchInput()?.nativeElement.focus();
+      this.triggersSearchInput()?.nativeElement.focus();
     }, 0);
   }
 
@@ -383,7 +383,7 @@ export class TopBarComponent {
     void this.i18n.setLang(lang);
   }
 
-  private filterItems(items: ElementCatalogItem[], query: string): ElementCatalogItem[] {
+  private filterItems(items: NodeCatalogItem[], query: string): NodeCatalogItem[] {
     const q = query.trim().toLowerCase();
     if (!q) return items;
     return items.filter((item) => {

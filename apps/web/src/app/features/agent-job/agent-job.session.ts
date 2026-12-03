@@ -178,7 +178,7 @@ export class AgentJobSession {
   async approveNode(nodeId: string): Promise<boolean> {
     const jobId = this.jobId;
     if (!jobId) return false;
-    // Флаг approved живёт в графе: холст обновится событием routine.graph.updated.
+    // Флаг approved живёт в графе: холст обновится событием workflow.graph.updated.
     return this.run(null, async () => {
       await this.api.approveNode(jobId, nodeId);
     });
