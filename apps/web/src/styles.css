@@ -75,7 +75,60 @@
 }
 
 .cdk-overlay-pane .els-model-menu.mat-mdc-menu-panel {
-  max-height: min(68vh, 440px);
+  max-height: min(72vh, 560px);
+  /* MDC ограничивает меню 280px — цена и окно контекста не помещались. */
+  width: min(92vw, 440px);
+  max-width: min(92vw, 440px);
+}
+
+.els-model-menu .mat-mdc-menu-item.els-model-option,
+.els-model-menu .mat-mdc-menu-item.els-model-section {
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+}
+
+.els-model-menu .mat-mdc-menu-item.els-model-section {
+  min-height: 30px;
+  padding-block: 4px;
+}
+
+.els-model-menu .mat-mdc-menu-item .mat-mdc-menu-item-text {
+  width: 100%;
+  white-space: normal;
+}
+
+.els-tier-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--el-border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--el-text-muted);
+}
+
+.els-tier-chip--on {
+  border-color: var(--el-accent);
+  color: var(--el-text);
+}
+
+.els-tier-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.els-tier-badge {
+  flex-shrink: 0;
+  border: 1px solid var(--el-border);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--el-text-muted);
 }
 
 /* Нативные модальные диалоги (fallback / confirmation). */

@@ -6,7 +6,12 @@ import type {
   ProviderModelInfo,
   ProviderType,
 } from '@elsync/shared';
-import { contextWindowFor, isChatCapableModelId } from '@elsync/shared/console-core';
+import {
+  contextWindowFor,
+  isChatCapableModelId,
+  modelProfileFor,
+  type ModelClassProfile,
+} from '@elsync/shared/console-core';
 import { TranslateService } from '@ngx-translate/core';
 import { providerBadge } from '../features/settings/tabs/provider-models';
 import { ApiService } from './api.service';
@@ -27,6 +32,13 @@ export interface ChatTargetOption {
   group?: ChatTargetGroup;
   /** Окно контекста в токенах: от провайдера или оценка по семейству модели. */
   contextWindow?: number;
+  /** Подраздел меню: конкретный провайдер или CLI-инструмент (`provider:<id>`, `cli:<agent>`). */
+  sourceKey?: string;
+  sourceLabel?: string;
+  /** Класс и относительная цена модели; у пункта «CLI по умолчанию» — нет. */
+  profile?: ModelClassProfile;
+  /** Пункт «модель по умолчанию из настроек CLI». */
+  isDefault?: boolean;
 }
 
 const LOCAL_TYPES: ReadonlySet<ProviderType> = new Set(['LM_STUDIO', 'OLLAMA']);
@@ -116,6 +128,9 @@ export class ConnectedModelsService {
             sourceName: provider.name,
             group: LOCAL_TYPES.has(provider.type) ? 'local' : 'cloud',
             contextWindow: contextWindowFor(model.id, model.contextWindow),
+            sourceKey: `provider:${provider.id}`,
+            sourceLabel: provider.name,
+            profile: modelProfileFor(model.id, { local: LOCAL_TYPES.has(provider.type) }),
           });
         }
       });
@@ -133,6 +148,9 @@ export class ConnectedModelsService {
           sourceName: cli.binPath,
           group: 'cli',
           contextWindow: contextWindowFor(cli.type === 'GEMINI_CLI' ? 'gemini' : 'claude'),
+          sourceKey: `cli:${agent}`,
+          sourceLabel,
+          isDefault: true,
         });
 
         // Реальные модели самого CLI (каталог Claude Code CLI или `agy models`).
@@ -148,6 +166,9 @@ export class ConnectedModelsService {
             sourceName: `${sourceLabel} · ${model.id}`,
             group: 'cli',
             contextWindow: contextWindowFor(model.id, model.contextWindow),
+            sourceKey: `cli:${agent}`,
+            sourceLabel,
+            profile: modelProfileFor(model.id),
           });
         }
 
@@ -173,6 +194,9 @@ export class ConnectedModelsService {
               sourceName: local.name,
               group: 'cli',
               contextWindow: contextWindowFor(model.id, model.contextWindow),
+              sourceKey: `cli:${agent}:local`,
+              sourceLabel: `${sourceLabel} → ${local.name}`,
+              profile: modelProfileFor(model.id, { local: true }),
             });
           }
         }

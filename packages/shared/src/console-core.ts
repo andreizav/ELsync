@@ -77,6 +77,60 @@ export function contextWindowFor(modelId: string, reported?: number | null): num
   return DEFAULT_CONTEXT_WINDOW;
 }
 
+/**
+ * Класс модели для подсказки «когда что выбирать» в пикере: мощная (сложные задачи), рассуждающая
+ * (логика, отладка), сбалансированная (повседневная работа), быстрая (короткие и массовые запросы),
+ * локальная (бесплатно и приватно). Это эвристика по id модели, а не данные провайдера.
+ */
+export type ModelTier = 'flagship' | 'reasoning' | 'balanced' | 'fast' | 'local';
+
+export interface ModelClassProfile {
+  tier: ModelTier;
+  /** Относительная цена: 0 — бесплатно (локально), 1 — дёшево, 2 — средне, 3 — дорого. */
+  cost: 0 | 1 | 2 | 3;
+}
+
+/** Порядок классов в списке: сначала самые сильные. */
+export const MODEL_TIER_ORDER: readonly ModelTier[] = [
+  'flagship',
+  'reasoning',
+  'balanced',
+  'fast',
+  'local',
+];
+
+// Границы токенов (`-`, `_`, `.`, `:`, `/`): иначе `gemini` совпадает с `mini`.
+const B = '(?:^|[-_.:/])';
+const E = '(?=$|[-_.:/])';
+const FAST_MODEL_RE = new RegExp(
+  `${B}(haiku|flash|lite|mini|nano|small|tiny|instant|low|[1-9](\\.\\d)?b)${E}`,
+  'i',
+);
+const REASONING_MODEL_RE = new RegExp(`${B}(o[134]|r1|qwq|reasoner|reasoning|thinking)${E}`, 'i');
+const FLAGSHIP_MODEL_RE = new RegExp(
+  `${B}(opus|fable|pro|ultra|high|max|large|gpt-5|\\d{2,3}b)${E}`,
+  'i',
+);
+
+export function modelProfileFor(
+  modelId: string,
+  opts: { local?: boolean } = {},
+): ModelClassProfile {
+  if (opts.local) return { tier: 'local', cost: 0 };
+  const id = modelId.toLowerCase();
+  if (FAST_MODEL_RE.test(id)) return { tier: 'fast', cost: 1 };
+  if (REASONING_MODEL_RE.test(id)) return { tier: 'reasoning', cost: 3 };
+  if (FLAGSHIP_MODEL_RE.test(id)) return { tier: 'flagship', cost: 3 };
+  return { tier: 'balanced', cost: 2 };
+}
+
+/** «32K», «200K», «1M» — компактная запись окна контекста. */
+export function formatContextWindow(tokens: number): string {
+  if (tokens >= 1_000_000) return `${+(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
+  return String(tokens);
+}
+
 /** Грубая оценка токенов (≈ 4 символа на токен для латиницы, ≈ 2.5 — для кириллицы/CJK). */
 export function estimateTokens(text: string): number {
   if (!text) return 0;

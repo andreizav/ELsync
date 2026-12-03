@@ -4,6 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
 import type { CliAgentView, NodeKind, ProviderModelInfo } from '@elsync/shared';
+import { formatContextWindow, modelProfileFor, type ModelTier } from '@elsync/shared/console-core';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { FolderBrowserComponent } from '../features/agent-job/folder-browser.component';
@@ -201,9 +202,19 @@ const TOGGLES: Record<NodeKind, readonly string[]> = {
             <select name="model" class="els-input" [(ngModel)]="modelId">
               <option value="">{{ 'WIZARD.MODEL_DEFAULT' | translate }}</option>
               @for (m of currentCliModels(); track m.id) {
-                <option [value]="m.id">{{ m.displayName ?? m.id }}</option>
+                <option [value]="m.id">
+                  {{ m.displayName ?? m.id }} · {{ 'CHAT.MODEL_TIER.' + tierOf(m.id) | translate }}
+                  {{ m.contextWindow ? '· ' + ctx(m.contextWindow) : '' }}
+                </option>
               }
             </select>
+            <span
+              class="text-[11px] leading-snug text-[var(--el-text-muted)]"
+              data-testid="wizard-model-purpose"
+              >{{
+                'CHAT.MODEL_PURPOSE.' + (modelId ? tierOf(modelId) : 'default') | translate
+              }}</span
+            >
           } @else {
             <input
               name="model"
@@ -274,6 +285,14 @@ export class AddNodeDialogComponent {
 
   constructor() {
     void this.loadCliAgentsAndModels();
+  }
+
+  tierOf(modelId: string): ModelTier {
+    return modelProfileFor(modelId).tier;
+  }
+
+  ctx(tokens: number): string {
+    return formatContextWindow(tokens);
   }
 
   onAgentChange(next: 'claude_cli' | 'gemini_cli'): void {
