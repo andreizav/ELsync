@@ -1,5 +1,12 @@
 import { HttpErrorResponse, HttpRequest, HttpResponse, type HttpEvent } from '@angular/common/http';
-import { FolderTreeNodeSchema, parseRealtimeEnvelope } from '@elsync/shared';
+import {
+  AiProviderSchema,
+  FolderTreeNodeSchema,
+  LocalProviderDiscoverySchema,
+  parseRealtimeEnvelope,
+  type AiProvider,
+  type ProviderModelInfo,
+} from '@elsync/shared';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { WORKFLOW_ID } from '../../testing/fixtures';
 import { MOCK_API_HEADER, MockBackend } from './mock-backend';
@@ -57,6 +64,41 @@ describe('MockBackend (стенд dev:ui, V3-01)', () => {
     await Promise.resolve();
     expect(next).not.toHaveBeenCalled();
     sub.unsubscribe();
+  });
+
+  it('V3-11b: «Подключить» локальный сервер добавляет провайдера, его модели — свои, не облачные', async () => {
+    const b = backend();
+    const discovery = LocalProviderDiscoverySchema.array().parse(
+      (await body(b.handle(get('/api/v1/providers/local-discovery')))).body,
+    );
+    const ollama = discovery.find((d) => d.type === 'OLLAMA');
+    expect(ollama?.configuredProviderId).toBeNull();
+
+    const created = AiProviderSchema.parse(
+      (
+        await body(
+          b.handle(
+            new HttpRequest('POST', '/api/v1/providers', {
+              type: 'OLLAMA',
+              name: 'Ollama',
+              baseUrl: ollama?.baseUrl,
+              enabled: true,
+            }),
+          ),
+        )
+      ).body,
+    );
+    const providers = (await body(b.handle(get('/api/v1/providers')))).body as AiProvider[];
+    expect(providers.map((p) => p.id)).toContain(created.id);
+    const after = LocalProviderDiscoverySchema.array().parse(
+      (await body(b.handle(get('/api/v1/providers/local-discovery')))).body,
+    );
+    expect(after.find((d) => d.type === 'OLLAMA')?.configuredProviderId).toBe(created.id);
+
+    const models = (await body(b.handle(get(`/api/v1/providers/${created.id}/models`))))
+      .body as ProviderModelInfo[];
+    expect(models.map((m) => m.id)).toContain('llama3.2:3b');
+    expect(models.map((m) => m.id).join(',')).not.toContain('claude');
   });
 
   it('симулирует Realtime: core.status при подключении и пошаговый workflow.run.progress', async () => {

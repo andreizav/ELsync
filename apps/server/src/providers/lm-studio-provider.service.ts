@@ -148,14 +148,19 @@ export class LmStudioProviderService {
         data?: Array<{ id?: string; owned_by?: string }>;
       };
 
+      const contextWindows = await this.loadContextWindows(normalizedUrl, apiKey);
       // Эмбеддинг-модели (`text-embedding-*`) не умеют chat/completions — в выбор модели не попадают.
       return (body.data ?? [])
         .filter((m): m is { id: string; owned_by?: string } => typeof m.id === 'string')
         .filter((m) => !/embed/i.test(m.id))
-        .map((m) => ({
-          id: m.id,
-          displayName: m.id,
-        }));
+        .map((m) => {
+          const contextWindow = contextWindows.get(m.id);
+          return {
+            id: m.id,
+            displayName: m.id,
+            ...(contextWindow !== undefined && { contextWindow }),
+          };
+        });
     } catch (error) {
       if (error instanceof ElsyncError) throw error;
       throw new ElsyncError(
@@ -165,6 +170,42 @@ export class LmStudioProviderService {
         { status: 503 },
       );
     }
+  }
+
+  /**
+   * V3-11b: окно контекста из нативного REST LM Studio (`/api/v0/models`: загруженное окно, иначе
+   * максимальное). Необязательная подсказка UI — сбой или старая версия LM Studio дают пустую карту.
+   */
+  private async loadContextWindows(
+    normalizedUrl: string,
+    apiKey?: string | null,
+  ): Promise<Map<string, number>> {
+    const root = normalizedUrl.replace(/\/v1$/, '');
+    const windows = new Map<string, number>();
+    try {
+      const res = await this.fetchImpl(`${root}/api/v0/models`, {
+        method: 'GET',
+        headers: this.buildHeaders(apiKey),
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      });
+      if (!res.ok) return windows;
+      const body = (await res.json()) as {
+        data?: Array<{
+          id?: unknown;
+          loaded_context_length?: unknown;
+          max_context_length?: unknown;
+        }>;
+      };
+      for (const m of body.data ?? []) {
+        const size = [m.loaded_context_length, m.max_context_length].find(
+          (v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0,
+        );
+        if (typeof m.id === 'string' && size !== undefined) windows.set(m.id, size);
+      }
+    } catch (error) {
+      this.logger.debug(`LM Studio /api/v0/models недоступен: ${describeError(error)}`);
+    }
+    return windows;
   }
 
   async complete(params: LmStudioCompleteParams): Promise<{

@@ -42,7 +42,6 @@ const thread: ChatThread = {
   id: THREAD_ID,
   tenantId: 'owner',
   title: 'Архитектура',
-  mode: 'CHAT_ONLY',
   target: { type: 'provider', providerId: PROVIDER_ID, modelId: 'model-from-list' },
   createdAt: TS,
   updatedAt: TS,
@@ -96,44 +95,77 @@ describe('ChatPanelComponent (§14.8)', () => {
     const root = fixture.nativeElement as HTMLElement;
     await vi.waitFor(async () => {
       await fixture.whenStable();
-      expect(root.querySelectorAll('[data-testid="chat-target-select"] option')).toHaveLength(
-        setup.optionCount,
-      );
+      expect(fixture.componentInstance.targetOptions()).toHaveLength(setup.optionCount);
     });
     return { fixture, root };
   }
 
-  const fileWriteButton = (root: HTMLElement): HTMLButtonElement => {
-    const button = root.querySelector<HTMLButtonElement>('[data-testid="chat-mode-file-write"]');
-    if (!button) throw new Error('нет переключателя «Создание файлов»');
-    return button;
-  };
-
-  it('«Создание файлов» недоступно для провайдера-API и доступно для CLI-агента', async () => {
-    const { fixture, root } = await render(false);
-    const select = root.querySelector<HTMLSelectElement>('[data-testid="chat-target-select"]');
-    if (!select) throw new Error('нет выбора модели');
-    expect(select.options[0]?.textContent).toContain('Anthropic: model-from-list');
-    expect(fileWriteButton(root).disabled).toBe(true);
-
-    select.value = select.options[1]?.value ?? '';
-    select.dispatchEvent(new Event('change'));
+  /** Открыть меню выбора модели композера и вернуть его пункты (оверлей Material — в body). */
+  async function openModelMenu(
+    fixture: { whenStable: () => Promise<unknown> },
+    root: HTMLElement,
+  ): Promise<HTMLButtonElement[]> {
+    const chip = root.querySelector<HTMLButtonElement>('[data-testid="chat-target-select"]');
+    if (!chip) throw new Error('нет чипа выбора модели');
+    chip.click();
     await fixture.whenStable();
-    expect(fileWriteButton(root).disabled).toBe(false);
+    return Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[data-testid="chat-target-option"]'),
+    );
+  }
 
-    fileWriteButton(root).click();
-    await fixture.whenStable();
-    expect(fixture.componentInstance.mode()).toBe('FILE_WRITE');
+  it('V3-11b: один режим — нет переключателя «Общение / Создание файлов»; модель — меню по группам', async () => {
+    const update = vi.fn((_id: string, patch: unknown) =>
+      Promise.resolve({ ...thread, ...(patch as object) }),
+    );
+    await TestBed.configureTestingModule({
+      imports: [ChatPanelComponent],
+      providers: [
+        ...provideWebTest({
+          api: {
+            listProviders: () => Promise.resolve([provider]),
+            listProviderModels: () => Promise.resolve([{ id: 'model-from-list' }]),
+            listCliAgents: () => Promise.resolve([cliAgent]),
+            listChatMessages: () => Promise.resolve([]),
+            updateChatThread: update,
+          },
+        }),
+        { provide: DialogsService, useValue: dialogs },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ChatPanelComponent);
+    fixture.componentRef.setInput('thread', thread);
+    const root = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(fixture.componentInstance.targetOptions()).toHaveLength(2);
+    });
+    expect(root.querySelector('[data-mode]')).toBeNull();
+    expect(root.textContent).not.toContain('Создание файлов');
+    expect(root.querySelector('[data-testid="chat-target-select"]')?.textContent).toContain(
+      'model-from-list',
+    );
 
-    // Обратно на провайдера — режим сбрасывается в «Общение».
-    select.value = select.options[0]?.value ?? '';
-    select.dispatchEvent(new Event('change'));
+    const items = await openModelMenu(fixture, root);
+    expect(items.map((i) => i.getAttribute('data-key'))).toEqual([
+      `provider:${PROVIDER_ID}:model-from-list`,
+      'cli:claude_cli:',
+    ]);
+    expect(document.body.textContent).toContain('Облачные');
+    expect(document.body.textContent).toContain('CLI-агенты');
+    items[1]?.click();
     await fixture.whenStable();
-    expect(fixture.componentInstance.mode()).toBe('CHAT_ONLY');
-    expect(fileWriteButton(root).disabled).toBe(true);
+    // Смена модели посреди диалога — только target, без режима.
+    expect(update).toHaveBeenCalledWith(THREAD_ID, {
+      target: { type: 'cli', agent: 'claude_cli' },
+    });
+    expect(fixture.componentInstance.selectedTarget()).toEqual({
+      type: 'cli',
+      agent: 'claude_cli',
+    });
   });
 
-  it('Claude CLI на локальной модели: пункт «CLI → [LM Studio] модель» с «Созданием файлов»', async () => {
+  it('Claude CLI на локальной модели: пункт «CLI → [LM Studio] модель» в группе CLI-агентов', async () => {
     const lmStudio = {
       ...provider,
       id: LOCAL_PROVIDER_ID,
@@ -146,25 +178,22 @@ describe('ChatPanelComponent (§14.8)', () => {
       localProviderId: LOCAL_PROVIDER_ID,
       localModelId: 'model-from-list',
     } as CliAgentView;
-    const { fixture, root } = await render(false, {
+    const { fixture } = await render(false, {
       providers: [lmStudio],
       agents: [localAgent],
       optionCount: 3,
     });
-    const select = root.querySelector<HTMLSelectElement>('[data-testid="chat-target-select"]');
-    if (!select) throw new Error('нет выбора модели');
-    const local = select.options[2];
-    expect(local?.textContent).toContain('claude_cli → [LM Studio] model-from-list');
-
-    select.value = local?.value ?? '';
-    select.dispatchEvent(new Event('change'));
-    await fixture.whenStable();
+    const options = fixture.componentInstance.targetOptions();
+    expect(options.map((o) => o.group)).toEqual(['local', 'cli', 'cli']);
+    expect(options[2]?.label).toContain('claude_cli → [LM Studio] model-from-list');
+    const localCli = options[2];
+    if (!localCli) throw new Error('нет пункта CLI на локальной модели');
+    await fixture.componentInstance.onTargetSelected(localCli.target);
     expect(fixture.componentInstance.selectedTarget()).toEqual({
       type: 'cli',
       agent: 'claude_cli',
       modelId: 'model-from-list',
     });
-    expect(fileWriteButton(root).disabled).toBe(false);
   });
 
   it('карточка draftPrompt показывает обе кнопки и передаёт промпт в мастера в 1 клик', async () => {
@@ -251,8 +280,7 @@ describe('ChatPanelComponent (§14.8)', () => {
         data: { messageId: queued.id, seq, delta: text },
       });
     delta(0, 'Сей');
-    panel.draftText.set('Привет');
-    await panel.submitMessage();
+    await panel.submitMessage({ text: 'Привет', attachments: [] });
     delta(1, 'час ');
     delta(1, 'дубль ');
     delta(2, 'отвечу.');

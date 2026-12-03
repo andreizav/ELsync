@@ -195,6 +195,8 @@ export const DiscoveredModelSchema = z.strictObject({
   id: z.string(),
   ownedBy: z.string().optional(),
   displayName: z.string().optional(),
+  /** V3-11b: окно контекста, если сервер его сообщает. */
+  contextWindow: z.int().positive().optional(),
 });
 export type DiscoveredModel = z.infer<typeof DiscoveredModelSchema>;
 
@@ -348,6 +350,8 @@ export type PutModelProfileRequest = z.infer<typeof PutModelProfileRequestSchema
 export const ProviderModelInfoSchema = z.strictObject({
   id: z.string().min(1).max(200),
   displayName: z.string().min(1).max(200).optional(),
+  /** V3-11b: окно контекста в токенах, если провайдер его сообщает (LM Studio, Gemini…). */
+  contextWindow: z.int().positive().optional(),
 });
 export type ProviderModelInfo = z.infer<typeof ProviderModelInfoSchema>;
 

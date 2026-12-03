@@ -165,13 +165,18 @@ export class LlmGatewayService implements LlmGateway {
     );
     await assertUpstreamOk(res, provider.type);
     const body = (await res.json()) as {
-      models?: Array<{ name?: string; displayName?: string }>;
+      models?: Array<{ name?: string; displayName?: string; inputTokenLimit?: number }>;
     };
     return (body.models ?? [])
-      .filter((m): m is { name: string; displayName?: string } => typeof m.name === 'string')
+      .filter(
+        (m): m is { name: string; displayName?: string; inputTokenLimit?: number } =>
+          typeof m.name === 'string',
+      )
       .map((m) => ({
         id: m.name.replace(/^models\//, ''),
         ...(m.displayName !== undefined && { displayName: m.displayName }),
+        ...(Number.isInteger(m.inputTokenLimit) &&
+          (m.inputTokenLimit ?? 0) > 0 && { contextWindow: m.inputTokenLimit }),
       }));
   }
 

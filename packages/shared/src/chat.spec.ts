@@ -3,6 +3,7 @@ import {
   ChatMessageSchema,
   ChatThreadSchema,
   CreateChatThreadRequestSchema,
+  CHAT_ATTACHMENT_MAX_TOTAL_BYTES,
   DraftPromptSchema,
   PostChatMessageRequestSchema,
   UpdateChatThreadRequestSchema,
@@ -11,35 +12,29 @@ import {
 const THREAD_ID = '01937a5e-0001-7000-8000-000000000001';
 const PROVIDER_ID = '01937a5e-0002-7000-8000-000000000002';
 const FOLDER_ID = '01937a5e-0003-7000-8000-000000000003';
-const JOB_ID = '01937a5e-0004-7000-8000-000000000004';
 const TS = '2026-11-29T10:00:00.000Z';
 
 const thread = {
   id: THREAD_ID,
   tenantId: 'local',
   title: 'Архитектура ч/б рутины',
-  mode: 'CHAT_ONLY',
   target: { type: 'provider', providerId: PROVIDER_ID, modelId: 'model-from-provider-list' },
   createdAt: TS,
   updatedAt: TS,
 };
 
 describe('ChatThreadSchema', () => {
-  it('принимает CHAT_ONLY с провайдером и FILE_WRITE с CLI-агентом без modelId', () => {
+  it('принимает тред с провайдером и с CLI-агентом без modelId', () => {
     expect(ChatThreadSchema.safeParse(thread).success).toBe(true);
     expect(
-      ChatThreadSchema.safeParse({
-        ...thread,
-        mode: 'FILE_WRITE',
-        target: { type: 'cli', agent: 'claude_cli' },
-        worktreeJobId: JOB_ID,
-      }).success,
+      ChatThreadSchema.safeParse({ ...thread, target: { type: 'cli', agent: 'claude_cli' } })
+        .success,
     ).toBe(true);
   });
 
   it.each([
-    ['FILE_WRITE через провайдера', { mode: 'FILE_WRITE' }],
-    ['неизвестный режим', { mode: 'READ_WRITE' }],
+    ['V3-11b: режима чата больше нет', { mode: 'CHAT_ONLY' }],
+    ['V3-11b: задачи FILE_WRITE у треда нет', { worktreeJobId: PROVIDER_ID }],
     ['провайдер без modelId', { target: { type: 'provider', providerId: PROVIDER_ID } }],
     ['неизвестный CLI', { target: { type: 'cli', agent: 'codex_cli' } }],
     ['пустой заголовок', { title: '   ' }],
@@ -49,16 +44,18 @@ describe('ChatThreadSchema', () => {
 });
 
 describe('запросы чата', () => {
-  it('новый тред по умолчанию в режиме CHAT_ONLY (read-only)', () => {
-    const parsed = CreateChatThreadRequestSchema.parse({ target: thread.target });
-    expect(parsed.mode).toBe('CHAT_ONLY');
-  });
-
-  it('переключение в FILE_WRITE с провайдером отклоняется, пустой PATCH — тоже', () => {
+  it('V3-11b: тред создаётся без режима, поле mode отклоняется', () => {
+    expect(CreateChatThreadRequestSchema.parse({ target: thread.target })).toEqual({
+      target: thread.target,
+    });
     expect(
-      UpdateChatThreadRequestSchema.safeParse({ mode: 'FILE_WRITE', target: thread.target })
+      CreateChatThreadRequestSchema.safeParse({ target: thread.target, mode: 'FILE_WRITE' })
         .success,
     ).toBe(false);
+  });
+
+  it('PATCH: смена модели; режим и пустой PATCH отклоняются', () => {
+    expect(UpdateChatThreadRequestSchema.safeParse({ mode: 'CHAT_ONLY' }).success).toBe(false);
     expect(UpdateChatThreadRequestSchema.safeParse({}).success).toBe(false);
     expect(
       UpdateChatThreadRequestSchema.safeParse({ target: { type: 'cli', agent: 'gemini_cli' } })
@@ -75,6 +72,23 @@ describe('запросы чата', () => {
       true,
     );
     expect(PostChatMessageRequestSchema.safeParse({ text: '   ' }).success).toBe(false);
+  });
+
+  it('V3-11b: вложения — текст, не больше 5 файлов и 256 КБ суммарно', () => {
+    const doc = { name: 'plan.md', mimeType: 'text/markdown', sizeBytes: 10, text: '# План' };
+    expect(
+      PostChatMessageRequestSchema.safeParse({ text: 'разбери', attachments: [doc] }).success,
+    ).toBe(true);
+    expect(
+      PostChatMessageRequestSchema.safeParse({
+        text: 'x',
+        attachments: Array.from({ length: 6 }, () => doc),
+      }).success,
+    ).toBe(false);
+    const big = { ...doc, text: 'я'.repeat(CHAT_ATTACHMENT_MAX_TOTAL_BYTES / 2 + 1) };
+    expect(PostChatMessageRequestSchema.safeParse({ text: 'x', attachments: [big] }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -121,37 +135,25 @@ describe('ChatMessageSchema', () => {
     content: 'Предлагаю такой промпт:',
     createdAt: TS,
   };
-  const fileDiff = {
-    jobId: JOB_ID,
-    branch: 'feat/chat-skill-telegram',
-    baseCommit: 'abc1234',
-    headCommit: 'def5678',
-    files: [
-      {
-        path: '.claude/skills/core/telegram/SKILL.md',
-        status: 'added',
-        additions: 40,
-        deletions: 0,
-        outsideAllowlist: false,
-      },
-    ],
-    truncated: false,
-  };
+  const attachments = [{ name: 'a.txt', mimeType: 'text/plain', sizeBytes: 1, text: 'a' }];
 
-  it('ответ assistant несёт draftPrompt, fileDiff и tokenUsageId', () => {
+  it('ответ assistant несёт draftPrompt и tokenUsageId; fileDiff больше нет (V3-11b)', () => {
     expect(
       ChatMessageSchema.safeParse({
         ...message,
         draftPrompt: { goal: 'ELEMENT', title: 'T', text: 'x', elementKind: 'RECEIVER' },
-        fileDiff,
         tokenUsageId: '01937a5e-0006-7000-8000-000000000006',
       }).success,
     ).toBe(true);
+    expect(ChatMessageSchema.safeParse({ ...message, fileDiff: {} }).success).toBe(false);
   });
 
-  it('у сообщений user/system нет draftPrompt и fileDiff', () => {
+  it('вложения — только у реплик user; у user/system нет draftPrompt', () => {
     expect(ChatMessageSchema.safeParse({ ...message, role: 'user' }).success).toBe(true);
-    expect(ChatMessageSchema.safeParse({ ...message, role: 'user', fileDiff }).success).toBe(false);
+    expect(ChatMessageSchema.safeParse({ ...message, role: 'user', attachments }).success).toBe(
+      true,
+    );
+    expect(ChatMessageSchema.safeParse({ ...message, attachments }).success).toBe(false);
     expect(
       ChatMessageSchema.safeParse({
         ...message,

@@ -1,8 +1,8 @@
 import {
+  ChatAttachmentListSchema,
   ChatCardSchema,
   ChatTargetSchema,
   DraftPromptSchema,
-  WorktreeDiffSchema,
   chatScopeTypeFromV3,
   type ChatScopeTypeV3,
   type ChatMessage,
@@ -13,11 +13,9 @@ export function toChatThreadDto(row: {
   id: string;
   tenantId: string;
   title: string;
-  mode: 'CHAT_ONLY' | 'FILE_WRITE';
   target: unknown;
   workflowId: string | null;
   folderId: string | null;
-  worktreeJobId: string | null;
   /** V2 (U02): необязательны — запросы с узким `select` их не выбирают. */
   scopeType?: ChatScopeTypeV3;
   scopeId?: string | null;
@@ -29,11 +27,9 @@ export function toChatThreadDto(row: {
     id: row.id,
     tenantId: row.tenantId,
     title: row.title,
-    mode: row.mode,
     target: ChatTargetSchema.parse(row.target),
     ...(row.workflowId !== null && { routineId: row.workflowId }),
     ...(row.folderId !== null && { folderId: row.folderId }),
-    ...(row.worktreeJobId !== null && { worktreeJobId: row.worktreeJobId }),
     ...(row.scopeType !== undefined && { scopeType: chatScopeTypeFromV3(row.scopeType) }),
     ...(row.scopeId != null && { scopeId: row.scopeId }),
     ...(row.rollingSummary != null && { rollingSummary: row.rollingSummary }),
@@ -49,7 +45,8 @@ export function toChatMessageDto(row: {
   role: 'user' | 'assistant' | 'system';
   content: string;
   draftWorkflow: unknown;
-  fileDiff: unknown;
+  /** V3-11b: документы реплики пользователя (узкие `select` их не выбирают). */
+  attachments?: unknown;
   tokenUsageId: string | null;
   /** V2 (U02): outbox и учёт модели на сообщение. */
   status?: 'QUEUED' | 'COMPLETED' | 'FAILED';
@@ -69,8 +66,8 @@ export function toChatMessageDto(row: {
     ...(row.draftWorkflow !== null && {
       draftPrompt: DraftPromptSchema.parse(row.draftWorkflow),
     }),
-    ...(row.fileDiff !== null && {
-      fileDiff: WorktreeDiffSchema.parse(row.fileDiff),
+    ...(row.attachments != null && {
+      attachments: ChatAttachmentListSchema.parse(row.attachments),
     }),
     ...(row.tokenUsageId !== null && { tokenUsageId: row.tokenUsageId }),
     ...(row.status !== undefined && { status: row.status }),

@@ -9,21 +9,16 @@ import { promisify } from 'node:util';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
-  AgentGatesResultSchema,
-  AgentJobViewSchema,
   AiProviderSchema,
   ChatMessageSchema,
   ChatThreadSchema,
   PostChatMessageResponseSchema,
-  PublishAgentJobResponseSchema,
   REALTIME_NAMESPACE,
   REALTIME_PATH,
-  UserInputRequestSchema,
   type ChatMessage,
 } from '@elsync/shared';
 import { io, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
-import { z } from 'zod';
 import { AI_WORKER_FETCH } from '../src/ai-worker/ai-worker.service.js';
 import { AppModule } from '../src/app/app.module.js';
 import { configureApp } from '../src/app/configure-app.js';
@@ -64,7 +59,7 @@ async function waitUntil(predicate: () => Promise<boolean>, timeoutMs = 20_000):
   throw new Error(`Таймаут ожидания условия (${timeoutMs} мс)`);
 }
 
-describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гейт, CHAT_ONLY plan-режим (T08b Phase 5)', () => {
+describe('Чат проекта с CLI-целью: один Read-Only режим, plan-режим CLI (T08b, V3-11b)', () => {
   let app: INestApplication;
   let baseHttp: string;
   let baseApi: string;
@@ -199,7 +194,7 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
     });
   }
 
-  it('FILE_WRITE с provider-целью отклоняется с 400', async () => {
+  it('V3-11b: у чата один режим — поле mode в создании и PATCH треда отклоняется (400)', async () => {
     const provider = AiProviderSchema.parse(
       (
         await api('POST', '/providers', {
@@ -209,228 +204,21 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
         })
       ).json,
     );
+    const target = { type: 'provider', providerId: provider.id, modelId: 'claude-sonnet-test' };
 
-    const createBad = await api('POST', '/chat/threads', {
-      title: 'Invalid file write',
-      mode: 'FILE_WRITE',
-      target: {
-        type: 'provider',
-        providerId: provider.id,
-        modelId: 'claude-sonnet-test',
-      },
-    });
-    expect(createBad.status).toBe(400);
+    expect((await api('POST', '/chat/threads', { mode: 'FILE_WRITE', target })).status).toBe(400);
+    expect((await api('POST', '/chat/threads', { mode: 'CHAT_ONLY', target })).status).toBe(400);
 
-    const chatOnlyThread = ChatThreadSchema.parse(
-      (
-        await api('POST', '/chat/threads', {
-          title: 'Provider chat only',
-          mode: 'CHAT_ONLY',
-          target: {
-            type: 'provider',
-            providerId: provider.id,
-            modelId: 'claude-sonnet-test',
-          },
-        })
-      ).json,
-    );
-    const patchBad = await api('PATCH', `/chat/threads/${chatOnlyThread.id}`, {
-      mode: 'FILE_WRITE',
-    });
-    expect(patchBad.status).toBe(400);
-  });
-
-  it('FILE_WRITE на fake CLI: docs/x.md → chat.message с fileDiff → --resume → publish в main', async () => {
-    const socket = await connectSocket();
-    const chatEvents: ChatMessage[] = [];
-
-    try {
-      const thread = ChatThreadSchema.parse(
-        (
-          await api('POST', '/chat/threads', {
-            title: 'Документация через чат',
-            mode: 'FILE_WRITE',
-            target: { type: 'cli', agent: 'claude_cli' },
-          })
-        ).json,
-      );
-
-      await new Promise<void>((resolve) => {
-        socket.emit('subscribe', { room: `chat:${thread.id}` }, () => resolve());
-      });
-      socket.on('chat.message', (env: { data: unknown }) => {
-        const parsed = ChatMessageSchema.parse(env.data);
-        if (parsed.threadId === thread.id) chatEvents.push(parsed);
-      });
-
-      const post1 = PostChatMessageResponseSchema.parse(
-        (
-          await api('POST', `/chat/threads/${thread.id}/messages`, {
-            text: 'Напиши документацию [scenario:chat_file_write] [write:docs/x.md] [cost:0.0055]',
-            inputMode: 'text',
-          })
-        ).json,
-      );
-      expect(post1.reply).toBeUndefined();
-      expect(post1.jobId).toBeDefined();
-      const jobId = post1.jobId;
-      if (!jobId) throw new Error('missing jobId');
-
-      const threadWithJob = ChatThreadSchema.parse(
-        (await api('GET', `/chat/threads/${thread.id}`)).json,
-      );
-      expect(threadWithJob.worktreeJobId).toBe(jobId);
-
-      await waitUntil(async () => {
-        const cur = AgentJobViewSchema.parse((await api('GET', `/agent-jobs/${jobId}`)).json);
-        return cur.status === 'READY_FOR_REVIEW' || cur.status === 'FAILED';
-      });
-
-      const job1 = AgentJobViewSchema.parse((await api('GET', `/agent-jobs/${jobId}`)).json);
-      expect(job1.status).toBe('READY_FOR_REVIEW');
-      expect(job1.kind).toBe('CHAT_FILE_WRITE');
-      expect(job1.cliSessionId).toBeTruthy();
-      if (!job1.worktreeId) throw new Error('missing worktreeId');
-
-      const wt = await prisma.worktree.findUniqueOrThrow({ where: { id: job1.worktreeId } });
-      expect(wt.kind).toBe('CHAT');
-      expect(wt.branch.startsWith('feat/chat-')).toBe(true);
-      expect(wt.previewPort).toBeNull();
-
-      await waitUntil(async () => chatEvents.length >= 1);
-      const firstReplyEvent = chatEvents[0];
-      expect(firstReplyEvent?.role).toBe('assistant');
-      expect(firstReplyEvent?.content).toContain('docs/x.md');
-      expect(firstReplyEvent?.tokenUsageId).toBeTruthy();
-      expect(firstReplyEvent?.fileDiff?.files).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            path: 'docs/x.md',
-            outsideAllowlist: false,
-          }),
-        ]),
-      );
-
-      // Продолжение диалога в том же треде до publish → --resume той же сессии
-      const post2 = PostChatMessageResponseSchema.parse(
-        (
-          await api('POST', `/chat/threads/${thread.id}/messages`, {
-            text: 'Добавь второй файл [scenario:chat_file_write] [write:docs/y.md] [cost:0.0025]',
-            inputMode: 'text',
-          })
-        ).json,
-      );
-      expect(post2.jobId).toBe(jobId);
-
-      await waitUntil(async () => {
-        const cur = AgentJobViewSchema.parse((await api('GET', `/agent-jobs/${jobId}`)).json);
-        return cur.status === 'READY_FOR_REVIEW' && chatEvents.length >= 2;
-      });
-
-      const invocations = JSON.parse(
-        await readFile(path.join(wt.path, '.elsync/fake-claude-invocations.json'), 'utf8'),
-      ) as FakeClaudeInvocation[];
-      expect(invocations).toHaveLength(2);
-      expect(invocations[1]?.resumeSessionId).toBe(job1.cliSessionId);
-
-      const allMsgs = z
-        .array(ChatMessageSchema)
-        .parse((await api('GET', `/chat/threads/${thread.id}/messages`)).json);
-      expect(allMsgs.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
-      expect(allMsgs[3]?.fileDiff?.files.map((f) => f.path).sort()).toEqual([
-        'docs/x.md',
-        'docs/y.md',
-      ]);
-
-      // Публикация через POST /agent-jobs/:id/publish → файлы попадают в main
-      const pubRes = await api('POST', `/agent-jobs/${jobId}/publish`, {});
-      expect(pubRes.status, JSON.stringify(pubRes.json)).toBe(200);
-      const published = PublishAgentJobResponseSchema.parse(pubRes.json);
-      expect(published.status).toBe('PUBLISHED');
-
-      expect(existsSync(path.join(repoDir, 'docs/x.md'))).toBe(true);
-      expect(existsSync(path.join(repoDir, 'docs/y.md'))).toBe(true);
-      expect(existsSync(wt.path)).toBe(false);
-    } finally {
-      socket.disconnect();
-    }
-  });
-
-  it('FILE_WRITE с правкой apps/server/src/x.ts блокируется гейтом CHAT_FILE_WRITE и формирует CONFIRM карточку по контракту', async () => {
     const thread = ChatThreadSchema.parse(
-      (
-        await api('POST', '/chat/threads', {
-          title: 'Попытка правки кода через чат',
-          mode: 'FILE_WRITE',
-          target: { type: 'cli', agent: 'claude_cli' },
-        })
-      ).json,
+      (await api('POST', '/chat/threads', { title: 'Provider chat', target })).json,
     );
-
-    const post = PostChatMessageResponseSchema.parse(
-      (
-        await api('POST', `/chat/threads/${thread.id}/messages`, {
-          text: 'Измени серверный код [scenario:chat_file_write] [variant:outside]',
-          inputMode: 'text',
-        })
-      ).json,
+    expect(thread).not.toHaveProperty('mode');
+    expect((await api('PATCH', `/chat/threads/${thread.id}`, { mode: 'FILE_WRITE' })).status).toBe(
+      400,
     );
-    const jobId = post.jobId;
-    if (!jobId) throw new Error('missing jobId');
-
-    await waitUntil(async () => {
-      const cur = AgentJobViewSchema.parse((await api('GET', `/agent-jobs/${jobId}`)).json);
-      return cur.status === 'READY_FOR_REVIEW' || cur.status === 'FAILED';
-    });
-
-    const msgs = z
-      .array(ChatMessageSchema)
-      .parse((await api('GET', `/chat/threads/${thread.id}/messages`)).json);
-    const assistantMsg = msgs.find((m) => m.role === 'assistant');
-    expect(assistantMsg?.fileDiff?.files).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          path: 'apps/server/src/x.ts',
-          outsideAllowlist: true,
-        }),
-      ]),
-    );
-
-    const gates = AgentGatesResultSchema.parse(
-      (await api('POST', `/agent-jobs/${jobId}/gates`, {})).json,
-    );
-    expect(gates.allowlist.ok).toBe(false);
-    expect(gates.allowlist.violations).toContain('apps/server/src/x.ts');
-
-    const publishBlocked = await api('POST', `/agent-jobs/${jobId}/publish`, {});
-    expect(publishBlocked.status).toBe(409);
-    expect((publishBlocked.json as { error?: { code?: string } }).error?.code).toBe(
-      'PUBLISH_ALLOWLIST_CONFIRM_REQUIRED',
-    );
-    expect(existsSync(path.join(repoDir, 'apps/server/src/x.ts'))).toBe(false);
-
-    // Проверяем согласованный контракт UserInputRequest (options = [{id, label}], details = {pathsKey, paths})
-    const pendingRes = await api('GET', `/user-input-requests?status=PENDING&jobId=${jobId}`);
-    expect(pendingRes.status).toBe(200);
-    const pendingCards = z.array(UserInputRequestSchema).parse(pendingRes.json);
-    expect(pendingCards).toHaveLength(1);
-    expect(pendingCards[0]).toMatchObject({
-      jobId,
-      kind: 'CONFIRM',
-      options: [
-        { id: 'confirm', label: 'Подтвердить' },
-        { id: 'reject', label: 'Отклонить' },
-      ],
-      details: {
-        pathsKey: 'apps/server/src/x.ts',
-        paths: ['apps/server/src/x.ts'],
-      },
-    });
-
-    await api('POST', `/agent-jobs/${jobId}/discard`, {});
   });
 
-  it('CHAT_ONLY с CLI-целью: --permission-mode plan, Read/Glob/Grep без Edit/Write/Bash, ничего не меняет кроме сообщений и token_usage', async () => {
+  it('CLI-цель чата: --permission-mode plan, Read/Glob/Grep без Edit/Write/Bash, ничего не меняет кроме сообщений и token_usage', async () => {
     const socket = await connectSocket();
     const chatEvents: ChatMessage[] = [];
 
@@ -449,7 +237,6 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
         (
           await api('POST', '/chat/threads', {
             title: 'Read-only CLI обсуждение',
-            mode: 'CHAT_ONLY',
             target: { type: 'cli', agent: 'claude_cli' },
             folderId: INBOX_FOLDER_ID,
           })
@@ -479,7 +266,6 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
           })
         ).json,
       );
-      expect(res1.jobId).toBeUndefined();
       // V3-18 DB-First: POST отдаёт реплику QUEUED, итог приходит `chat.message` от chat_realtime.
       expect(res1.reply?.role).toBe('assistant');
       expect(res1.reply?.status).toBe('QUEUED');

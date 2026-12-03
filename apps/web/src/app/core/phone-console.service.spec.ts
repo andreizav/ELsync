@@ -11,7 +11,6 @@ const thread = (id: string, title: string, routineId?: string): ChatThread => ({
   id,
   tenantId: 'owner',
   title,
-  mode: 'CHAT_ONLY',
   target: { type: 'cli', agent: 'claude_cli' },
   ...(routineId && { routineId }),
   createdAt: TS,

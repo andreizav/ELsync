@@ -19,3 +19,6 @@ export const DEV_PROVIDERS: (Provider | EnvironmentProviders)[] = [
   },
 ];
 export const DEV_HTTP_INTERCEPTORS: HttpInterceptorFn[] = [mockApiInterceptor];
+
+/** V3-11b: UI работает на in-memory фикстурах (`pnpm dev:ui`) — шапка показывает бейдж «Демо-данные». */
+export const DEV_MOCK_API = true;

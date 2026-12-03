@@ -21,13 +21,24 @@ type VoiceState = 'idle' | 'recording' | 'transcribing';
     <div class="inline-flex items-center gap-1.5">
       <button
         type="button"
-        class="inline-flex items-center justify-center rounded-[var(--el-radius)] border px-2.5 py-1.5 text-sm transition-colors min-h-9 min-w-9"
+        class="inline-flex items-center justify-center border text-sm transition-colors"
+        [class.rounded-[var(--el-radius)]]="!ghost()"
+        [class.px-2.5]="!ghost()"
+        [class.py-1.5]="!ghost()"
+        [class.min-h-9]="!ghost()"
+        [class.min-w-9]="!ghost()"
+        [class.rounded-full]="ghost()"
+        [class.h-8]="ghost()"
+        [class.w-8]="ghost()"
+        [class.border-transparent]="ghost() && state() !== 'recording'"
+        [class.hover:bg-[var(--el-bg-overlay)]]="ghost()"
         [class.border-[var(--el-danger)]]="state() === 'recording'"
         [class.bg-[rgba(248,81,73,0.16)]]="state() === 'recording'"
         [class.text-[var(--el-danger)]]="state() === 'recording'"
-        [class.border-[var(--el-border)]]="state() !== 'recording'"
-        [class.bg-[var(--el-bg-surface)]]="state() !== 'recording'"
-        [class.text-[var(--el-text)]]="state() !== 'recording'"
+        [class.border-[var(--el-border)]]="!ghost() && state() !== 'recording'"
+        [class.bg-[var(--el-bg-surface)]]="!ghost() && state() !== 'recording'"
+        [class.text-[var(--el-text)]]="!ghost() && state() !== 'recording'"
+        [class.text-[var(--el-text-muted)]]="ghost() && state() !== 'recording'"
         [disabled]="state() === 'transcribing'"
         [attr.aria-pressed]="state() === 'recording'"
         [attr.aria-label]="(state() === 'recording' ? 'VOICE.STOP' : 'VOICE.START') | translate"
@@ -58,6 +69,8 @@ export class VoiceButtonComponent implements OnDestroy {
   private readonly translate = inject(TranslateService);
 
   readonly targetInput = input<HTMLTextAreaElement | HTMLInputElement | null>(null);
+  /** V3-11b: «призрачная» круглая кнопка для панели композера (без рамки). */
+  readonly ghost = input(false);
   readonly transcribed = output<string>();
   readonly voiceError = output<string>();
 

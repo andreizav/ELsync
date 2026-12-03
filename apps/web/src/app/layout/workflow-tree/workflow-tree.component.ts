@@ -28,31 +28,41 @@ import { TranslatePipe } from '@ngx-translate/core';
         }
       </div>
 
-      <div class="border-t border-[var(--el-border)] p-2 flex flex-col gap-2">
-        <div class="flex items-center gap-1.5">
-          <button
-            type="button"
-            class="flex-1 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs font-medium hover:border-[var(--el-accent)]"
-            (click)="createFolder.emit()"
-          >
-            {{ 'TREE.ADD_FOLDER' | translate }}
-          </button>
-          <button
-            type="button"
-            class="flex-1 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs font-medium hover:border-[var(--el-accent)]"
-            (click)="openCatalog.emit()"
-          >
-            {{ 'TREE.CATALOG' | translate }}
-          </button>
-        </div>
+      <!-- V3-11b: создание и импорт — в разделе сценариев (раньше «Импорт» был в шапке). -->
+      <div class="flex items-center gap-1.5 border-t border-[var(--el-border)] p-2">
         <button
           type="button"
-          class="w-full rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-2 text-xs font-semibold text-white hover:brightness-110"
+          class="flex-1 rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-2 text-xs font-semibold text-white hover:brightness-110"
           data-testid="create-workflow-btn"
           (click)="createWorkflow.emit()"
         >
           {{ 'TREE.CREATE_WORKFLOW' | translate }}
         </button>
+        <button
+          type="button"
+          class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-2 text-xs hover:border-[var(--el-accent)]"
+          [matMenuTriggerFor]="treeMenu"
+          [attr.aria-label]="'TREE.MORE_ACTIONS' | translate"
+          data-testid="tree-more"
+        >
+          ⋯
+        </button>
+        <mat-menu #treeMenu="matMenu" yPosition="above">
+          <button mat-menu-item type="button" (click)="createFolder.emit()">
+            {{ 'TREE.ADD_FOLDER' | translate }}
+          </button>
+          <button
+            mat-menu-item
+            type="button"
+            data-testid="tree-import"
+            (click)="importWorkflow.emit()"
+          >
+            {{ 'TREE.IMPORT' | translate }}
+          </button>
+          <button mat-menu-item type="button" (click)="openCatalog.emit()">
+            {{ 'TREE.CATALOG' | translate }}
+          </button>
+        </mat-menu>
       </div>
     </div>
 
@@ -151,6 +161,7 @@ export class WorkflowTreeComponent {
   readonly renameWorkflow = output<{ id: string; name: string }>();
   readonly archiveWorkflow = output<string>();
   readonly exportWorkflow = output<string>();
+  readonly importWorkflow = output();
 
   private readonly collapsedIds = signal<Set<string>>(new Set());
 

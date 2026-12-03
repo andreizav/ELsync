@@ -13,12 +13,10 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormsModule } from '@angular/forms';
-import { MatSelectModule } from '@angular/material/select';
+import { Router } from '@angular/router';
 import {
   nodeKindFromElementKind,
   type ChatMessage,
-  type ChatMode,
   type ChatTarget,
   type ChatThread,
   type ConsoleContext,
@@ -26,6 +24,7 @@ import {
   type DraftPrompt,
   type RealtimeRoom,
 } from '@elsync/shared';
+import { estimateTokens } from '@elsync/shared/console-core';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
 import {
@@ -36,15 +35,13 @@ import {
 import { RealtimeService } from '../../core/realtime.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { DialogsService } from '../../dialogs/dialogs.service';
-import { VoiceButtonComponent } from '../../shared/voice-button/voice-button.component';
-import { AgentJobSession } from '../agent-job/agent-job.session';
-import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.component';
 import { apiErrorMessage } from '../../core/api-error';
 import { LocalProvidersBannerComponent } from '../settings/local-providers-banner.component';
 import { WorkflowChatCardComponent } from '../command-chat/cards/workflow-chat-card.component';
 import { AlertChatCardComponent } from '../command-chat/cards/alert-chat-card.component';
 import { RunChatCardComponent } from '../command-chat/cards/run-chat-card.component';
 import { InputRequestChatCardComponent } from '../command-chat/cards/input-request-chat-card.component';
+import { ChatComposerComponent, type ComposerSubmit } from './chat-composer.component';
 
 export type { ChatTargetOption } from '../../core/connected-models.service';
 
@@ -56,89 +53,29 @@ const CONSOLE_HINTS: readonly string[] = [
   'CONSOLE.HINT_DRAFT',
 ];
 
-let composerSeq = 0;
-
-/** Панель Чата проекта: выбор модели/CLI-агента, Общение/Создание файлов, лента и draftPrompt (§14.8). */
+/**
+ * Панель Чата проекта (§14.8, V3-11b): один Read-Only режим, лента с карточками и draftPrompt,
+ * композер в стиле Gemini / Claude (вложения, выбор модели, индикатор контекста, голос, отправка).
+ */
 @Component({
   selector: 'els-chat-panel',
   imports: [
-    FormsModule,
-    MatSelectModule,
     TranslatePipe,
-    VoiceButtonComponent,
-    JobPublishPanelComponent,
+    ChatComposerComponent,
     LocalProvidersBannerComponent,
     WorkflowChatCardComponent,
     AlertChatCardComponent,
     RunChatCardComponent,
     InputRequestChatCardComponent,
   ],
-  // FILE_WRITE: задача CHAT_FILE_WRITE треда — гейты, дифф и публикация прямо в чате (§3.7).
-  providers: [AgentJobSession],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="flex h-full flex-col bg-[var(--el-bg-surface)] text-[var(--el-text)]">
       @if (!isPhone() || targetOptions().length === 0) {
         <els-local-providers-banner class="px-3 pt-2" (connected)="loadTargets()" />
       }
-      <div
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--el-border)] px-3 py-2.5"
-      >
-        <div class="flex items-center gap-2 min-w-0 flex-1" [class.flex-wrap]="!isPhone()">
-          <label for="chat-target-select" class="visually-hidden">
-            {{ 'CHAT.TARGET_LABEL' | translate }}
-          </label>
-          <select
-            id="chat-target-select"
-            [value]="selectedTargetKey()"
-            (change)="onTargetSelectChange($event)"
-            data-testid="chat-target-select"
-            [class.max-w-56]="!isPhone()"
-            [class.min-w-0]="isPhone()"
-            [class.flex-1]="isPhone()"
-            class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--el-text)]"
-          >
-            @for (opt of targetOptions(); track opt.key) {
-              <option [value]="opt.key">{{ opt.label }}</option>
-            } @empty {
-              <option value="">{{ 'CHAT.NO_TARGETS' | translate }}</option>
-            }
-          </select>
-
-          <div
-            role="group"
-            [attr.aria-label]="'CHAT.MODE_GROUP_LABEL' | translate"
-            class="inline-flex rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] p-0.5"
-          >
-            <button
-              type="button"
-              data-mode="CHAT_ONLY"
-              class="rounded-[calc(var(--el-radius)-2px)] px-2.5 py-1 text-xs font-medium"
-              [class.bg-[var(--el-accent)]]="mode() === 'CHAT_ONLY'"
-              [class.text-white]="mode() === 'CHAT_ONLY'"
-              [attr.aria-pressed]="mode() === 'CHAT_ONLY'"
-              (click)="setMode('CHAT_ONLY')"
-            >
-              {{ 'CHAT.MODE_CHAT_ONLY' | translate }}
-            </button>
-            <button
-              type="button"
-              data-mode="FILE_WRITE"
-              data-testid="chat-mode-file-write"
-              class="rounded-[calc(var(--el-radius)-2px)] px-2.5 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-45"
-              [class.bg-[var(--el-accent)]]="mode() === 'FILE_WRITE'"
-              [class.text-white]="mode() === 'FILE_WRITE'"
-              [disabled]="isProviderTarget()"
-              [attr.aria-pressed]="mode() === 'FILE_WRITE'"
-              [title]="isProviderTarget() ? ('CHAT.MODE_FILE_WRITE_HINT' | translate) : ''"
-              (click)="setMode('FILE_WRITE')"
-            >
-              {{ 'CHAT.MODE_FILE_WRITE' | translate }}
-            </button>
-          </div>
-        </div>
-
-        @if (closable()) {
+      @if (closable()) {
+        <div class="flex justify-end border-b border-[var(--el-border)] px-3 py-1.5">
           <button
             type="button"
             class="rounded px-2 py-1 text-xs text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
@@ -147,15 +84,7 @@ let composerSeq = 0;
           >
             ✕
           </button>
-        }
-      </div>
-
-      @if (isProviderTarget() && !isPhone()) {
-        <p
-          class="border-b border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-3 py-1 text-[11px] text-[var(--el-text-muted)]"
-        >
-          {{ 'CHAT.MODE_FILE_WRITE_HINT' | translate }}
-        </p>
+        </div>
       }
 
       <div
@@ -226,6 +155,19 @@ let composerSeq = 0;
                 <p class="whitespace-pre-wrap text-[var(--el-text-muted)]">{{ msg.content }}</p>
               } @else {
                 <p class="whitespace-pre-wrap text-[var(--el-text)]">{{ msg.content }}</p>
+              }
+
+              @if (msg.attachments?.length) {
+                <ul class="mt-2 flex flex-wrap gap-1.5" role="list">
+                  @for (doc of msg.attachments ?? []; track doc.name) {
+                    <li
+                      class="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--el-text-muted)]"
+                      data-testid="msg-attachment"
+                    >
+                      <span aria-hidden="true">📄</span><span class="truncate">{{ doc.name }}</span>
+                    </li>
+                  }
+                </ul>
               }
 
               @for (card of msg.cards ?? []; track $index) {
@@ -310,47 +252,6 @@ let composerSeq = 0;
                   </div>
                 </div>
               }
-
-              @if (msg.fileDiff; as diff) {
-                <div
-                  class="mt-3 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] p-2.5"
-                >
-                  <div class="text-[11px] font-semibold">
-                    {{ 'CHAT.FILE_DIFF_TITLE' | translate: { branch: diff.branch } }}
-                  </div>
-                  <ul class="mt-1.5 flex flex-col gap-1 font-mono text-[11px]">
-                    @for (file of diff.files; track file.path) {
-                      <li class="flex items-center justify-between gap-2">
-                        <span class="truncate">{{ file.path }}</span>
-                        <span class="shrink-0 text-[var(--el-text-muted)]">
-                          +{{ file.additions }} / -{{ file.deletions }}
-                          @if (file.outsideAllowlist) {
-                            <span class="ml-1 text-[var(--el-demo)]">
-                              {{ 'CHAT.FILE_DIFF_OUTSIDE_ALLOWLIST' | translate }}
-                            </span>
-                          }
-                        </span>
-                      </li>
-                    }
-                  </ul>
-                  @if (diff.patch) {
-                    <details class="mt-1.5">
-                      <summary class="cursor-pointer text-[11px] text-[var(--el-accent)]">
-                        {{ 'CHAT.FILE_DIFF_PATCH' | translate }}
-                      </summary>
-                      <pre
-                        class="mt-1 max-h-64 overflow-auto font-mono text-[10px]"
-                        data-testid="chat-file-patch"
-                        >{{ diff.patch }}</pre>
-                    </details>
-                  }
-                  @if (msg.id === lastDiffMessageId() && jobSession.job()?.id === diff.jobId) {
-                    <div class="mt-2 border-t border-[var(--el-border)] pt-2">
-                      <els-job-publish-panel />
-                    </div>
-                  }
-                </div>
-              }
             </li>
           } @empty {
             @if (!pendingUserText()) {
@@ -413,60 +314,26 @@ let composerSeq = 0;
         </p>
       }
 
-      <form class="border-t border-[var(--el-border)] p-3" (ngSubmit)="submitMessage()">
-        <label [for]="composerId" class="visually-hidden">
-          {{ 'CHAT.COMPOSER_LABEL' | translate }}
-        </label>
-        <div
-          class="flex items-end gap-2"
-          [class.mx-auto]="isConsole()"
-          [class.max-w-3xl]="isConsole()"
-        >
-          <textarea
-            #composerRef
-            [id]="composerId"
-            data-testid="chat-composer"
-            name="messageText"
-            rows="2"
-            [value]="draftText()"
-            (input)="onComposerInput($event)"
-            (compositionend)="onCompositionEnd($event)"
-            (keydown)="onComposerKeydown($event)"
-            [placeholder]="'CHAT.COMPOSER_PLACEHOLDER' | translate"
-            class="min-h-10 flex-1 resize-y rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-3 py-2 text-xs text-[var(--el-text)]"
-          ></textarea>
-          @if (isConsole() && !isPhone()) {
-            <button
-              type="button"
-              disabled
-              class="min-h-9 rounded-[var(--el-radius)] border border-[var(--el-border)] px-2 text-sm opacity-50"
-              [attr.aria-label]="'CONSOLE.ATTACH_SOON' | translate"
-              [title]="'CONSOLE.ATTACH_SOON' | translate"
-              data-testid="composer-attach"
-            >
-              📎
-            </button>
-          }
-          <els-voice-button
-            [targetInput]="composerRef"
-            (transcribed)="onVoiceTranscribed(composerRef.value)"
-          />
-          <button
-            type="submit"
-            data-testid="chat-send"
-            [disabled]="
-              sending() ||
-              replying() ||
-              !draftText().trim() ||
-              !selectedTarget() ||
-              targetUnavailable()
-            "
-            class="min-h-9 rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
-          >
-            {{ 'CHAT.SEND' | translate }}
-          </button>
-        </div>
-      </form>
+      <div
+        class="px-3 pb-3 pt-2"
+        [class.mx-auto]="isConsole()"
+        [class.w-full]="isConsole()"
+        [class.max-w-3xl]="isConsole() && !isPhone()"
+      >
+        <els-chat-composer
+          #composer
+          [(text)]="draftText"
+          [options]="targetOptions()"
+          [selectedKey]="selectedTargetKey()"
+          [targetUnavailable]="targetUnavailable()"
+          [busy]="sending() || replying()"
+          [usedTokens]="usedTokens()"
+          (send)="submitMessage($event)"
+          (selectTarget)="onTargetSelected($event.target)"
+          (connectModels)="connectModels()"
+          (voiceInput)="inputMode = 'voice'"
+        />
+      </div>
     </div>
   `,
 })
@@ -513,7 +380,6 @@ export class ChatPanelComponent {
     () => this.unavailableTarget()?.key === this.selectedTargetKey(),
   );
   readonly selectedTarget = signal<ChatTarget | null>(null);
-  readonly mode = signal<ChatMode>('CHAT_ONLY');
   readonly messages = signal<ChatMessage[]>([]);
   readonly draftText = signal('');
   readonly sending = signal(false);
@@ -527,28 +393,34 @@ export class ChatPanelComponent {
   /** Лента «прилипает» к низу, пока пользователь не прокрутил вверх. */
   private stickToBottom = true;
 
-  private inputMode: 'text' | 'voice' = 'text';
-  private lastCompositionEndAt: number | null = null;
+  inputMode: 'text' | 'voice' = 'text';
+  private readonly composer = viewChild<ChatComposerComponent>('composer');
+  private readonly router = inject(Router);
 
   readonly selectedTargetKey = computed(() => {
     const t = this.selectedTarget();
     return t ? serializeChatTarget(t) : '';
   });
 
-  readonly isProviderTarget = computed(() => this.selectedTarget()?.type === 'provider');
   readonly isConsole = computed(() => this.variant() !== 'drawer');
   readonly isPhone = computed(() => this.variant() === 'phone');
   readonly selectedTargetLabel = computed(
     () => this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.label ?? null,
   );
-  readonly composerId = `chat-composer-input-${++composerSeq}`;
   readonly hints = computed(() => this.hintKeys() ?? CONSOLE_HINTS);
 
-  readonly jobSession = inject(AgentJobSession);
-  /** Кнопки публикации — только у последнего диффа треда. */
-  readonly lastDiffMessageId = computed(
-    () => [...this.messages()].reverse().find((m) => m.fileDiff !== undefined)?.id ?? null,
-  );
+  /**
+   * V3-11b: занятый контекст — по последнему ответу модели (вход + выход, как считает провайдер);
+   * без ответов — грубая оценка по тексту ленты. Черновик и вложения добавляет композер.
+   */
+  readonly usedTokens = computed(() => {
+    const msgs = this.messages();
+    const last = [...msgs]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.status !== 'QUEUED' && m.inputTokens !== undefined);
+    if (last) return (last.inputTokens ?? 0) + (last.outputTokens ?? 0);
+    return msgs.reduce((sum, m) => sum + estimateTokens(m.content), 0);
+  });
 
   constructor() {
     void this.models.ensureLoaded().then(() => {
@@ -567,12 +439,9 @@ export class ChatPanelComponent {
       const currentThread = this.thread();
       if (!currentThread) {
         this.messages.set([]);
-        this.mode.set('CHAT_ONLY');
         return;
       }
 
-      this.mode.set(currentThread.mode);
-      if (currentThread.worktreeJobId) void this.jobSession.open(currentThread.worktreeJobId);
       this.selectedTarget.set(currentThread.target);
       this.ensureOptionExists(currentThread.target);
       void this.loadMessages(currentThread.id);
@@ -632,83 +501,34 @@ export class ChatPanelComponent {
     if (first) this.selectedTarget.set(first.target);
   }
 
-  async setMode(next: ChatMode): Promise<void> {
-    if (next === 'FILE_WRITE' && this.isProviderTarget()) {
-      return;
-    }
-    this.mode.set(next);
-    const active = this.thread();
-    if (active && active.mode !== next) {
-      try {
-        const updated = await this.api.updateChatThread(active.id, { mode: next });
-        this.threadUpdated.emit(updated);
-      } catch (error) {
-        this.mode.set(active.mode);
-        this.store.notify(
-          apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
-          'error',
-        );
-      }
-    }
-  }
-
-  async onTargetSelectChange(event: Event): Promise<void> {
-    const key = (event.target as HTMLSelectElement | null)?.value ?? '';
-    const option = this.targetOptions().find((o) => o.key === key);
-    if (!option) return;
-
-    const nextTarget = option.target;
-    const nextMode: ChatMode = nextTarget.type === 'provider' ? 'CHAT_ONLY' : this.mode();
+  /** Смена модели посреди диалога (история треда сохраняется, у реплик — свой `modelUsed`). */
+  async onTargetSelected(nextTarget: ChatTarget): Promise<void> {
     this.selectedTarget.set(nextTarget);
-    this.mode.set(nextMode);
-
+    this.ensureOptionExists(nextTarget);
     const active = this.thread();
-    if (active) {
-      try {
-        const updated = await this.api.updateChatThread(active.id, {
-          target: nextTarget,
-          mode: nextMode,
-        });
-        this.threadUpdated.emit(updated);
-      } catch (error) {
-        this.store.notify(
-          apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
-          'error',
-        );
-      }
+    if (!active) return;
+    try {
+      const updated = await this.api.updateChatThread(active.id, { target: nextTarget });
+      this.threadUpdated.emit(updated);
+    } catch (error) {
+      this.store.notify(
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
+        'error',
+      );
     }
   }
 
-  onComposerInput(event: Event): void {
-    this.inputMode = 'text';
-    this.draftText.set((event.target as HTMLTextAreaElement | null)?.value ?? '');
-  }
-
-  onVoiceTranscribed(value: string): void {
-    this.inputMode = 'voice';
-    this.draftText.set(value);
-  }
-
-  onCompositionEnd(event: CompositionEvent): void {
-    // Защита от инверсии порядка событий в Safari (WebKit bug 165004).
-    this.lastCompositionEndAt = event.timeStamp;
-  }
-
-  onComposerKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Enter' || event.shiftKey) return;
-    event.preventDefault();
-    if (event.isComposing) return;
-    if (
-      this.lastCompositionEndAt !== null &&
-      Math.abs(event.timeStamp - this.lastCompositionEndAt) < 50
-    ) {
-      return;
+  /** «Подключить модели…» из меню выбора модели: экран провайдеров в пульте или настройки. */
+  connectModels(): void {
+    if (this.isPhone()) {
+      this.openScreen.emit({ kind: 'settings', section: 'providers' });
+    } else {
+      void this.router.navigate(['/settings'], { queryParams: { tab: 'providers' } });
     }
-    void this.submitMessage();
   }
 
-  async submitMessage(): Promise<void> {
-    const text = this.draftText().trim();
+  async submitMessage(submit: ComposerSubmit): Promise<void> {
+    const text = submit.text.trim();
     const target = this.selectedTarget();
     if (!text || !target || this.sending() || this.targetUnavailable()) return;
 
@@ -723,7 +543,6 @@ export class ChatPanelComponent {
         const routineId =
           ctxWorkflowId === undefined ? this.store.activeWorkflowId() : ctxWorkflowId;
         currentThread = await this.api.createChatThread({
-          mode: this.mode(),
           target,
           ...(routineId ? { routineId } : {}),
         });
@@ -735,15 +554,15 @@ export class ChatPanelComponent {
         text,
         inputMode: this.inputMode,
         ...(context && { context }),
+        ...(submit.attachments.length > 0 && { attachments: submit.attachments }),
       });
       this.pendingUserText.set(null);
+      this.composer()?.clearAttachments();
       this.upsertMessage(response.message);
-      // V3-18: CHAT_ONLY возвращает реплику `QUEUED` — текст допечатает поток, итог придёт `chat.message`.
+      // V3-18: ответ — реплика `QUEUED`; текст допечатает поток, итог придёт `chat.message`.
       if (response.reply) {
         this.upsertMessage(response.reply);
       }
-      // FILE_WRITE: сообщение поставило задачу CHAT_FILE_WRITE — подписываемся на её ленту и публикацию.
-      if (response.jobId) void this.jobSession.open(response.jobId);
       this.inputMode = 'text';
     } catch (error) {
       this.pendingUserText.set(null);

@@ -309,20 +309,23 @@ export interface DeliveryReceipt {
 ```
 
 ### 3.6 Алерты, устройства, агенты, настройки
-Без изменений по форме V2 (archive §3.4–3.5) с заменой: `routineId → workflowId`, `AgentJobKind = 'CREATE_WORKFLOW' | 'EDIT_WORKFLOW' | 'EDIT_NODE' | 'CREATE_NODE' | 'ADD_SETTING' | 'CHAT_FILE_WRITE'`, `WorktreeKind = 'WORKFLOW' | 'NODE' | 'SETTING' | 'CHAT'`, `AlertAiDecision` (U03) сохраняется. Path-allowlist — `agentPathAllowlist(kind)` (§12).
+Без изменений по форме V2 (archive §3.4–3.5) с заменой: `routineId → workflowId`, `AgentJobKind = 'CREATE_WORKFLOW' | 'EDIT_WORKFLOW' | 'EDIT_NODE' | 'CREATE_NODE' | 'ADD_SETTING' | 'CHAT_FILE_WRITE'`, `WorktreeKind = 'WORKFLOW' | 'NODE' | 'SETTING' | 'CHAT'`, `AlertAiDecision` (U03) сохраняется. Path-allowlist — `agentPathAllowlist(kind)` (§12). `CHAT_FILE_WRITE` с V3-11b из чата не создаётся (режима чата больше нет); запись документации/скиллов по просьбе из чата идёт через `agent_instructions` (V3-19), kind и allowlist сохраняются для этого пути.
 
 ### 3.7 Чат пульта (`chat.ts`)
 ```ts
 export type ChatScopeType = 'PROJECT' | 'WORKFLOW' | 'NODE';
-export type ChatMode = 'CHAT_ONLY' | 'FILE_WRITE';     // пульт — CHAT_ONLY (Read-Only)
+// V3-11b: режима чата нет — пульт всегда Read-Only («Мозг»); изменения файлов — только «Руки»:
+// agent_instructions → git worktree (§16.4). Колонка chat_threads.mode в БД — legacy до V3-28.
 export type OutboxStatus = 'QUEUED' | 'COMPLETED' | 'FAILED';
-export interface ChatThread { id; tenantId; namespace; title; mode; target: ChatTarget;
+export interface ChatThread { id; tenantId; namespace; title; target: ChatTarget;
   scopeType: ChatScopeType; scopeId?: string; rollingSummary?: string; delegationPolicy?: unknown; createdAt; updatedAt }
+export interface ChatAttachment { name: string; mimeType: string; sizeBytes: number; text: string } // V3-11b
 export interface ChatMessage { id; tenantId; threadId; role: 'user' | 'assistant' | 'system'; content: string;
   status: OutboxStatus; modelUsed?: string; inputTokens?: number; outputTokens?: number;
+  attachments?: ChatAttachment[];                        // только user: ≤ 5 файлов, ≤ 256 КБ текста суммарно
   cards?: ChatCard[];                                    // карточки пульта (§16.3)
   toolCalls?: Array<{ tool: string; tier: 1 | 2 | 3; status: 'ok' | 'error'; durationMs: number }>;
-  draftWorkflow?: WorkflowGraph; fileDiff?: WorktreeDiff; createdAt }
+  draftWorkflow?: WorkflowGraph; createdAt }
 export type ChatCard =
   | { type: 'workflow'; workflowId: string }
   | { type: 'run'; workflowRunId: string }
@@ -331,6 +334,14 @@ export type ChatCard =
   | { type: 'agent_instruction'; instructionId: string }
   | { type: 'memory_hits'; hits: Array<{ pointId: string; title: string; rawEntryIds: string[] }> };
 ```
+- **Вложения (V3-11b):** композер читает текстовые документы в браузере (md, txt, json, csv, код…) и шлёт
+  их в `PostChatMessageRequest.attachments`; сервер хранит их в `chat_messages.attachments` (та же запись
+  `INSERT`, «2 записи на сообщение» сохраняются) и передаёт модели **только** через `wrapExternalData()`
+  (`source="chat_attachment"`). Бинарные файлы (PDF, изображения, аудио) — через `artifactId` (V3-20) → OCR/STT.
+- **Окно контекста (V3-11b):** `ProviderModelInfo.contextWindow` (LM Studio `/api/v0/models`, Gemini
+  `inputTokenLimit`), иначе оценка `contextWindowFor(modelId)` из `@elsync/shared/console-core`. Индикатор
+  композера = токены последнего ответа (вход + выход) + оценка черновика и вложений; 80 % — жёлтый, 100 % — красный.
+  Это подсказка: обрезку делает Sliding Window сервера (`rollingSummary` + 6–9 реплик).
 
 ---
 
@@ -645,6 +656,20 @@ Angular 22 Standalone + Signals (`signal`, `computed`, `linkedSignal`, `input()`
 | `/alerts`, `/devices`, `/settings`, `/jobs/:id` | Как V2 (из навигатора) |
 | `/lab` | Dev-only галерея состояний (UI-First) |
 
+**Левая панель (V3-11b):** пункты с SVG-иконкой **и подписью** (Обзор, Сценарии, Алерты, Устройства, Архив,
+Настройки) + подсказка-описание; панель сворачивается в рейку «иконка + короткая подпись» (выбор — в
+`localStorage`), по умолчанию развёрнута с 1024 px. У «Сценариев» — шеврон дерева папок. Mobile — нижняя навигация
+с теми же иконками.
+
+**Где живут действия (V3-11b, best practice n8n / Figma / Linear):** верхняя панель — только статус системы и
+глобальные переключатели (ядро, Queue Mode, tenant, устройства, алерты, бюджет, «Пульт», язык; в `pnpm dev:ui` —
+бейдж «Демо-данные»). Действия над сущностью — рядом с сущностью:
+| Действие | Место |
+|---|---|
+| Каталог узлов (Триггеры / Действия / Доставка) | редактор сценария: кнопка «+ Узел» (диалог-каталог с вкладками и поиском), клавиша `/` |
+| Создать узел по описанию, переименовать, **экспорт JSON** | меню «⋯» в заголовке сценария (экспорт — ещё и в контекстном меню дерева) |
+| Новый сценарий, новая папка, **импорт из файла**, каталог | раздел «Сценарии»: кнопка «+ Создать сценарий» и меню «⋯» рядом |
+
 > **V3-11a:** чат и пульт объединены в **пульт-«телефон»** справа (§16.7). Схема ниже — исходная
 > раскладка V3-09: статусная полоса без селектора контекста и модели (они внутри «телефона»),
 > лента и split-view работают так же.
@@ -666,6 +691,10 @@ Angular 22 Standalone + Signals (`signal`, `computed`, `linkedSignal`, `input()`
 └──────┴────────────────────────────────────────────────────────────┴───────────────────────────┘
 ```
 - **Статусная полоса:** здоровье ядра и воркеров (`core.status`), устройства, открытые алерты (клик → карточки в ленте), индикатор `TokenBudget`, селектор контекста `PROJECT / WORKFLOW / NODE`, горячий переключатель модели/провайдера (история треда едина, у реплик бейдж `modelUsed`).
+- **Композер (V3-11b, как в Gemini / Claude):** одно скруглённое поле — сверху чипы вложений, растущий textarea,
+  снизу панель `[+ документ] [Модель ▾] … [◔ контекст %] [🎙] [↑]`. «Модель ▾» — чип с меню по группам
+  **Локальные / Облачные / CLI-агенты** (имя модели, источник, окно контекста, ✓ у выбранной) и пунктом
+  «Подключить модели…» (экран провайдеров в пульте). Переключателя «Общение / Создание файлов» нет.
 - **Лента:** DB-First отправка (INSERT QUEUED → `chat_realtime` → `chat.stream.delta` в RAM → один UPDATE), 🎙 (`/stt`), 📎 (артефакт → OCR/STT по типу). Реализовано в V3-18: `POST` возвращает реплику `QUEUED`, один ответ на тред за раз (409 `CHAT_THREAD_BUSY`); окно — 6–9 последних завершённых реплик, более ранние покрыты `rollingSummary` (шаг 4, профиль `subagent_tier1`).
 - **Mobile (≤ 640 px):** навигатор — нижняя панель, split-view — полноэкранный лист поверх ленты.
 
@@ -695,7 +724,7 @@ Angular 22 Standalone + Signals (`signal`, `computed`, `linkedSignal`, `input()`
 │ ⚠    │                                              │ │● Сценарий · Узел │ │
 │ 📱   │                                              │ │  QR / настройки  │ │
 │ ⚙    │                                              │ │  или лента чата  │ │
-│      │                                              │ │[модель ▾][🎙][➤]│ │
+│      │                                              │ │[+][модель▾] ◔🎙↑│ │
 └──────┴──────────────────────────────────────────────┴─╰─────────────────╯─┘
 ```
 - **Контекст из навигации:** `consoleContextFromUrl(url)` → `ConsoleContext { surface, scopeType, workflowId?, nodeId?, section?, entityId?, deviceId? }` (`@elsync/shared`); выбор узла на холсте сужает до `NODE`. Контекст уходит в `POST /chat/threads/:id/messages` (`context`, опционально) и попадает в промпт Read-Only ассистента (`consoleContext` в обёрнутом `project_context`); права и тред от него не меняются. Ручного селектора контекста нет.
@@ -703,6 +732,7 @@ Angular 22 Standalone + Signals (`signal`, `computed`, `linkedSignal`, `input()`
 - **Вкладки-экраны `ConsoleScreen`:** `chat` (всегда первая), `node` (подключение: QR мессенджера, URL/curl вебхука, проверка QuickJS + настройки узла только на чтение), `settings` (раздел настроек + «Добавить настройку»), `data` (снапшот шага или inline-батч `INodeExecutionData[]` — ответы Action/MCP). Не больше 4 вкладок кроме чата — старые вытесняются.
 - **Ассистент предлагает экран:** структурированный ответ может содержать `openScreen { kind: 'settings', section }` → карточка `ChatCard { type: 'screen' }` («Открыть настройки: Провайдеры»). Экраны с id сущностей из ответа модели не принимаются.
 - **Модели — только реально подключённые** (`ConnectedModelsService`): включённые провайдеры, чей `/models` ответил сейчас; без эмбеддингов/STT/rerank (`isChatCapableModelId`); CLI-агенты без проваленной проверки. Цель старого треда, которой больше нет, показывается «— недоступна», отправка запрещена.
+- **Автообнаружение локальных серверов (V3-11b):** баннер «Найден LM Studio / Ollama → Подключить» создаёт провайдера (`POST /providers`), после чего его модели сразу появляются в группе «Локальные». В стенде `pnpm dev:ui` провайдеры и модели — фикстуры (бейдж «Демо-данные» в верхней панели); мок повторяет то же поведение (подключение добавляет провайдера, у локальных — свои модели).
 - **Раскладка:** ≥ 1280 px — закреплённая колонка; 640–1280 px — выезжает поверх (кнопка «Пульт» в верхней панели); ≤ 640 px — во весь экран без корпуса (кнопка «Пульт» в нижней навигации). Пульт и экраны грузятся лениво (`@defer`), начальный бандл тянет только `@elsync/shared/console-core` (без Zod).
 - **Устройства-пульты (задел):** хост пульта — `ConsoleHostKind = web_panel | device`; команды `ConsoleRemoteCommand` (`open_screen`, `set_context`) веб-панель исполняет локально (`PhoneConsoleService.execute`), устройство (личный телефон как пульт/точка запуска) получит их событием `console.command` в комнате `device:<id>` — транспорт и авторизация устройства — отдельный тикет.
 

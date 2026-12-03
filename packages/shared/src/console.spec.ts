@@ -4,6 +4,9 @@ import {
   PROJECT_CONSOLE_CONTEXT,
   consoleContextKey,
   consoleScreenId,
+  contextWindowFor,
+  DEFAULT_CONTEXT_WINDOW,
+  estimateTokens,
   isChatCapableModelId,
 } from './console-core.js';
 import {
@@ -128,5 +131,21 @@ describe('isChatCapableModelId', () => {
     ]) {
       expect(isChatCapableModelId(id), id).toBe(true);
     }
+  });
+});
+
+describe('V3-11b: окно контекста и оценка токенов', () => {
+  it('значение провайдера важнее оценки; семейства моделей; запасное значение', () => {
+    expect(contextWindowFor('qwen2.5-coder-32b-instruct-mlx', 32_768)).toBe(32_768);
+    expect(contextWindowFor('claude-sonnet-5-5')).toBe(200_000);
+    expect(contextWindowFor('gemini-3-flash')).toBe(1_000_000);
+    expect(contextWindowFor('hermes-4-70b-mlx')).toBe(131_072);
+    expect(contextWindowFor('my-tiny-model', null)).toBe(DEFAULT_CONTEXT_WINDOW);
+  });
+
+  it('оценка токенов: пусто — 0, латиница ~4 символа, кириллица плотнее', () => {
+    expect(estimateTokens('')).toBe(0);
+    expect(estimateTokens('abcdefgh')).toBe(2);
+    expect(estimateTokens('привет')).toBeGreaterThan(estimateTokens('privet'));
   });
 });

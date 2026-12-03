@@ -34,34 +34,42 @@
     "TREE": "Tree",
     "TREE_TOGGLE": "Show or hide the workflow tree",
     "TREE_CLOSE": "Close the workflow tree",
-    "OVERVIEW": "Overview"
+    "OVERVIEW": "Overview",
+    "EXPAND": "Expand sidebar",
+    "COLLAPSE": "Collapse sidebar",
+    "HINT": {
+      "OVERVIEW": "Overview: system state, runs and attention",
+      "WORKFLOWS": "Workflows: tree, canvas and runs",
+      "ALERTS": "Alerts: paused runs that need a decision",
+      "DEVICES": "Devices: phones, computers and consoles",
+      "ARCHIVE": "Archive: archived workflows",
+      "SETTINGS": "Settings: models, providers, tokens, integrations"
+    }
   },
   "TOPBAR": {
-    "EXPORT": "Export",
-    "IMPORT": "Import",
-    "TRIGGERS": "Triggers",
-    "ACTIONS": "Actions",
-    "DESTINATIONS": "Destinations",
-    "ADD_NODE": "+ Add node",
     "SEARCH_NODES": "Search nodes",
     "NO_NODES": "No nodes found",
     "OPEN_CHAT_DRAWER": "Open project chat",
     "CLOSE_CHAT_DRAWER": "Close project chat",
     "LAB": "🧪 Lab",
-    "LAB_ARIA": "Open UI lab (dev only)"
+    "LAB_ARIA": "Open UI lab (dev only)",
+    "MOCK_DATA": "Demo data",
+    "MOCK_DATA_HINT": "pnpm dev:ui stand: providers, models and workflows are fixtures, not your server. Real models — run pnpm dev."
   },
   "TREE": {
     "SIDEBAR_LABEL": "Folders and workflows tree",
     "EMPTY": "No folders or workflows yet",
-    "ADD_FOLDER": "+ Folder",
-    "CATALOG": "Catalog",
+    "ADD_FOLDER": "New folder",
+    "CATALOG": "Node catalog",
     "CREATE_WORKFLOW": "+ Create workflow",
     "TOGGLE_FOLDER": "Expand or collapse folder {{name}}",
     "WORKFLOW_ACTIONS": "Actions for workflow {{name}}",
     "RENAME": "Rename",
     "ARCHIVE": "Archive",
     "EXPORT_JSON": "Export JSON",
-    "NO_WORKFLOWS_IN_FOLDER": "Empty"
+    "NO_WORKFLOWS_IN_FOLDER": "Empty",
+    "IMPORT": "Import workflow from file…",
+    "MORE_ACTIONS": "More: folder, import, catalog"
   },
   "STATUS": {
     "DRAFT": "Draft",
@@ -309,17 +317,11 @@
     "TARGET_LABEL": "Model / agent",
     "NO_TARGETS": "No providers or CLI agents available",
     "TARGET_CLI_DEFAULT": "{{agent}} (default)",
-    "MODE_GROUP_LABEL": "Chat mode",
-    "MODE_CHAT_ONLY": "Chat",
-    "MODE_FILE_WRITE": "Create files",
-    "MODE_FILE_WRITE_HINT": "Available only with a CLI agent target",
     "COMPOSER_LABEL": "Message",
-    "COMPOSER_PLACEHOLDER": "Ask about architecture or request a draft prompt…",
+    "COMPOSER_PLACEHOLDER": "Ask anything or attach a document…",
     "SEND": "Send",
     "EMPTY_MESSAGES": "No messages yet.",
     "TOKEN_USAGE": "Tokens recorded ({{id}})",
-    "FILE_DIFF_TITLE": "Worktree branch changes: {{branch}}",
-    "FILE_DIFF_OUTSIDE_ALLOWLIST": "Outside allowlist",
     "DRAFT_PROMPT": {
       "BADGE": "Draft prompt",
       "GOAL_WORKFLOW": "For workflow",
@@ -327,11 +329,26 @@
       "TEST_WORKFLOW": "Test in workflow creation",
       "CREATE_NODE": "Create node from prompt"
     },
-    "FILE_DIFF_PATCH": "Show patch",
     "TARGET_CLI_LOCAL": "{{agent}} → {{model}}",
     "TARGET_UNAVAILABLE": "{{name}} — unavailable",
     "STREAMING": "typing…",
-    "REPLY_FAILED": "Reply failed"
+    "REPLY_FAILED": "Reply failed",
+    "MODEL_PICKER_ARIA": "Model: {{model}}. Change model",
+    "MODEL_GROUP": {
+      "local": "Local",
+      "cloud": "Cloud",
+      "cli": "CLI agents"
+    },
+    "CONTEXT_WINDOW_HINT": "Model context window (tokens)",
+    "CONTEXT_HINT": "Context: ≈{{used}} of {{total}} tokens ({{percent}}%). Older turns are summarized automatically.",
+    "CONNECT_MODELS": "Connect models…",
+    "ATTACH": "Attach a document",
+    "ATTACH_HINT": "Text documents (md, txt, json, csv, code…): up to {{max}} files, {{kb}} KB total",
+    "ATTACH_REMOVE": "Remove {{name}}",
+    "ATTACH_TOO_MANY": "No more than {{max}} files per message",
+    "ATTACH_TOO_BIG": "“{{name}}” does not fit: attachments are limited to {{kb}} KB total",
+    "ATTACH_NOT_TEXT": "“{{name}}” is not a text file; binary files will go through artifacts",
+    "REPLYING": "Assistant is replying…"
   },
   "VOICE": {
     "START": "Voice input",
@@ -643,6 +660,10 @@
       "CHAT_STREAMING": {
         "TITLE": "Streaming chat reply",
         "DESC": "DB-First: QUEUED reply printed by deltas, per-reply model badge, FAILED"
+      },
+      "CONSOLE_COMPOSER": {
+        "TITLE": "Console composer",
+        "DESC": "Single chat mode: model chip with menu (local / cloud / CLI), document attachments, context indicator, voice and send"
       }
     },
     "WORKTREE_V3": {
@@ -758,7 +779,6 @@
     "HINT_SHOW_WORKFLOW": "Show the B/W photos workflow",
     "HINT_ALERTS": "Which alerts are open?",
     "HINT_DRAFT": "Draft a prompt for a new workflow",
-    "ATTACH_SOON": "Attachments arrive in V3-20/21",
     "ATTENTION": "Needs attention"
   },
   "ARCHIVE": {
@@ -947,5 +967,12 @@
     "ALL_WORKFLOWS": "All workflows →",
     "NO_WORKFLOWS": "No workflows yet — describe a task in the chat.",
     "OPEN_CHAT": "Open chat →"
+  },
+  "WORKSPACE": {
+    "ADD_NODE": "Node",
+    "ADD_NODE_HINT": "Add a node from the catalog (/ key)",
+    "MORE_ACTIONS": "Workflow actions",
+    "NODE_CATALOG": "Node catalog",
+    "CREATE_NODE_BY_PROMPT": "Create node from a prompt…"
   }
 }

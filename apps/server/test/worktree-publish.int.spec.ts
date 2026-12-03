@@ -285,7 +285,6 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
       (
         await api('POST', '/chat/threads', {
           title: 'File write test',
-          mode: 'FILE_WRITE',
           target: { type: 'cli', agent: 'claude_cli' },
         })
       ).json,
@@ -745,25 +744,11 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
       );
     };
 
-    // Чат CHAT_ONLY: отвечает, сохраняет tokenUsageId и draftPrompt, оборачивает external_data, переключение на Ollama работает, FILE_WRITE + provider → 400
-    expect(
-      (
-        await api('POST', '/chat/threads', {
-          mode: 'FILE_WRITE',
-          target: {
-            type: 'provider',
-            providerId: anthropicProvider.id,
-            modelId: 'claude-sonnet-test',
-          },
-        })
-      ).status,
-    ).toBe(400);
-
+    // Чат (V3-11b — один Read-Only режим): отвечает, сохраняет tokenUsageId и draftPrompt, оборачивает external_data, переключение на Ollama работает
     const thread = ChatThreadSchema.parse(
       (
         await api('POST', '/chat/threads', {
           title: 'Архитектура рутины',
-          mode: 'CHAT_ONLY',
           target: {
             type: 'provider',
             providerId: anthropicProvider.id,

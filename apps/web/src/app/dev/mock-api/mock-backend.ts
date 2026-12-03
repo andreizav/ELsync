@@ -7,10 +7,15 @@ import {
 } from '@angular/common/http';
 import { Injectable, signal } from '@angular/core';
 import type {
+  AiProvider,
   Alert,
+  ChatAttachment,
   ChatMessage,
   ChatThread,
   ErrorResponse,
+  LocalProviderDiscovery,
+  ProviderModelInfo,
+  ProviderType,
   RealtimeEventType,
   RealtimeEvents,
   RunView,
@@ -167,6 +172,8 @@ export class MockBackend {
   private readonly threads: ChatThread[] = MOCK_CHAT_THREADS.map((t) => ({ ...t }));
   private readonly inputRequests: UserInputRequest[] = [{ ...MOCK_USER_INPUT }];
   private readonly budgets: TokenBudgetStatus[] = MOCK_TOKEN_BUDGETS.map((b) => ({ ...b }));
+  /** V3-11b: провайдеры стенда изменяемы — «Подключить» из баннера реально добавляет провайдера. */
+  private readonly providers: AiProvider[] = MOCK_PROVIDERS.map((p) => ({ ...p }));
   private readonly routes: Route[] = this.buildRoutes();
 
   // ── Realtime ────────────────────────────────────────────────────
@@ -579,18 +586,30 @@ export class MockBackend {
       {
         method: 'POST',
         pattern: /^\/chat\/threads\/([^/]+)\/messages$/,
-        populated: (m, req) => this.postChat(m[1] ?? '', String(json(req)['text'] ?? '')),
+        populated: (m, req) => {
+          const body = json(req);
+          return this.postChat(
+            m[1] ?? '',
+            String(body['text'] ?? ''),
+            Array.isArray(body['attachments']) ? (body['attachments'] as ChatAttachment[]) : [],
+          );
+        },
       },
-      { method: 'GET', pattern: /^\/providers$/, populated: () => MOCK_PROVIDERS },
+      { method: 'GET', pattern: /^\/providers$/, populated: () => this.providers },
+      {
+        method: 'POST',
+        pattern: /^\/providers$/,
+        populated: (_m, req) => this.createProvider(json(req)),
+      },
       {
         method: 'GET',
         pattern: /^\/providers\/local-discovery$/,
-        populated: () => MOCK_LOCAL_DISCOVERY,
+        populated: () => this.localDiscovery(),
       },
       {
         method: 'GET',
         pattern: /^\/providers\/([^/]+)\/models$/,
-        populated: () => MOCK_PROVIDER_MODELS,
+        populated: (m) => this.providerModels(m[1] ?? ''),
       },
       { method: 'GET', pattern: /^\/model-profiles$/, populated: () => MOCK_MODEL_PROFILES },
       { method: 'GET', pattern: /^\/model-prices$/, populated: () => MOCK_MODEL_PRICES },
@@ -723,7 +742,6 @@ export class MockBackend {
       id: mockId(++this.seq),
       tenantId: TENANT,
       title: typeof body['title'] === 'string' ? body['title'] : 'Новый диалог',
-      mode: body['mode'] === 'FILE_WRITE' ? 'FILE_WRITE' : 'CHAT_ONLY',
       target: (body['target'] as ChatThread['target'] | undefined) ?? base.target,
       ...(routineId && { routineId }),
       scopeType: 'PROJECT',
@@ -734,8 +752,46 @@ export class MockBackend {
     return thread;
   }
 
-  private postChat(threadId: string, text: string): Json {
+  private createProvider(body: Record<string, unknown>): AiProvider {
+    const type = String(body['type'] ?? 'OPENAI_COMPAT') as ProviderType;
+    const provider: AiProvider = {
+      id: mockId(++this.seq),
+      type,
+      name: typeof body['name'] === 'string' ? body['name'] : type,
+      baseUrl: typeof body['baseUrl'] === 'string' ? body['baseUrl'] : null,
+      enabled: body['enabled'] !== false,
+      apiKey: null,
+      lastCheckAt: new Date().toISOString(),
+      lastCheckOk: true,
+    };
+    this.providers.push(provider);
+    return provider;
+  }
+
+  private localDiscovery(): LocalProviderDiscovery[] {
+    return MOCK_LOCAL_DISCOVERY.map((d) => ({
+      ...d,
+      configuredProviderId: this.providers.find((p) => p.type === d.type)?.id ?? null,
+    }));
+  }
+
+  /** Модели — по типу провайдера: у локальных — найденные автообнаружением, у Anthropic — облачные. */
+  private providerModels(providerId: string): ProviderModelInfo[] | MockError {
+    const provider = this.providers.find((p) => p.id === providerId);
+    if (!provider) return notFound('провайдер');
+    if (provider.type === 'ANTHROPIC') return MOCK_PROVIDER_MODELS;
+    return MOCK_LOCAL_DISCOVERY.find((d) => d.type === provider.type)?.models ?? [];
+  }
+
+  private postChat(threadId: string, text: string, attachments: ChatAttachment[] = []): Json {
     const now = new Date().toISOString();
+    const thread = this.threads.find((t) => t.id === threadId);
+    const modelUsed = thread
+      ? thread.target.type === 'provider'
+        ? thread.target.modelId
+        : (thread.target.modelId ?? thread.target.agent)
+      : 'mock-model';
+    const docs = attachments.map((a) => a.name).join(', ');
     const trimmed = text.trim();
     // V3-15: /команда в пульте → карточка запуска в ленте.
     const slashCmd = /^\/[a-z][a-z0-9-]*/i.exec(trimmed)?.[0];
@@ -748,6 +804,7 @@ export class MockBackend {
       threadId,
       role: 'user',
       content: text,
+      ...(attachments.length > 0 && { attachments }),
       status: 'COMPLETED',
       createdAt: now,
     };
@@ -760,12 +817,15 @@ export class MockBackend {
         ? `Запущено по команде ${slashCmd}: «${WORKFLOW_DETAIL.workflow.name}»`
         : showWorkflow
           ? `Сценарий «${WORKFLOW_DETAIL.workflow.name}» — карточка ниже: запуск, вкл/выкл, клон и граф.`
-          : `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
+          : docs
+            ? `mock: прочитал документы (${docs}) как данные. Пульт Read-Only — изменения пойдут через agent_instructions.`
+            : `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
       ...(cmdRun && { cards: [{ type: 'run' as const, workflowRunId: cmdRun.id }] }),
       ...(showWorkflow && { cards: [{ type: 'workflow' as const, workflowId: WORKFLOW_ID }] }),
       status: 'COMPLETED',
-      modelUsed: 'mock-model',
-      inputTokens: 120,
+      modelUsed,
+      inputTokens:
+        1_200 + Math.ceil((text.length + attachments.reduce((n, a) => n + a.text.length, 0)) / 4),
       outputTokens: 24,
       createdAt: now,
     };
@@ -783,7 +843,7 @@ export class MockBackend {
       role: 'assistant',
       content: '',
       status: 'QUEUED',
-      modelUsed: 'mock-model',
+      modelUsed,
       createdAt: now,
     };
     this.messages.push(queued);

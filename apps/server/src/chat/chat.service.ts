@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
-  ChatTargetSchema,
   type ChatCard,
   type ChatMessage,
   type ChatTarget,
@@ -11,8 +10,6 @@ import {
   type PostChatMessageResponse,
   type UpdateChatThreadRequest,
 } from '@elsync/shared';
-import { AgentJobsQueueService } from '../agents/agent-jobs-queue.service.js';
-import { AgentJobsService } from '../agents/agent-jobs.service.js';
 import { CliAgentsService } from '../agents/cli-agents.service.js';
 import type { AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -24,20 +21,18 @@ import { toChatMessageDto, toChatThreadDto } from './chat-mapper.js';
 import { ChatRealtimeQueueService } from './chat-realtime-queue.service.js';
 
 /**
- * Чат проекта (§3.7, §8.2, T08a/T08b, V3-18):
- * - режим `CHAT_ONLY`: DB-First — `INSERT (QUEUED)` + задача `chat_realtime`, ответ (провайдер или
- *   CLI в `--permission-mode plan`) печатает воркер `ChatEngineService` потоком и одним `UPDATE`;
- * - режим `FILE_WRITE`: только с CLI-целью; постановка/продолжение `AgentJob` `CHAT_FILE_WRITE`
- *   в worktree `CHAT`, ответ и `fileDiff` приходят событием `chat.message`;
- * - переключение `target` и `mode` с проверкой `FILE_WRITE => cli`.
+ * Чат проекта (§3.7, §8.2, V3-18, V3-11b) — один режим, строго Read-Only:
+ * DB-First — `INSERT (QUEUED)` + задача `chat_realtime`, ответ (провайдер или CLI в
+ * `--permission-mode plan`) печатает воркер `ChatEngineService` потоком и одним `UPDATE`;
+ * вложения-документы сохраняются с репликой пользователя и попадают в промпт через
+ * `wrapExternalData()`. Разделения «Общение / Создание файлов» нет (V3-11b): изменения файлов —
+ * только `agent_instructions` → git worktree (V3-19).
  */
 @Injectable()
 export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeService,
-    private readonly agentJobs: AgentJobsService,
-    private readonly agentJobsQueue: AgentJobsQueueService,
     private readonly cliAgents: CliAgentsService,
     private readonly events: EventRunService,
     private readonly chatQueue: ChatRealtimeQueueService,
@@ -65,7 +60,6 @@ export class ChatService {
   }
 
   async createThread(tenantId: string, body: CreateChatThreadRequest): Promise<ChatThread> {
-    this.assertModeAndTarget(body.mode, body.target);
     await this.assertTargetExists(tenantId, body.target);
 
     if (body.folderId) {
@@ -101,7 +95,6 @@ export class ChatService {
       data: {
         tenantId,
         title: body.title ?? 'Новый диалог',
-        mode: body.mode,
         target: body.target as unknown as Prisma.InputJsonValue,
         workflowId: body.routineId ?? null,
         folderId: body.folderId ?? null,
@@ -125,9 +118,6 @@ export class ChatService {
       );
     }
 
-    const nextMode = body.mode ?? existing.mode;
-    const nextTarget = body.target ?? ChatTargetSchema.parse(existing.target);
-    this.assertModeAndTarget(nextMode, nextTarget);
     if (body.target) {
       await this.assertTargetExists(tenantId, body.target);
     }
@@ -136,7 +126,6 @@ export class ChatService {
       where: { id },
       data: {
         ...(body.title !== undefined && { title: body.title }),
-        ...(body.mode !== undefined && { mode: body.mode }),
         ...(body.target !== undefined && {
           target: body.target as unknown as Prisma.InputJsonValue,
         }),
@@ -177,110 +166,11 @@ export class ChatService {
     actor: AuditActor = {},
   ): Promise<PostChatMessageResponse> {
     const thread = await this.getThread(tenantId, threadId);
-    this.assertModeAndTarget(thread.mode, thread.target);
 
     const commandReply = await this.tryChatCommand(tenantId, thread.id, body, actor);
     if (commandReply) return commandReply;
 
-    if (thread.mode === 'FILE_WRITE') {
-      return this.postFileWriteMessage(tenantId, thread, body, actor);
-    }
-
     return this.enqueueReadOnlyReply(tenantId, thread, body);
-  }
-
-  private async postFileWriteMessage(
-    tenantId: string,
-    thread: ChatThread,
-    body: PostChatMessageRequest,
-    actor: AuditActor,
-  ): Promise<PostChatMessageResponse> {
-    if (thread.target.type !== 'cli') {
-      throw new ElsyncError(
-        'CHAT_MODE_TARGET_INVALID',
-        'Режим FILE_WRITE работает только с CLI-агентом',
-        { mode: thread.mode, targetType: thread.target.type },
-        { status: 400 },
-      );
-    }
-
-    const existingJob = thread.worktreeJobId
-      ? await this.prisma.agentJob.findFirst({
-          where: { id: thread.worktreeJobId, tenantId },
-          select: { id: true, status: true },
-        })
-      : null;
-
-    const canResume =
-      existingJob !== null &&
-      existingJob.status !== 'PUBLISHED' &&
-      existingJob.status !== 'DISCARDED';
-
-    if (canResume) {
-      if (
-        this.agentJobsQueue.isJobActive(existingJob.id) ||
-        existingJob.status === 'QUEUED' ||
-        existingJob.status === 'PREPARING' ||
-        existingJob.status === 'RUNNING' ||
-        existingJob.status === 'TESTING' ||
-        existingJob.status === 'PUBLISHING'
-      ) {
-        throw new ElsyncError(
-          'AGENT_JOB_BUSY',
-          'Задача сейчас выполняется; дождитесь завершения текущего шага',
-          { jobId: existingJob.id, status: existingJob.status },
-          { status: 409 },
-        );
-      }
-    }
-
-    const userMsgRow = await this.prisma.chatMessage.create({
-      data: {
-        tenantId,
-        threadId: thread.id,
-        role: 'user',
-        content: body.text,
-      },
-    });
-
-    try {
-      let jobId: string;
-      if (canResume) {
-        await this.agentJobs.postMessage(
-          tenantId,
-          existingJob.id,
-          { text: body.text, inputMode: body.inputMode },
-          actor,
-        );
-        jobId = existingJob.id;
-      } else {
-        const job = await this.agentJobs.createJob(
-          tenantId,
-          {
-            kind: 'CHAT_FILE_WRITE',
-            text: body.text,
-            inputMode: body.inputMode,
-            model: {
-              agent: thread.target.agent,
-              ...(thread.target.modelId !== undefined && { modelId: thread.target.modelId }),
-            },
-            chatThreadId: thread.id,
-          },
-          actor,
-        );
-        jobId = job.id;
-      }
-
-      await this.prisma.chatThread.update({
-        where: { id: thread.id },
-        data: { updatedAt: new Date() },
-      });
-
-      return { message: toChatMessageDto(userMsgRow), jobId };
-    } catch (error) {
-      await this.prisma.chatMessage.delete({ where: { id: userMsgRow.id } }).catch(() => {});
-      throw error;
-    }
   }
 
   /**
@@ -327,6 +217,9 @@ export class ChatService {
           threadId: thread.id,
           role: 'user',
           content: body.text,
+          ...(body.attachments?.length && {
+            attachments: body.attachments as unknown as Prisma.InputJsonValue,
+          }),
           createdAt: userAt,
         },
       });
@@ -445,17 +338,6 @@ export class ChatService {
     const reply = toChatMessageDto(assistantMsgRow);
     this.realtime.publish(tenantId, 'chat.message', reply, { chatId: threadId });
     return { message: toChatMessageDto(userMsgRow), reply };
-  }
-
-  private assertModeAndTarget(mode: 'CHAT_ONLY' | 'FILE_WRITE', target: ChatTarget): void {
-    if (mode === 'FILE_WRITE' && target.type !== 'cli') {
-      throw new ElsyncError(
-        'CHAT_MODE_TARGET_INVALID',
-        'Режим FILE_WRITE работает только с CLI-агентом',
-        { mode, targetType: target.type },
-        { status: 400 },
-      );
-    }
   }
 
   private async assertTargetExists(tenantId: string, target: ChatTarget): Promise<void> {
