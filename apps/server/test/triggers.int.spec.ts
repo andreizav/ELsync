@@ -317,9 +317,10 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     expect(clone.routine.id).not.toBe(routineId);
     expect(clone.routine.status).toBe('DRAFT');
     expect(clone.routine.name).toBe('Оригинал (копия)');
+    // V3-13: граф хранится в v2 — V2-представление отдаёт канонические ключи каталога
     expect(clone.draftVersion.graph.nodes.map((n) => n.elementKey)).toEqual([
-      'local.folder.source',
-      'local.folder.receiver',
+      'local.folder.trigger',
+      'local.folder.destination',
     ]);
 
     const [originalNodes, clonedNodes] = await Promise.all([
@@ -371,7 +372,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     await waitUntil(async () => !existsSync(okPath));
     expect(await readFile(path.join(outDir, 'move-ok.txt'), 'utf8')).toBe('move me');
     const receipt = await prisma.auditLog.findFirst({
-      where: { action: 'transfer.move_to_cloud', tenantId: LOCAL_TENANT_ID },
+      where: { action: 'delivery.move_to_cloud', tenantId: LOCAL_TENANT_ID },
       orderBy: { at: 'desc' },
     });
     expect(receipt?.details).toMatchObject({
@@ -490,7 +491,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
 
     // Задаём cursor у v1
     await prisma.triggerState.updateMany({
-      where: { workflowVersionId: v1Id, triggerKey: trigId },
+      where: { workflowVersionId: v1Id, triggerKey: srcId },
       data: { cursor: { lastPage: 'cursor-v1' } },
     });
 
@@ -539,7 +540,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     });
 
     const trigV2 = await prisma.triggerState.findUniqueOrThrow({
-      where: { workflowVersionId_triggerKey: { workflowVersionId: v2Id, triggerKey: trigId } },
+      where: { workflowVersionId_triggerKey: { workflowVersionId: v2Id, triggerKey: srcId } },
     });
     expect(trigV2.cursor).toEqual({ lastPage: 'cursor-v1' });
 
@@ -588,7 +589,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     });
 
     const trigV3 = await prisma.triggerState.findUniqueOrThrow({
-      where: { workflowVersionId_triggerKey: { workflowVersionId: v3Id, triggerKey: trigId } },
+      where: { workflowVersionId_triggerKey: { workflowVersionId: v3Id, triggerKey: srcId } },
     });
     expect(trigV3.cursor).toBeNull();
 
@@ -635,7 +636,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     });
 
     const trigRow = await prisma.triggerState.findUniqueOrThrow({
-      where: { workflowVersionId_triggerKey: { workflowVersionId: versionId, triggerKey: trigId } },
+      where: { workflowVersionId_triggerKey: { workflowVersionId: versionId, triggerKey: srcId } },
     });
 
     // Первый вызов инициализирует startPageToken

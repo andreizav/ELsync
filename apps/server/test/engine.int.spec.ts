@@ -15,7 +15,7 @@ import {
   RoutineDetailSchema,
   RoutineExportSchema,
   RoutineImportResponseSchema,
-  PayloadSnapshotViewSchema,
+  ExecutionSnapshotViewSchema,
   RunStepViewSchema,
   RunViewSchema,
   WorkflowRunProgressSchema,
@@ -23,6 +23,7 @@ import {
   type PipelineDataPayload,
   type WorkflowRunProgress,
   nodeKindFromElementKind,
+  unpackSnapshot,
 } from '@elsync/shared';
 import { io, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vitest';
@@ -630,18 +631,24 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       throw new Error('У шага манипулятора нет снапшотов');
     }
 
-    const input = PayloadSnapshotViewSchema.parse(
+    // V3-13: снапшот — батч INodeExecutionData[] по портам
+    const input = ExecutionSnapshotViewSchema.parse(
       (await api('GET', `/runs/${run.id}/snapshots/${manipStep.inputSnapshotId}`)).json,
     );
-    expect(input).toMatchObject({ itemKey: 'item-1', kind: 'text', dataTruncated: false });
-    expect(input.producedBy.nodeId).toBe(srcId);
-    expect(input).not.toHaveProperty('origin');
+    expect(input).toMatchObject({ nodeId: manipId, truncated: false, legacy: false });
+    expect(input.ports).toEqual({ main: 1 });
+    const [inItem] = input.items;
+    expect(inItem?.meta).toMatchObject({ itemKey: 'item-1', kind: 'text' });
+    expect(inItem?.meta?.producedBy?.nodeId).toBe(srcId);
 
-    const output = PayloadSnapshotViewSchema.parse(
+    const output = ExecutionSnapshotViewSchema.parse(
       (await api('GET', `/runs/${run.id}/snapshots/${manipStep.outputSnapshotId}`)).json,
     );
-    expect(output.producedBy.nodeId).toBe(manipId);
-    expect(output.lineage).toContain(input.id);
+    const [outItem] = output.items;
+    expect(outItem?.meta?.producedBy?.nodeId).toBe(manipId);
+    expect(outItem?.pairedItem).toEqual({ item: 0 });
+    expect(outItem?.meta?.lineage).toContain(inItem?.meta?.itemId);
+    expect(outItem?.meta?.rootItemId).toBe(inItem?.meta?.itemId);
 
     // Снапшот существует, но принадлежит другому запуску → 404, а не утечка
     const other = RunViewSchema.parse((await api('POST', `/routines/${routineId}/runs`, {})).json);
@@ -832,7 +839,8 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     const receiverSnap = await prisma.executionSnapshot.findUniqueOrThrow({
       where: { id: receiverStep.outputSnapshotId },
     });
-    expect((receiverSnap.payload as { lineage: string[] }).lineage).toHaveLength(2);
+    const delivered = unpackSnapshot(receiverSnap.payload)?.ports['delivered'] ?? [];
+    expect(delivered[0]?.meta?.lineage).toHaveLength(2);
   });
 
   it('step_confirm ставит шаг на AWAITING_CONFIRM и продолжает после подтверждения', async () => {
@@ -1001,6 +1009,98 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       'item-8',
       'item-9',
     ]);
+
+    // V3-13: V2-снапшот (PipelineDataPayload) читается через fromLegacyPayload
+    const legacyStep = await prisma.workflowRunStep.findFirstOrThrow({
+      where: { workflowRunId: crashedRunId, nodeKey: manipId, inputSnapshotId: { not: null } },
+      orderBy: { id: 'asc' },
+    });
+    const legacyView = ExecutionSnapshotViewSchema.parse(
+      (await api('GET', `/runs/${crashedRunId}/snapshots/${legacyStep.inputSnapshotId ?? ''}`))
+        .json,
+    );
+    // Это выход триггера (он же вход манипулятора) — nodeId шага, выдавшего снапшот
+    expect(legacyView).toMatchObject({ legacy: true, nodeId: srcId, ports: { main: 1 } });
+    expect(legacyView.items[0]?.json['text']).toMatch(/^raw-/);
+    // Выход шага, выполненного после восстановления, — уже батч V3
+    const resumedStep = await prisma.workflowRunStep.findFirstOrThrow({
+      where: { workflowRunId: crashedRunId, nodeKey: manipId, runItem: { itemKey: 'item-7' } },
+    });
+    const resumedOut = await prisma.executionSnapshot.findUniqueOrThrow({
+      where: { id: resumedStep.outputSnapshotId ?? '' },
+    });
+    expect(unpackSnapshot(resumedOut.payload)?.legacy).toBe(false);
+  });
+
+  it('V3-13: fan-out/fan-in на батчах — один item проходит две ветки и сливается в Destination', async () => {
+    const created = await api('POST', '/workflows', {
+      folderId: INBOX_FOLDER_ID,
+      name: 'Fan-out / fan-in',
+      executionMode: 'auto',
+      concurrency: 1,
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const workflowId = WorkflowDetailSchema.parse(created.json).workflow.id;
+    const [trig, left, right, dst] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    const node = (id: string, nodeType: string, config: unknown, x: number) => ({
+      id,
+      nodeType,
+      nodeVersion: '1.0.0',
+      label: nodeType,
+      config,
+      contextMode: 'result_only',
+      status: 'DRAFT',
+      approved: true,
+      position: { x, y: 0 },
+    });
+    const saved = await api('PUT', `/workflows/${workflowId}/draft-graph`, {
+      schemaVersion: 2,
+      nodes: [
+        node(trig, 'test.items.trigger', { count: 3 }, 0),
+        node(left, 'test.work.manip.action', { suffix: '-L' }, 200),
+        node(right, 'test.work.manip.action', { suffix: '-R' }, 200),
+        node(dst, 'test.sink.destination', {}, 400),
+      ],
+      edges: [
+        { id: randomUUID(), from: trig, fromPort: 'main', to: left, toPort: 'main' },
+        { id: randomUUID(), from: trig, fromPort: 'main', to: right, toPort: 'main' },
+        { id: randomUUID(), from: left, fromPort: 'main', to: dst, toPort: 'main' },
+        { id: randomUUID(), from: right, fromPort: 'main', to: dst, toPort: 'main' },
+      ],
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    // Граф v2 хранится как есть (без downgrade в v1)
+    const row = await prisma.workflowVersion.findFirstOrThrow({
+      where: { id: WorkflowVersionSchema.parse(saved.json).id },
+    });
+    expect((row.graph as { schemaVersion: number }).schemaVersion).toBe(2);
+
+    const run = RunViewSchema.parse((await api('POST', `/routines/${workflowId}/runs`, {})).json);
+    await waitUntil(async () => {
+      return RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status === 'SUCCEEDED';
+    });
+    expect(deliveredItems.sort()).toEqual([
+      'item-1',
+      'item-1',
+      'item-2',
+      'item-2',
+      'item-3',
+      'item-3',
+    ]);
+    const view = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+    expect(view).toMatchObject({ itemsDone: 3, itemsFailed: 0, itemsSkipped: 0 });
+
+    const dstStep = await prisma.workflowRunStep.findFirstOrThrow({
+      where: { workflowRunId: run.id, nodeKey: dst, runItem: { itemKey: 'item-2' } },
+    });
+    const input = ExecutionSnapshotViewSchema.parse(
+      (await api('GET', `/runs/${run.id}/snapshots/${dstStep.inputSnapshotId ?? ''}`)).json,
+    );
+    expect(input.ports).toEqual({ main: 2 });
+    expect(input.items.map((i) => i.json['text']).sort()).toEqual(['raw-2-L', 'raw-2-R']);
+    // Обе ветки — от одного rootItemId (item триггера)
+    expect(new Set(input.items.map((i) => i.meta?.rootItemId)).size).toBe(1);
+    expect(input.items.map((i) => i.meta?.producedBy?.nodeId).sort()).toEqual([left, right].sort());
   });
 
   it('рестарт посреди перечисления источника → недостающие items досоздаются без дублей', async () => {
@@ -1290,8 +1390,9 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
           : n,
       ),
     });
+    // V3-13: граф v2 хранится нативно; неподдерживаемый триггером режим отклоняет валидатор
     expect(webhook.status).toBe(400);
-    expect(webhook.json).toMatchObject({ error: { code: 'WORKFLOW_ACTIVATION_INVALID' } });
+    expect(webhook.json).toMatchObject({ error: { code: 'GRAPH_TRIGGER_INVALID' } });
 
     // Запуск через V3 и дубль события в комнату workflow:<id>.
     const socket = await connectSocket();

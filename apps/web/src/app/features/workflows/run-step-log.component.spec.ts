@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import type { PayloadSnapshotView, RunStepView, RunStepsQuery } from '@elsync/shared';
+import type { ExecutionSnapshotView, RunStepView, RunStepsQuery } from '@elsync/shared';
 import { RealtimeService } from '../../core/realtime.service';
 import {
   NODE_BW,
@@ -8,6 +8,7 @@ import {
   RUN_ID,
   SCENARIO_GRAPH,
 } from '../../testing/fixtures';
+import { EXECUTION_ITEMS } from '../../testing/execution-data-fixtures';
 import { provideWebTest } from '../../testing/test-providers';
 import { RunStepLogComponent, groupStepsByItem } from './run-step-log.component';
 
@@ -57,26 +58,15 @@ const STEPS: RunStepView[] = [
   }),
 ];
 
-const SNAPSHOT: PayloadSnapshotView = {
+const SNAPSHOT: ExecutionSnapshotView = {
   id: SNAP_IN,
-  runId: RUN_ID,
-  kind: 'image',
-  itemKey: 'photo-1',
-  producedBy: { nodeId: NODE_SOURCE, elementKey: 'gdrive.folder.source', elementVersion: '1.0.0' },
-  lineage: [],
-  meta: { mime: 'image/jpeg' },
-  files: [
-    {
-      uri: 'file:///var/elsync/artifacts/r/p/photo-1.jpg',
-      mime: 'image/jpeg',
-      sizeBytes: 2048,
-      sha256: 'a'.repeat(64),
-      name: 'photo-1.jpg',
-    },
-  ],
-  data: 'начало длинного текста',
-  dataBytes: 300_000,
-  dataTruncated: true,
+  workflowRunId: RUN_ID,
+  nodeId: NODE_BW,
+  items: EXECUTION_ITEMS.slice(0, 2),
+  truncated: true,
+  itemsBytes: 300_000,
+  ports: { main: 1, false: 1 },
+  legacy: true,
   createdAt: '2026-11-29T10:00:00.000Z',
 };
 
@@ -139,7 +129,7 @@ describe('RunStepLogComponent', () => {
     expect(okItem?.textContent).toContain('1.2 с');
   });
 
-  it('«Вход» загружает снапшот: файлы ссылками, усечённый data с предупреждением', async () => {
+  it('«Вход» загружает снапшот V3: батч items в просмотрщике, порты, усечение с предупреждением', async () => {
     const { fixture, root, snapshotCalls } = setup();
     await vi.waitFor(() => {
       fixture.detectChanges();
@@ -151,10 +141,14 @@ describe('RunStepLogComponent', () => {
       expect(root.querySelector('[data-testid="run-log-truncated"]')).not.toBeNull();
     });
     expect(snapshotCalls).toEqual([SNAP_IN]);
-    const snap = root.querySelector('[data-testid="run-log-snapshot"]')?.textContent ?? '';
-    expect(snap).toContain('photo-1.jpg · image/jpeg · 2.0 KB');
-    expect(snap).toContain('начало длинного текста');
-    expect(snap).toContain('293.0 KB');
+    const box = root.querySelector('[data-testid="run-log-snapshot"]');
+    // V3-13: батч INodeExecutionData[] в <els-execution-data-viewer>, счётчики портов, V2-метка
+    expect(box?.querySelector('els-execution-data-viewer')).not.toBeNull();
+    expect(box?.querySelectorAll('[data-testid="exec-item"]')).toHaveLength(2);
+    const ports = [...(box?.querySelectorAll('[data-testid="run-log-ports"] [data-port]') ?? [])];
+    expect(ports.map((p) => p.textContent?.trim())).toEqual(['main: 1', 'false: 1']);
+    expect(box?.querySelector('[data-testid="run-log-legacy"]')).not.toBeNull();
+    expect(box?.textContent).toContain('293.0 KB');
 
     // Повторный клик сворачивает без нового запроса
     root.querySelector<HTMLButtonElement>('[data-testid="run-log-input"]')?.click();

@@ -1,19 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import {
-  GraphDowngradeError,
-  RoutineExportSchema,
-  migrateGraphV2toV1,
-  migrateRoutineExport,
+  WorkflowDetailSchema,
+  WorkflowExportSchema,
   parseWorkflowImport,
-  resolveNodeKey,
-  workflowDetailFromRoutine,
-  workflowExportToRoutineExport,
   workflowFromRoutine,
-  workflowVersionFromRoutine,
   type CloneWorkflowRequest,
   type CreateWorkflowRequest,
-  type ElementKind,
-  type MigrateGraphOptions,
   type RoutineImportResponse,
   type UpdateWorkflowRequest,
   type Workflow,
@@ -27,20 +19,20 @@ import {
 import type { AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
-import { NodeRegistry } from '../nodes/node-registry.service.js';
+import { GraphValidatorService } from './graph-validator.service.js';
+import { toWorkflowGraphV2 } from './stored-graph.js';
 import { WorkflowsService, toRoutineDto } from './workflows.service.js';
 
 /**
  * REST V3 `/api/v1/workflows/*` (V3-06): тонкий слой над `WorkflowsService`, отдающий контракты
- * V3 (`Workflow`, граф v2). Движок до V3-13 хранит граф v1 — запись идёт через
- * `migrateGraphV2toV1`, чтение — через `migrateGraphV1toV2` с видами узлов из каталога.
+ * V3 (`Workflow`, граф v2). С V3-13 движок хранит граф v2 нативно — без мостов v1 ↔ v2.
  */
 @Injectable()
 export class WorkflowsV3Service {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workflows: WorkflowsService,
-    private readonly registry: NodeRegistry,
+    private readonly validator: GraphValidatorService,
   ) {}
 
   async list(tenantId: string): Promise<Workflow[]> {
@@ -52,10 +44,11 @@ export class WorkflowsV3Service {
   }
 
   async detail(tenantId: string, id: string): Promise<WorkflowDetail> {
-    const detail = await this.workflows.getDetail(tenantId, id);
-    return workflowDetailFromRoutine(detail, {
-      ...(await this.graphOptions(tenantId)),
-      namespace: await this.namespaceOf(tenantId, id),
+    const { routine, draft, published } = await this.workflows.getVersionRowsV3(tenantId, id);
+    return WorkflowDetailSchema.parse({
+      workflow: workflowFromRoutine(toRoutineDto(routine), routine.namespace),
+      draftVersion: draft,
+      publishedVersion: published,
     });
   }
 
@@ -78,51 +71,64 @@ export class WorkflowsV3Service {
     return workflowFromRoutine(routine, await this.namespaceOf(tenantId, id));
   }
 
+  /** Граф v2 сохраняется как есть (V3-13: временный downgrade `migrateGraphV2toV1` снят). */
   async saveDraftGraph(
     tenantId: string,
     id: string,
     graph: WorkflowGraph,
     actor: AuditActor,
   ): Promise<WorkflowVersion> {
-    const current = await this.workflows.getDetail(tenantId, id);
-    const previous = (current.draftVersion ?? current.publishedVersion)?.graph ?? null;
-    const { elementKeyOf } = await this.catalogKeys(tenantId);
-    let v1;
-    try {
-      v1 = migrateGraphV2toV1(graph, previous, elementKeyOf);
-    } catch (error) {
-      if (error instanceof GraphDowngradeError) {
-        throw new ElsyncError(
-          'WORKFLOW_ACTIVATION_INVALID',
-          error.message,
-          { nodeId: error.nodeId },
-          { status: 400 },
-        );
-      }
-      throw error;
+    const saved = await this.workflows.saveDraftGraph(tenantId, id, graph, actor);
+    const versions = await this.workflows.listVersionsV3(tenantId, id);
+    const version = versions.find((v) => v.id === saved.id);
+    if (!version) {
+      throw new ElsyncError('ROUTINE_VERSION_NOT_FOUND', 'Версия не найдена', { id: saved.id });
     }
-    const version = await this.workflows.saveDraftGraph(tenantId, id, v1, actor);
-    return workflowVersionFromRoutine(version, await this.graphOptions(tenantId));
+    return version;
   }
 
-  async versions(tenantId: string, id: string): Promise<WorkflowVersion[]> {
-    const options = await this.graphOptions(tenantId);
-    const versions = await this.workflows.listVersions(tenantId, id);
-    return versions.map((v) => workflowVersionFromRoutine(v, options));
+  versions(tenantId: string, id: string): Promise<WorkflowVersion[]> {
+    return this.workflows.listVersionsV3(tenantId, id);
   }
 
-  async version(tenantId: string, id: string, v: number): Promise<WorkflowVersion> {
-    return workflowVersionFromRoutine(
-      await this.workflows.getVersion(tenantId, id, v),
-      await this.graphOptions(tenantId),
-    );
+  version(tenantId: string, id: string, v: number): Promise<WorkflowVersion> {
+    return this.workflows.getVersionV3(tenantId, id, v);
   }
 
   async exportWorkflow(tenantId: string, id: string): Promise<WorkflowExport> {
-    return migrateRoutineExport(
-      await this.workflows.exportRoutine(tenantId, id),
-      await this.graphOptions(tenantId),
-    );
+    const { routine, draft, published } = await this.workflows.getVersionRowsV3(tenantId, id);
+    const version = draft ?? published;
+    if (!version) {
+      throw new ElsyncError(
+        'ROUTINE_VERSION_NOT_FOUND',
+        'У сценария нет версий',
+        { id },
+        { status: 404 },
+      );
+    }
+    const nodes = new Map<string, { key: string; version: string }>();
+    for (const node of version.graph.nodes) {
+      nodes.set(`${node.nodeType}@${node.nodeVersion}`, {
+        key: node.nodeType,
+        version: node.nodeVersion,
+      });
+    }
+    const dto = toRoutineDto(routine);
+    return WorkflowExportSchema.parse({
+      format: 'elsync.workflow',
+      formatVersion: 2,
+      exportedAt: new Date().toISOString(),
+      workflow: {
+        name: dto.name,
+        slug: dto.slug,
+        ...(dto.description !== undefined && { description: dto.description }),
+        executionMode: dto.executionMode,
+        concurrency: dto.concurrency,
+        priority: dto.priority,
+      },
+      graph: version.graph,
+      nodes: [...nodes.values()],
+    });
   }
 
   async importWorkflow(
@@ -130,10 +136,11 @@ export class WorkflowsV3Service {
     body: WorkflowImportRequest,
     actor: AuditActor,
   ): Promise<WorkflowImportResponse> {
-    const options = await this.graphOptions(tenantId);
-    let bundle;
+    const keys = await this.validator.catalogKeys(tenantId);
+    let bundle: WorkflowExport;
     try {
-      bundle = workflowExportToRoutineExport(parseWorkflowImport(body.bundle, options));
+      bundle = parseWorkflowImport(body.bundle, { elementKind: keys.elementKind });
+      toWorkflowGraphV2(bundle.graph, keys);
     } catch (error) {
       throw new ElsyncError(
         'WORKFLOW_IMPORT_INVALID',
@@ -146,13 +153,13 @@ export class WorkflowsV3Service {
       tenantId,
       {
         folderId: body.folderId,
-        bundle: RoutineExportSchema.parse(bundle),
+        bundle: { routine: bundle.workflow, graph: bundle.graph },
         ...(body.slug !== undefined && { slug: body.slug }),
         ...(body.name !== undefined && { name: body.name }),
       },
       actor,
     );
-    return this.toImportResponse(tenantId, result, options);
+    return this.toImportResponse(tenantId, result);
   }
 
   async clone(
@@ -162,7 +169,7 @@ export class WorkflowsV3Service {
     actor: AuditActor,
   ): Promise<WorkflowImportResponse> {
     const result = await this.workflows.clone(tenantId, id, body, actor);
-    return this.toImportResponse(tenantId, result, await this.graphOptions(tenantId));
+    return this.toImportResponse(tenantId, result);
   }
 
   async archive(tenantId: string, id: string, actor: AuditActor): Promise<Workflow> {
@@ -173,14 +180,16 @@ export class WorkflowsV3Service {
   private async toImportResponse(
     tenantId: string,
     result: RoutineImportResponse,
-    options: MigrateGraphOptions,
   ): Promise<WorkflowImportResponse> {
+    const detail = await this.workflows.getVersionRowsV3(tenantId, result.routine.id);
+    if (!detail.draft) {
+      throw new ElsyncError('ROUTINE_VERSION_NOT_FOUND', 'Черновик импорта не найден', {
+        id: result.routine.id,
+      });
+    }
     return {
-      workflow: workflowFromRoutine(
-        result.routine,
-        await this.namespaceOf(tenantId, result.routine.id),
-      ),
-      draftVersion: workflowVersionFromRoutine(result.draftVersion, options),
+      workflow: workflowFromRoutine(result.routine, detail.routine.namespace),
+      draftVersion: detail.draft,
       missingNodes: result.missingElements,
     };
   }
@@ -191,34 +200,5 @@ export class WorkflowsV3Service {
       select: { namespace: true },
     });
     return row?.namespace ?? 'default';
-  }
-
-  /** Вид узла V2 по ключу — из каталога tenant (точнее, чем угадывание по суффиксу). */
-  private async graphOptions(tenantId: string): Promise<MigrateGraphOptions> {
-    return { elementKind: (await this.catalogKeys(tenantId)).elementKind };
-  }
-
-  /**
-   * Каталог tenant в обе стороны: вид по ключу строки и ключ строки по V3-`nodeType`
-   * (сгенерированный V2-узел `x.y` виден в V3 как `x.y.action` — запись должна найти `x.y`).
-   */
-  private async catalogKeys(tenantId: string): Promise<{
-    elementKind: (key: string) => ElementKind | undefined;
-    elementKeyOf: (nodeType: string) => string;
-  }> {
-    const catalog = await this.registry.listCatalog(tenantId);
-    const kinds = new Map<string, ElementKind>(
-      catalog.map((item) => [item.manifest.key, item.manifest.kind]),
-    );
-    const byNodeType = new Map<string, string>(
-      catalog.map((item) => [
-        resolveNodeKey(item.manifest.key, item.manifest.kind),
-        item.manifest.key,
-      ]),
-    );
-    return {
-      elementKind: (key) => kinds.get(key),
-      elementKeyOf: (nodeType) => byNodeType.get(nodeType) ?? nodeType,
-    };
   }
 }

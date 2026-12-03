@@ -6,7 +6,7 @@ import {
   type CreateRunRequest,
   type ErrorBody,
   type OriginContext,
-  type PayloadSnapshotView,
+  type ExecutionSnapshotView,
   type RunStepView,
   type RunStepsQuery,
   type RunView,
@@ -24,7 +24,7 @@ import { Prisma, type WorkflowRun as RunRow } from '../generated/prisma/client.j
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { GraphValidatorService } from '../workflows/graph-validator.service.js';
 import { routineDisabledError } from '../workflows/workflow-errors.js';
-import { toPayloadSnapshotView } from './payload-snapshot-view.js';
+import { toExecutionSnapshotView } from './execution-snapshot-view.js';
 import { RunExecutorService } from './run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from './runs-queue.service.js';
 
@@ -268,10 +268,10 @@ export class RunsService {
     tenantId: string,
     runId: string,
     snapshotId: string,
-  ): Promise<PayloadSnapshotView> {
+  ): Promise<ExecutionSnapshotView> {
     const row = await this.prisma.executionSnapshot.findFirst({
       where: { id: snapshotId, workflowRunId: runId, tenantId },
-      select: { id: true, workflowRunId: true, payload: true },
+      select: { id: true, workflowRunId: true, payload: true, createdAt: true },
     });
     if (!row) {
       throw new ElsyncError(
@@ -281,7 +281,25 @@ export class RunsService {
         { status: 404 },
       );
     }
-    return toPayloadSnapshotView(row);
+    // Узел снапшота: шаг, который его выдал (выход), иначе — шаг, принявший его на вход
+    const step =
+      (await this.prisma.workflowRunStep.findFirst({
+        where: { tenantId, workflowRunId: runId, outputSnapshotId: snapshotId },
+        select: { nodeKey: true },
+      })) ??
+      (await this.prisma.workflowRunStep.findFirst({
+        where: { tenantId, workflowRunId: runId, inputSnapshotId: snapshotId },
+        select: { nodeKey: true },
+      }));
+    if (!step) {
+      throw new ElsyncError(
+        'RUN_SNAPSHOT_NOT_FOUND',
+        'Снапшот не принадлежит ни одному шагу запуска',
+        { runId, snapshotId },
+        { status: 404 },
+      );
+    }
+    return toExecutionSnapshotView(row, step.nodeKey);
   }
 
   async cancel(tenantId: string, runId: string, actor: AuditActor): Promise<RunView> {

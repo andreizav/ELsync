@@ -392,6 +392,47 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       </p>
                     </div>
                   }
+                  @case ('dag-step-inspector') {
+                    <div class="flex flex-col gap-3 text-xs" data-testid="dag-step-inspector">
+                      <ol class="flex flex-col gap-1">
+                        @for (st of filled(s) ? dagSteps : []; track st.node) {
+                          <li
+                            class="flex flex-wrap items-center gap-2 rounded border border-[var(--el-border)] px-2 py-1"
+                            [attr.data-node]="st.node"
+                            [attr.data-status]="st.status"
+                          >
+                            <span class="min-w-40 font-mono">{{ st.node }}</span>
+                            <span
+                              [class]="
+                                st.status === 'SUCCEEDED'
+                                  ? 'text-[var(--el-success)]'
+                                  : 'text-[var(--el-text-muted)]'
+                              "
+                              >{{ st.status }}</span
+                            >
+                            @for (port of st.ports; track port[0]) {
+                              <span class="rounded border border-[var(--el-border)] px-1 font-mono">
+                                {{ port[0] }}: {{ port[1] }}
+                              </span>
+                            }
+                            @if (st.status === 'SKIPPED') {
+                              <span class="text-[var(--el-text-muted)]">
+                                {{ 'LAB.DAG.BRANCH_INACTIVE' | translate }}
+                              </span>
+                            }
+                          </li>
+                        } @empty {
+                          <li class="text-[var(--el-text-muted)]">
+                            {{ 'LAB.DAG.EMPTY' | translate }}
+                          </li>
+                        }
+                      </ol>
+                      <p class="text-[var(--el-text-muted)]">
+                        {{ 'LAB.DAG.MERGED_INPUT' | translate }}
+                      </p>
+                      <els-execution-data-viewer [items]="filled(s) ? dagMergedInput : []" />
+                    </div>
+                  }
                   @case ('tenant-status') {
                     <dl
                       class="grid max-w-xl grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs"
@@ -555,6 +596,23 @@ export class LabPageComponent implements OnDestroy {
   readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
   readonly userInput = MOCK_USER_INPUT;
   readonly executionItems = EXECUTION_ITEMS;
+  /** V3-13: fan-out/fan-in одного root item — шаги, items по портам, неактивная ветка. */
+  readonly dagSteps: { node: string; status: string; ports: [string, number][] }[] = [
+    { node: 'local.folder.trigger', status: 'SUCCEEDED', ports: [['main', 1]] },
+    {
+      node: 'flow.if.action',
+      status: 'SUCCEEDED',
+      ports: [
+        ['true', 1],
+        ['false', 0],
+      ],
+    },
+    { node: 'image.grayscale.action', status: 'SUCCEEDED', ports: [['main', 1]] },
+    { node: 'llm.transform.action', status: 'SUCCEEDED', ports: [['main', 1]] },
+    { node: 'telegram.send.destination', status: 'SKIPPED', ports: [] },
+    { node: 'gdrive.folder.destination', status: 'SUCCEEDED', ports: [['delivered', 2]] },
+  ];
+  readonly dagMergedInput = EXECUTION_ITEMS.slice(0, 2);
   readonly nodeCards = NODE_CARDS;
   readonly tenantId = DEFAULT_TENANT_ID;
   readonly defaultNamespace = DEFAULT_NAMESPACE;

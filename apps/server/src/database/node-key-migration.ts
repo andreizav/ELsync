@@ -21,11 +21,13 @@ function rewriteGraphKeys(graph: unknown): { graph: unknown; changed: boolean } 
   let changed = false;
   const next = nodes.map((node: unknown) => {
     if (typeof node !== 'object' || node === null) return node;
-    const key = (node as { elementKey?: unknown }).elementKey;
+    // v1 — `elementKey`, v2 (V3-13) — `nodeType`.
+    const field = 'nodeType' in node ? 'nodeType' : 'elementKey';
+    const key = (node as Record<string, unknown>)[field];
     const alias = typeof key === 'string' ? NODE_KEY_ALIASES[key] : undefined;
     if (!alias) return node;
     changed = true;
-    return { ...node, elementKey: alias };
+    return { ...node, [field]: alias };
   });
   return { graph: { ...graph, nodes: next }, changed };
 }

@@ -60,6 +60,17 @@ function makeValidator() {
     preserveIncomingKindDefault: true,
     config: z.strictObject({}),
   });
+  /** V3-14-подобный сквозной узел с портами true/false (проверка портов и fan-in). */
+  const ifEl = defineElement({
+    key: 'flow.if.action',
+    version: '1.0.0',
+    kind: 'MANIPULATOR',
+    name: { ru: 'If', en: 'If' },
+    description: { ru: 'If', en: 'If' },
+    inputKinds: ['image', 'text', 'json'],
+    outputKinds: ['image', 'text', 'json'],
+    config: z.strictObject({}),
+  });
   const anyReceiver = defineElement({
     key: 'test.any.receiver',
     version: '1.0.0',
@@ -71,44 +82,37 @@ function makeValidator() {
     config: z.strictObject({}),
   });
 
-  const defs = [srcEl, noWatchSrc, manipEl, strictReceiver, anyReceiver];
+  const defs = [srcEl, noWatchSrc, manipEl, strictReceiver, anyReceiver, ifEl];
+  const row = (found: (typeof defs)[number], tenantId: string) => ({
+    id: `def-${found.manifest.key}`,
+    tenantId,
+    key: found.manifest.key,
+    version: found.manifest.version,
+    kind: nodeKindFromElementKind(found.manifest.kind),
+    origin: 'BUILTIN',
+    status: 'PUBLISHED',
+    name: found.manifest.name,
+    description: found.manifest.description,
+    configSchema: found.manifest.configSchema,
+    inputKinds: found.manifest.inputKinds,
+    outputKinds: found.manifest.outputKinds,
+    requiredSecrets: [],
+    implementationPath: found.implementationPath,
+    gitBranch: null,
+    gitCommit: null,
+    inputSchema: null,
+    outputSchema: null,
+    exposeApi: found.manifest.kind === 'MANIPULATOR',
+    exposeMcp: found.manifest.kind === 'MANIPULATOR',
+    inputPorts: found.manifest.key === 'flow.if.action' ? [{ name: 'main' }] : null,
+    outputPorts:
+      found.manifest.key === 'flow.if.action' ? [{ name: 'true' }, { name: 'false' }] : null,
+    createdAt: new Date(),
+  });
   const fakePrisma = {
     nodeDefinition: {
-      findUnique: async ({
-        where,
-      }: {
-        where: { tenantId_key_version: { tenantId: string; key: string; version: string } };
-      }) => {
-        const found = defs.find(
-          (d) =>
-            d.manifest.key === where.tenantId_key_version.key &&
-            d.manifest.version === where.tenantId_key_version.version,
-        );
-        if (!found) return null;
-        return {
-          id: `def-${found.manifest.key}`,
-          tenantId: where.tenantId_key_version.tenantId,
-          key: found.manifest.key,
-          version: found.manifest.version,
-          kind: nodeKindFromElementKind(found.manifest.kind),
-          origin: 'BUILTIN',
-          status: 'PUBLISHED',
-          name: found.manifest.name,
-          description: found.manifest.description,
-          configSchema: found.manifest.configSchema,
-          inputKinds: found.manifest.inputKinds,
-          outputKinds: found.manifest.outputKinds,
-          requiredSecrets: [],
-          implementationPath: found.implementationPath,
-          gitBranch: null,
-          gitCommit: null,
-          inputSchema: null,
-          outputSchema: null,
-          exposeApi: found.manifest.kind === 'MANIPULATOR',
-          exposeMcp: found.manifest.kind === 'MANIPULATOR',
-          createdAt: new Date(),
-        };
-      },
+      findMany: async ({ where }: { where: { tenantId: string } }) =>
+        defs.map((d) => row(d, where.tenantId)),
     },
   } as unknown as PrismaService;
 
@@ -123,6 +127,20 @@ function node(id: string, elementKey: string, config: unknown = {}) {
     elementKey,
     elementVersion: '1.0.0',
     label: elementKey,
+    config,
+    contextMode: 'result_only' as const,
+    status: 'DRAFT' as const,
+    approved: false,
+    position: { x: 0, y: 0 },
+  };
+}
+
+function v2node(id: string, nodeType: string, config: unknown = {}) {
+  return {
+    id,
+    nodeType,
+    nodeVersion: '1.0.0',
+    label: nodeType,
     config,
     contextMode: 'result_only' as const,
     status: 'DRAFT' as const,
@@ -186,23 +204,51 @@ describe('GraphValidatorService', () => {
     );
   });
 
-  it('запрещает join-узлы с >1 входом (GRAPH_JOIN_NOT_SUPPORTED)', async () => {
-    await expectErrorCode(
-      validator.validate('owner', {
-        schemaVersion: 1,
-        nodes: [
-          node(SRC_ID, 'test.source', { path: '/a' }),
-          node(MANIP_ID, 'test.source', { path: '/b' }),
-          node(DST1_ID, 'test.any.receiver', {}),
-        ],
-        edges: [
-          { id: EDGE1, from: SRC_ID, to: DST1_ID },
-          { id: EDGE2, from: MANIP_ID, to: DST1_ID },
-        ],
-        triggers: [],
-      }),
-      'GRAPH_JOIN_NOT_SUPPORTED',
-    );
+  it('V3-13: fan-in (inDegree > 1) разрешён; граф v1 мигрирует в v2 с портами main', async () => {
+    const res = await validator.validate('owner', {
+      schemaVersion: 1,
+      nodes: [
+        node(SRC_ID, 'test.source', { path: '/a' }),
+        node(MANIP_ID, 'test.source', { path: '/b' }),
+        node(DST1_ID, 'test.any.receiver', {}),
+      ],
+      edges: [
+        { id: EDGE1, from: SRC_ID, to: DST1_ID },
+        { id: EDGE2, from: MANIP_ID, to: DST1_ID },
+      ],
+      triggers: [],
+    });
+    expect(res.graph.schemaVersion).toBe(2);
+    expect(res.graph.edges.map((e) => [e.fromPort, e.toPort])).toEqual([
+      ['main', 'main'],
+      ['main', 'main'],
+    ]);
+    expect(res.graph.nodes[0]?.nodeType).toBe('test.trigger');
+    expect(res.nodesByKey.get(SRC_ID)?.definitionKey).toBe('test.source');
+    expect(res.topologicalOrder.at(-1)).toBe(DST1_ID);
+  });
+
+  it('V3-13: граф v2 — порты проверяются по каталогу (GRAPH_PORT_INVALID), true/false у If', async () => {
+    const v2 = (fromPort: string) => ({
+      schemaVersion: 2,
+      nodes: [
+        v2node(SRC_ID, 'test.trigger', { path: '/a' }),
+        v2node(MANIP_ID, 'flow.if.action', {}),
+        v2node(DST1_ID, 'test.any.destination', {}),
+        v2node(DST2_ID, 'test.any.destination', {}),
+      ],
+      edges: [
+        { id: EDGE1, from: SRC_ID, to: MANIP_ID },
+        { id: EDGE2, from: MANIP_ID, fromPort, to: DST1_ID },
+        { id: EDGE3, from: MANIP_ID, fromPort: 'false', to: DST2_ID },
+      ],
+    });
+    const ok = await validator.validate('owner', v2('true'));
+    expect(ok.nodesByKey.get(MANIP_ID)?.ports).toEqual({
+      inputs: ['main'],
+      outputs: ['true', 'false'],
+    });
+    await expectErrorCode(validator.validate('owner', v2('main')), 'GRAPH_PORT_INVALID');
   });
 
   it('отклоняет несовместимость видов с preserveIncomingKind=true (GRAPH_KIND_MISMATCH)', async () => {

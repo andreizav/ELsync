@@ -451,7 +451,7 @@ export function parseWorkflowImport(
   return WorkflowExportSchema.parse(input);
 }
 
-// ── Обратный мост v2 → v1 (запись через REST V3, пока движок V2 хранит граф v1 — до V3-13) ──
+// ── Обратный мост v2 → v1 (V2-представление `/routines/*` поверх графа v2; до V3-28) ──
 
 /** `activation` TRIGGER-узла, которую не умеет движок V2 (вебхук, чат-команда) — до V3-13. */
 export class GraphDowngradeError extends Error {
@@ -531,6 +531,11 @@ export function migrateGraphV2toV1(
   previous?: RoutineGraph | null,
   /** `nodeType` → ключ строки каталога (сгенерированные V2-узлы вне `NODE_KEY_ALIASES`). */
   elementKeyOf: (nodeType: string) => string = (nodeType) => nodeType,
+  /**
+   * V3-13: `skip` — активации без аналога в V2 (вебхук, чат-команда) опускаются, а не бросают
+   * `GraphDowngradeError` (V2-представление `/routines/*` поверх хранимого графа v2).
+   */
+  unsupported: 'throw' | 'skip' = 'throw',
 ): RoutineGraph {
   const parsed = WorkflowGraphSchema.parse(graph);
   const nodeIds = new Set(parsed.nodes.map((n) => n.id));
@@ -541,7 +546,13 @@ export function migrateGraphV2toV1(
   for (const node of parsed.nodes) {
     if (!node.activation) continue;
     const prev = previousTriggers.find((t) => t.type !== 'MANUAL' && t.sourceNodeId === node.id);
-    const trigger = triggerOf(node.id, node.activation, node.disabled !== true, prev);
+    let trigger: TriggerSpec | null;
+    try {
+      trigger = triggerOf(node.id, node.activation, node.disabled !== true, prev);
+    } catch (error) {
+      if (unsupported === 'skip' && error instanceof GraphDowngradeError) continue;
+      throw error;
+    }
     if (trigger) triggers.push(trigger);
   }
   return RoutineGraphSchema.parse({

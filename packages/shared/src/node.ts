@@ -251,3 +251,26 @@ export function resolveNodeKey(key: string, kind?: ElementKind): NodeKey {
   const suffix = { SOURCE: 'trigger', MANIPULATOR: 'action', RECEIVER: 'destination' }[elementKind];
   return `${base}.${suffix}`;
 }
+
+/** Имена портов узла (V3-13). */
+export interface NodePortNames {
+  inputs: string[];
+  outputs: string[];
+}
+
+/**
+ * Порты узла: из манифеста/каталога (`input_ports`/`output_ports`), а если их нет (узлы V2) —
+ * по виду: TRIGGER `[] → [main]`, ACTION `[main] → [main]`, DESTINATION `[main] → []`.
+ */
+export function nodePortNames(
+  kind: NodeKind,
+  inputPorts?: readonly { name: string }[] | null,
+  outputPorts?: readonly { name: string }[] | null,
+): NodePortNames {
+  const fallbackIn = kind === 'TRIGGER' ? [] : [MAIN_PORT];
+  const fallbackOut = kind === 'DESTINATION' ? [] : [MAIN_PORT];
+  return {
+    inputs: inputPorts && inputPorts.length > 0 ? inputPorts.map((p) => p.name) : fallbackIn,
+    outputs: outputPorts && outputPorts.length > 0 ? outputPorts.map((p) => p.name) : fallbackOut,
+  };
+}

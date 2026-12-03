@@ -154,10 +154,11 @@
   - `docker-compose.yml`: сервисы `server` (`role=main`) и `worker` (`role=worker`, без публикации портов).
   - *Что увидеть:* статусная полоса — «main ● / workers 2 ●», падение воркера → жёлтый статус.
   - *Приёмка:* int-тест: запуск из main выполняется отдельным worker-процессом; события доходят в UI через Redis adapter.
-- [ ] **V3-13 — DAG-раннер на `INodeExecutionData[]`** (`feat/v3-p2-dag-runner`)
+- [x] **V3-13 — DAG-раннер на `INodeExecutionData[]`** (`feat/v3-p2-dag-runner`)
   - `WorkflowValidatorService`: снят запрет `inDegree <= 1`, проверка портов, ацикличность; `WorkflowExecutorService`: передача `items[]` по рёбрам `fromPort → toPort`, `pairedItem`, снапшоты входа/выхода как `ExecutionSnapshot` (+ чтение legacy), `step_confirm`, `Alert & Resume`, `Verify-Before-Delete` по `DeliveryReceipt.sha256`.
   - *Что увидеть:* журнал шагов показывает батч `items[]` через ExecutionData viewer (из V3-03).
   - *Приёмка:* регрессия всех int-тестов движка U03 (MOVE_TO_CLOUD, AI-резолвер), новые тесты fan-in.
+  - *Сделано:* граф v2 хранится нативно (downgrade `migrateGraphV2toV1` снят; строки v1 читаются через `migrateGraphV1toV2`, алиасы `/routines/*` — V2-представление поверх v2); проекции `edges.from_port/to_port`, `trigger_states.node_key`; валидатор на `findWorkflowGraphIssues` (fan-in, порты по каталогу, режимы активации триггера). Раннер: вход узла по `toPort`, V3-батч `ActionHandlerV3` + поштучный мост V2-манипуляторов, неактивная ветка → `SKIPPED` с `BRANCH_INACTIVE` (не PARTIAL), снапшоты `elsync.items/v3` (+ legacy через `fromLegacyPayload`), `GET /runs/:id/snapshots/:id` → `ExecutionSnapshotView`. MOVE_TO_CLOUD: квитанции всех активных Destination root item с `sha256 === contentSha256`, иначе `TRANSFER_RECEIPT_MISSING`/`TRANSFER_VERIFY_FAILED` → `PAUSED_ALERT`, аудит `delivery.move_to_cloud`/`delivery.kept`.
 - [ ] **V3-14 — `flow.if.action` и `flow.merge.action`** (`feat/v3-p2-flow-nodes`)
   - *Что увидеть:* на холсте узел If с портами `true/false`, Merge с двумя входами; живые бейджи по веткам.
   - *Приёмка:* юнит + int (ветвление и слияние по `meta.rootItemId`).
