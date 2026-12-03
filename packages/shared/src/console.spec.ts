@@ -8,6 +8,7 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   estimateTokens,
   isChatCapableModelId,
+  modelProfileFor,
 } from './console-core.js';
 import {
   ConsoleContextSchema,
@@ -147,5 +148,29 @@ describe('V3-11b: окно контекста и оценка токенов', (
     expect(estimateTokens('')).toBe(0);
     expect(estimateTokens('abcdefgh')).toBe(2);
     expect(estimateTokens('привет')).toBeGreaterThan(estimateTokens('privet'));
+  });
+});
+
+describe('modelProfileFor — класс и цена модели для пикера', () => {
+  it.each([
+    ['claude-opus-5-5', 'flagship', 3],
+    ['claude-fable-5-2', 'flagship', 3],
+    ['claude-sonnet-5-5', 'balanced', 2],
+    ['claude-haiku-5-5', 'fast', 1],
+    ['gemini-4-neon-high', 'flagship', 3],
+    ['gemini-4-carbon-medium', 'balanced', 2],
+    ['gemini-2.5-flash', 'fast', 1],
+    ['gemini-2.5-pro', 'flagship', 3],
+    ['gpt-5', 'flagship', 3],
+    ['gpt-5-mini', 'fast', 1],
+    ['o3', 'reasoning', 3],
+    ['deepseek-r1', 'reasoning', 3],
+    ['llama-3.1-8b-instruct', 'fast', 1],
+  ] as const)('%s → %s', (id, tier, cost) => {
+    expect(modelProfileFor(id)).toEqual({ tier, cost });
+  });
+
+  it('локальный провайдер — бесплатно и вне зависимости от id', () => {
+    expect(modelProfileFor('qwen3-235b', { local: true })).toEqual({ tier: 'local', cost: 0 });
   });
 });

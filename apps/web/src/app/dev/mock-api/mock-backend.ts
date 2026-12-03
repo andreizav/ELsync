@@ -666,12 +666,16 @@ export class MockBackend {
             ? [
                 { id: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
                 { id: 'gemini-4-carbon-medium', displayName: 'Gemini 4 Carbon (Medium)' },
+                { id: 'gemini-4-flash', displayName: 'Gemini 4 Flash' },
+                { id: 'gemini-pro-orchestrator-neon', displayName: 'Orchestrator (Neon)' },
               ]
             : found.authMode === 'local_provider'
               ? []
               : [
                   { id: 'claude-opus-5-5', displayName: 'Opus 5.5', contextWindow: 1_000_000 },
                   { id: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', contextWindow: 1_000_000 },
+                  { id: 'claude-fable-5-2', displayName: 'Fable 5.2', contextWindow: 1_000_000 },
+                  { id: 'claude-haiku-5-5', displayName: 'Haiku 5.5', contextWindow: 200_000 },
                 ];
         },
       },

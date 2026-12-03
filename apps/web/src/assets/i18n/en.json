@@ -343,6 +343,32 @@
     "MODEL_SEARCH": "Filter models…",
     "MODEL_NO_MATCH": "No matching models",
     "CONTEXT_WINDOW_HINT": "Model context window (tokens)",
+    "MODEL_TIER_ALL": "All",
+    "MODEL_TIER": {
+      "flagship": "Flagship",
+      "reasoning": "Reasoning",
+      "balanced": "Balanced",
+      "fast": "Fast",
+      "local": "Local",
+      "default": "Default"
+    },
+    "MODEL_PURPOSE": {
+      "flagship": "Hard tasks: architecture, large refactors, generating workflows and nodes, deep analysis. Slower and pricier.",
+      "reasoning": "Step-by-step reasoning: logic, math, debugging tricky errors. Thinks longer than usual.",
+      "balanced": "Everyday work: code, edits, questions about the project. Balance of quality, speed and price.",
+      "fast": "Short questions, summaries, classification, drafts and bulk requests. Fast and cheap.",
+      "local": "Free and private: data never leaves the server. Quality depends on model size.",
+      "default": "The model selected in the CLI's own settings."
+    },
+    "MODEL_COST": {
+      "0": "Free: runs on your server",
+      "1": "Cheap",
+      "2": "Moderate price",
+      "3": "Expensive"
+    },
+    "MODEL_COST_FREE": "free",
+    "CONTEXT_TOKENS": "{{n}} tok",
+    "MODEL_LEGEND": "$ is cheap, $$$ is expensive (for subscription CLIs it burns limits faster). \"tok\" is the context window: how much text the model sees at once.",
     "CONTEXT_HINT": "Context: ≈{{used}} of {{total}} tokens ({{percent}}%). Older turns are summarized automatically.",
     "CONNECT_MODELS": "Connect models…",
     "ATTACH": "Attach a document",
