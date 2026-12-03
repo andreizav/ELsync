@@ -193,6 +193,7 @@ export type NodeOutput = INodeExecutionData[][];    // [portIndex][item]; для
 - Zod-валидатор `json` отклоняет > 256 КБ (`EXECUTION_DATA_TOO_LARGE`) — крупное уходит в `binary`.
 - Хелперы: `packItems()`, `unpackItems()`, `itemText(item)`, `fromLegacyPayload(p)` / `toLegacyPayload(i)` (чтение снапшотов V2; `data: string` → `json.text`, `data: object` → `json`, `files[]` → `binary.file0..N`, `kind` → `meta.kind`).
 - Внешние клиенты (REST/MCP) **не могут** передавать `binary.*.uri` — только inline `json` или `artifactId` (§10.3).
+- **Реализация V3-03 (переходные детали):** V3-`OriginContext` живёт в `@elsync/shared` как `ExecutionOriginContext` (имя `OriginContext` занято V2-формой с `runId/sourceType`, пока сервер не переведён в V3-06); `TriggerType` дополнен переходными `event` (канал `TriggerActivation.mode = 'event'`) и `calendar` (до V3-28). `ExecutionItemMeta` дополнен `labels?` (метки узлов, бывш. V2 `meta`) и `legacy? { dataShape, sourceType, createdAt }` — только у items из `fromLegacyPayload`, чтобы круговое V2 → V3 → V2 было без потерь (массив `data` → `json.items`, скаляр → `json.value`); удаляется в V3-28. Проверка каталога артефактов — `isArtifactUriInside(uri, ELSYNC_ARTIFACTS_DIR)`; Zod-схема статически запрещает `..`, `\`, NUL и пустые сегменты.
 
 ### 3.3 Узлы (`node.ts`, заменяет `element.ts`)
 ```ts

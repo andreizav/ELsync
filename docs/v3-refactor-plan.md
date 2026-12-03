@@ -92,7 +92,7 @@
   - Тест-сторож: значения i18n не содержат старых терминов (словарь запрещённых слов RU/EN).
   - *Что увидеть:* весь текущий UI уже говорит на языке V3.
   - *Приёмка:* паритет ключей RU/EN, сторож зелёный, e2e-смоук с новыми подписями.
-- [ ] **V3-03 — `@elsync/shared`: tenant `owner`, namespace, `ExecutionData`** (`feat/v3-p1-execution-data`)
+- [x] **V3-03 — `@elsync/shared`: tenant `owner`, namespace, `ExecutionData`** (`feat/v3-p1-execution-data`)
   - `DEFAULT_TENANT_ID = 'owner'`, `DEFAULT_NAMESPACE = 'default'`, `workflowNamespace(id)` → `workflow:<id>`; тип `TenantScoped` для обязательного `tenantId` в репозиториях.
   - `execution-data.ts`: `IBinaryFileRef`, `INodeExecutionData`, `ExecutionItemMeta`, Zod (лимит 256 КБ на сериализованный `json`, `file://` только внутри `ELSYNC_ARTIFACTS_DIR`), `packItems/unpackItems`, `fromLegacyPayload()/toLegacyPayload()` для старых снапшотов.
   - *Что увидеть:* `/lab` → «ExecutionData viewer» (новый компонент инспекции батча на фикстурах: json-дерево, бинарные ссылки, lineage, pairedItem) — его же переиспользует журнал шагов в V3-13.

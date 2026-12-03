@@ -22,7 +22,9 @@ import { RoutineCanvasComponent } from '../features/workspace/routine-canvas.com
 import { RunStepLogComponent } from '../features/workspace/run-step-log.component';
 import { RoutineTreeComponent } from '../layout/routine-tree/routine-tree.component';
 import { TopBarComponent } from '../layout/top-bar/top-bar.component';
+import { ExecutionDataViewerComponent } from '../shared/execution-data-viewer/execution-data-viewer.component';
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
+import { EXECUTION_ITEMS } from '../testing/execution-data-fixtures';
 import {
   CATALOG,
   FOLDER_TREE,
@@ -95,6 +97,7 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
     LocalProvidersBannerComponent,
     SimilarExperienceComponent,
     UserInputCardComponent,
+    ExecutionDataViewerComponent,
   ],
   /** Карточки агентской задачи (запрос ввода) работают через сессию задачи. */
   providers: [AgentJobSession],
@@ -297,6 +300,9 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
                       <els-similar-experience query="ч/б фото из Drive" />
                     </div>
                   }
+                  @case ('execution-data-viewer') {
+                    <els-execution-data-viewer [items]="filled(s) ? executionItems : []" />
+                  }
                   @case ('user-input-card') {
                     <div class="max-w-md">
                       <els-user-input-card [request]="userInput" />
@@ -355,6 +361,7 @@ export class LabPageComponent implements OnDestroy {
   readonly configSchema = CONFIG_SCHEMA;
   readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
   readonly userInput = MOCK_USER_INPUT;
+  readonly executionItems = EXECUTION_ITEMS;
   readonly buttonClass =
     'rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 hover:border-[var(--el-accent)]';
 

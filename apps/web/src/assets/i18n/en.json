@@ -559,7 +559,40 @@
       "USER_INPUT_CARD": {
         "TITLE": "User input card",
         "DESC": "Agent question with options"
+      },
+      "EXECUTION_DATA_VIEWER": {
+        "TITLE": "ExecutionData viewer",
+        "DESC": "V3 item batch: json, binary, pairedItem, lineage"
       }
+    }
+  },
+  "EXEC_DATA": {
+    "TITLE": "ExecutionData: item batch",
+    "COUNT": "{{count}} items",
+    "EMPTY": "Empty batch — the node returned no items",
+    "ITEM": "Item #{{index}}",
+    "KIND": {
+      "text": "text",
+      "file": "file",
+      "image": "image",
+      "audio": "audio",
+      "video": "video",
+      "link": "link",
+      "json": "json",
+      "alert": "alert"
+    },
+    "PAIRED": "← input {{input}}, item {{item}}",
+    "JSON_SIZE": "{{size}} · {{percent}}% of the 256 KB limit",
+    "JSON_EMPTY": "json is empty — data is in binary only",
+    "BINARY": "Binary attachments",
+    "REMOTE": "Google Drive · {{id}}",
+    "LINEAGE": "Lineage (root → item)",
+    "ROOT": "root",
+    "NO_META": "No meta — item outside the graph (api/mcp)",
+    "UNITS": {
+      "B": "B",
+      "KB": "KB",
+      "MB": "MB"
     }
   }
 }
