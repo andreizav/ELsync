@@ -603,6 +603,36 @@ export class MockBackend {
       },
       { method: 'GET', pattern: /^\/settings\/values$/, populated: () => MOCK_SETTING_VALUES },
       {
+        method: 'POST',
+        pattern: /^\/sandbox\/eval$/,
+        populated: (_m, req) => {
+          const b = json(req);
+          const code = String(b['code'] ?? '');
+          const items = Array.isArray(b['items'])
+            ? (b['items'] as Array<{ json: Record<string, unknown> }>)
+            : [{ json: {} }];
+          if (/while\s*\(\s*true\s*\)/.test(code)) {
+            return {
+              ok: false,
+              error: {
+                code: 'SANDBOX_TIMEOUT',
+                message: 'Превышен таймаут выполнения в песочнице QuickJS',
+              },
+              logs: ['mock: interrupt triggered'],
+              durationMs: 120,
+            };
+          }
+          return {
+            ok: true,
+            items: items.map((entry, i) => ({
+              json: { ...(entry.json ?? {}), sandboxed: true, index: i },
+            })),
+            logs: [`mock: quickjs processed ${items.length} item(s)`],
+            durationMs: 9,
+          };
+        },
+      },
+      {
         method: 'GET',
         pattern: /^\/memory\/experience$/,
         populated: () => MOCK_EXPERIENCE,

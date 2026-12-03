@@ -168,10 +168,11 @@
   - *Что увидеть:* в инспекторе вебхук-триггера — URL + «Скопировать curl»; вызов curl → запуск виден в пульте.
   - *Приёмка:* int-тесты вебхука (401 без токена, дедуп), cron, перенос курсоров при публикации.
   - *Сделано:* встроенные триггеры `webhook.http.trigger`, `schedule.cron.trigger`, `chat.command.trigger` и контракты-заглушки `whatsapp.baileys.trigger`/`telegram.teleproto.trigger` (`0.1.0`), общий шлюз событийных запусков `EventRunService` (дедуп + перенос `secretHash`/`cursor` при публикации), `POST/GET /webhooks/:namespace/*path` вне `/api/v1` (SHA-256 токен / HMAC raw body ≤ 1 МБ / rate-limit / `on_finish`, `location /webhooks/` в `nginx.conf` и `proxy.conf.json`), `/команда` в чате → карточка `run`, `WebhookInspectorComponent` («Скопировать curl» + одноразовый выпуск/ротация токена) и секция `/lab` `graph-triggers-webhook` (`reports/ui/V3-15/`).
-- [ ] **V3-16 — Песочница QuickJS + `code.quickjs.action`** (`feat/v3-p2-quickjs-sandbox`) — новая зависимость `quickjs-emscripten`
+- [x] **V3-16 — Песочница QuickJS + `code.quickjs.action`** (`feat/v3-p2-quickjs-sandbox`) — новая зависимость `quickjs-emscripten`
   - `QuickJsSandboxService` в `worker_threads`-пуле: память ≤ 128 МБ, дедлайн 15 с (max 30), страховочный `worker.terminate()`, вход/выход — только JSON-клон `items[].json`, без `fs/process/env/net/секретов`.
   - *Что увидеть:* в инспекторе узла — редактор кода + «▶ Проверить на последнем входе» с результатом/ошибкой/временем.
   - *Приёмка:* тесты `while(true)` → `SANDBOX_TIMEOUT` без зависания воркера, аллокация > 128 МБ → `SANDBOX_OOM`, нет доступа к host globals.
+  - *Сделано:* зависимость `quickjs-emscripten` (MIT, чистый WASM без нативной сборки); изолированный воркер `sandbox.worker.ts` (только `console`, `crypto.sha256`, `date.format`; лимит памяти до 128 МБ, таймаут до 30 с + страховочный `worker.terminate()`), пул `QuickJsSandboxService` (`SANDBOX_THREADS`), узел `code.quickjs.action` (сохраняет `pairedItem`/`lineage`), `POST /api/v1/sandbox/eval`, `QuickJsInspectorComponent` («▶ Проверить на последнем входе» + логи и таблица результата) и секция `/lab` `quickjs-sandbox` (`reports/ui/V3-16/`).
 - [ ] **V3-17 — LLM Gateway v2 и бюджеты токенов** (ex-U04) (`feat/v3-p2-llm-gateway`)
   - Gemini — только Interactions API; Anthropic `cache_control` + `count_tokens`; Ollama/LM Studio `/api/embed`; `TokenBudgetService` (80 % → `budget.warning`, 100 % → пауза или локальная модель).
   - *Что увидеть:* индикатор бюджета в статусной полосе, вкладка «Токены» с порогами.

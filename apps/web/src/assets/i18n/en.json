@@ -622,6 +622,10 @@
       "GRAPH_TRIGGERS_WEBHOOK": {
         "TITLE": "Graph triggers and webhook",
         "DESC": "Webhook (URL + curl + token), Cron, chat /command, and Baileys/Teleproto stubs"
+      },
+      "QUICKJS_SANDBOX": {
+        "TITLE": "QuickJS sandbox (code.quickjs.action)",
+        "DESC": "Code editor, test on last input, console.log capture, and structured output"
       }
     },
     "WORKTREE_V3": {
@@ -810,5 +814,17 @@
     "TOKEN_ONCE": "Token shown once — store it now:",
     "EMPTY": "Save the workflow to see the webhook URL",
     "EVENT_STUB_NOTICE": "Event trigger contract (Phase 2): messenger connectors will be wired after Phase 3."
+  },
+  "QUICKJS": {
+    "TITLE": "QuickJS / WASM sandbox",
+    "CODE_LABEL": "JavaScript code (items) => …",
+    "INPUT_LABEL": "Input (items JSON)",
+    "LIMITS_HINT": "≤ 128 MB · ≤ 15 s (max 30 s) · no fs/env/net",
+    "RUN_CHECK": "Test on last input",
+    "RUNNING": "Running…",
+    "DURATION": "{{ms}} ms",
+    "LOGS": "console output",
+    "LINE": "line {{line}}",
+    "INPUT_INVALID": "Expected a JSON array or object"
   }
 }

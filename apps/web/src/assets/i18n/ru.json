@@ -622,6 +622,10 @@
       "GRAPH_TRIGGERS_WEBHOOK": {
         "TITLE": "Триггеры графа и вебхук",
         "DESC": "Webhook (URL + curl + токен), Cron, /команда чата и заглушки Baileys/Teleproto"
+      },
+      "QUICKJS_SANDBOX": {
+        "TITLE": "Песочница QuickJS (code.quickjs.action)",
+        "DESC": "Редактор кода, проверка на последнем входе, логи console.log и результат"
       }
     },
     "WORKTREE_V3": {
@@ -810,5 +814,17 @@
     "TOKEN_ONCE": "Токен показан один раз — сохраните его сейчас:",
     "EMPTY": "Сохраните сценарий, чтобы увидеть адрес вебхука",
     "EVENT_STUB_NOTICE": "Событийный триггер-контракт (Фаза 2): подключение коннекторов мессенджеров появится после Фазы 3."
+  },
+  "QUICKJS": {
+    "TITLE": "Песочница QuickJS / WASM",
+    "CODE_LABEL": "Код JavaScript (items) => …",
+    "INPUT_LABEL": "Вход (items JSON)",
+    "LIMITS_HINT": "≤ 128 МБ · ≤ 15 с (max 30 с) · без fs/env/сети",
+    "RUN_CHECK": "Проверить на последнем входе",
+    "RUNNING": "Выполнение…",
+    "DURATION": "{{ms}} мс",
+    "LOGS": "Вывод console",
+    "LINE": "строка {{line}}",
+    "INPUT_INVALID": "Ожидается JSON-массив или объект"
   }
 }

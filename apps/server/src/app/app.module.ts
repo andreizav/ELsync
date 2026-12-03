@@ -18,6 +18,7 @@ import { PreviewModule } from '../preview/preview.module.js';
 import { ProvidersModule } from '../providers/providers.module.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { RedisModule } from '../redis/redis.module.js';
+import { SandboxModule } from '../sandbox/sandbox.module.js';
 import { WorkflowsModule } from '../workflows/workflows.module.js';
 import { SecretsModule } from '../secrets/secrets.module.js';
 import { SettingsModule } from '../settings/settings.module.js';
@@ -50,6 +51,7 @@ import { HealthModule } from './health.module.js';
     AlertsModule,
     GoogleIntegrationModule,
     TriggersModule,
+    SandboxModule,
     WorktreesModule,
     PreviewModule,
     McpModule,

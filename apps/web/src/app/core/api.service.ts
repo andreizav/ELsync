@@ -55,6 +55,8 @@ import type {
   RunStepsQuery,
   RunView,
   RunsQuery,
+  SandboxEvalRequest,
+  SandboxEvalResponse,
   SettingDefinition,
   SettingValueView,
   LocalProviderDiscovery,
@@ -559,5 +561,10 @@ export class ApiService {
     if (path) params = params.set('path', path);
     if (deviceId) params = params.set('deviceId', deviceId);
     return firstValueFrom(this.http.get<FsBrowseResponse>(`${BASE}/fs/browse`, { params }));
+  }
+
+  /** V3-16: проверка кода QuickJS на образце входа в инспекторе узла. */
+  evalSandbox(body: SandboxEvalRequest): Promise<SandboxEvalResponse> {
+    return firstValueFrom(this.http.post<SandboxEvalResponse>(`${BASE}/sandbox/eval`, body));
   }
 }

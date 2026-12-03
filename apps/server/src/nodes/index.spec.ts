@@ -18,6 +18,7 @@ describe('BUILTIN_ELEMENTS', () => {
     expect(BUILTIN_ELEMENTS.map((e) => e.manifest.key).sort()).toEqual(
       [
         'chat.command.trigger',
+        'code.quickjs.action',
         'flow.if.action',
         'flow.merge.action',
         'schedule.cron.trigger',
@@ -73,8 +74,8 @@ describe('BUILTIN_ELEMENTS', () => {
   });
 
   it('встроенные манипуляторы имеют явный exposure для API и MCP, источники и приёмники — нет', () => {
-    // V3-14: узлы управления потоком (If/Merge) живут только в графе — закрыты для API/MCP
-    const graphOnly = new Set(['flow.if.action', 'flow.merge.action']);
+    // V3-14/V3-16: узлы управления потоком (If/Merge) и код-шаг (QuickJS) закрыты для API/MCP по умолчанию
+    const graphOnly = new Set(['flow.if.action', 'flow.merge.action', 'code.quickjs.action']);
     for (const { manifest } of BUILTIN_ELEMENTS) {
       const exposed = manifest.kind === 'MANIPULATOR' && !graphOnly.has(manifest.key);
       expect(elementExposure(manifest), manifest.key).toEqual({

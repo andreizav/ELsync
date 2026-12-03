@@ -30,6 +30,7 @@ import { NodeConfigFormComponent } from './node-config-form.component';
 import { WorkflowCanvasComponent, type CanvasEdgeCreate } from './workflow-canvas.component';
 import { WorkflowJobPanelComponent } from './workflow-job-panel.component';
 import { WebhookInspectorComponent } from './webhook-inspector.component';
+import { QuickJsInspectorComponent } from './quickjs-inspector.component';
 import { RunStepLogComponent } from './run-step-log.component';
 import { apiErrorMessage } from '../../core/api-error';
 
@@ -68,6 +69,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
     WorkflowCanvasComponent,
     WorkflowJobPanelComponent,
     WebhookInspectorComponent,
+    QuickJsInspectorComponent,
     RunStepLogComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -227,6 +229,11 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                 @if (node.nodeType === 'webhook.http.trigger') {
                   <div>
                     <els-webhook-inspector [workflowId]="current.workflow.id" [nodeId]="node.id" />
+                  </div>
+                }
+                @if (node.nodeType === 'code.quickjs.action') {
+                  <div>
+                    <els-quickjs-inspector [initialCode]="$any(node.config)?.code ?? null" />
                   </div>
                 }
                 @if (
