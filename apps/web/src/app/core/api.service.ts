@@ -69,6 +69,8 @@ import type {
   UserInputAnswer,
   UserInputRequest,
   UserInputRequestsQuery,
+  WebhookTokenResponse,
+  WebhookTriggerInfo,
   Workflow,
   WorkflowDetail,
   WorkflowExport,
@@ -161,6 +163,25 @@ export class ApiService {
     if (query.limit !== undefined) params = params.set('limit', String(query.limit));
     return firstValueFrom(
       this.http.get<WorkflowRun[]>(`${BASE}/workflows/${workflowId}/runs`, { params }),
+    );
+  }
+
+  /** V3-15: URL, метод и статус токена `webhook.http.trigger`. */
+  getWebhookTriggerInfo(workflowId: string, nodeId: string): Promise<WebhookTriggerInfo> {
+    return firstValueFrom(
+      this.http.get<WebhookTriggerInfo>(
+        `${BASE}/workflows/${workflowId}/triggers/${nodeId}/webhook`,
+      ),
+    );
+  }
+
+  /** V3-15: одноразовый выпуск/ротация токена вебхука (в БД — только SHA-256). */
+  issueWebhookToken(workflowId: string, nodeId: string): Promise<WebhookTokenResponse> {
+    return firstValueFrom(
+      this.http.post<WebhookTokenResponse>(
+        `${BASE}/workflows/${workflowId}/triggers/${nodeId}/webhook/token`,
+        {},
+      ),
     );
   }
 

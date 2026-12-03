@@ -35,6 +35,7 @@ import { UserInputCardComponent } from '../features/agent-job/user-input-card.co
 import { LocalProvidersBannerComponent } from '../features/settings/local-providers-banner.component';
 import { NodeConfigFormComponent } from '../features/workflows/node-config-form.component';
 import { WorkflowCanvasComponent } from '../features/workflows/workflow-canvas.component';
+import { WebhookInspectorComponent } from '../features/workflows/webhook-inspector.component';
 import { RunStepLogComponent } from '../features/workflows/run-step-log.component';
 import { WorkflowTreeComponent } from '../layout/workflow-tree/workflow-tree.component';
 import { TopBarComponent } from '../layout/top-bar/top-bar.component';
@@ -42,7 +43,7 @@ import { QueueModeBadgeComponent } from '../layout/top-bar/queue-mode-badge.comp
 import { NodeCardComponent } from '../shared/node-card/node-card.component';
 import { ApiProbeComponent } from './api-probe.component';
 import { LabInteractiveCardsComponent } from './lab-interactive-cards.component';
-import { NODE_CARDS } from '../testing/node-v3-fixtures';
+import { MOCK_WEBHOOK_INFO, NODE_CARDS, TRIGGER_V3_CARDS } from '../testing/node-v3-fixtures';
 import { ExecutionDataViewerComponent } from '../shared/execution-data-viewer/execution-data-viewer.component';
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
 import { EXECUTION_ITEMS } from '../testing/execution-data-fixtures';
@@ -115,6 +116,7 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     WorkflowTreeComponent,
     WorkflowCanvasComponent,
     NodeConfigFormComponent,
+    WebhookInspectorComponent,
     RunStepLogComponent,
     ChatPanelComponent,
     CommandChatPageComponent,
@@ -393,6 +395,25 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       }
                     </div>
                   }
+                  @case ('graph-triggers-webhook') {
+                    <div class="flex flex-col gap-3" data-testid="graph-triggers-webhook">
+                      <div class="max-w-lg">
+                        <els-webhook-inspector [staticInfo]="filled(s) ? webhookInfo : null" />
+                      </div>
+                      <div class="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-3">
+                        @for (card of filled(s) ? triggerCards : []; track card.item.manifest.key) {
+                          <els-node-card
+                            [item]="card.item"
+                            [activation]="card.activation ?? null"
+                          />
+                        } @empty {
+                          <p class="text-xs text-[var(--el-text-muted)]">
+                            {{ 'NODE_V3.EMPTY' | translate }}
+                          </p>
+                        }
+                      </div>
+                    </div>
+                  }
                   @case ('queue-mode-status') {
                     <div class="flex flex-col gap-2 text-xs" data-testid="queue-mode-status">
                       <els-queue-mode-badge
@@ -633,6 +654,8 @@ export class LabPageComponent implements OnDestroy {
   ];
   readonly dagMergedInput = EXECUTION_ITEMS.slice(0, 2);
   readonly nodeCards = NODE_CARDS;
+  readonly triggerCards = TRIGGER_V3_CARDS;
+  readonly webhookInfo = MOCK_WEBHOOK_INFO;
   readonly tenantId = DEFAULT_TENANT_ID;
   readonly defaultNamespace = DEFAULT_NAMESPACE;
   /** V3-12: Queue Mode — 2 живых воркера / падение воркеров (жёлтый degraded). */

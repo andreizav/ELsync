@@ -1,4 +1,5 @@
 import {
+  ChatCardSchema,
   ChatTargetSchema,
   DraftPromptSchema,
   WorktreeDiffSchema,
@@ -55,6 +56,8 @@ export function toChatMessageDto(row: {
   modelUsed?: string | null;
   inputTokens?: number | null;
   outputTokens?: number | null;
+  /** V3: карточки ленты (V3-15 — `{ type: 'run' }` у ответа на `/команду`). */
+  cards?: unknown;
   createdAt: Date;
 }): ChatMessage {
   return {
@@ -74,6 +77,7 @@ export function toChatMessageDto(row: {
     ...(row.modelUsed != null && { modelUsed: row.modelUsed }),
     ...(row.inputTokens != null && { inputTokens: row.inputTokens }),
     ...(row.outputTokens != null && { outputTokens: row.outputTokens }),
+    ...(row.cards != null && { cards: ChatCardSchema.array().parse(row.cards) }),
     createdAt: row.createdAt.toISOString(),
   };
 }

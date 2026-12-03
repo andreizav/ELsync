@@ -245,6 +245,10 @@ export class NodeRegistry {
       ...(row.inputSchema !== null && { inputSchema: row.inputSchema }),
       ...(row.outputSchema !== null && { outputSchema: row.outputSchema }),
       ...(reg?.uiSchema !== undefined && { uiSchema: reg.uiSchema }),
+      ...(reg?.activationModes !== undefined && { activationModes: reg.activationModes }),
+      ...(row.kind === 'ACTION' && reg?.inputPorts !== undefined && { inputPorts: reg.inputPorts }),
+      ...(row.kind === 'ACTION' &&
+        reg?.outputPorts !== undefined && { outputPorts: reg.outputPorts }),
       executionModel: reg?.executionModel ?? 'sync',
       exposure,
     });

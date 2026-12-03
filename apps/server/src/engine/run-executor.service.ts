@@ -298,13 +298,27 @@ export class RunExecutorService {
       // Перечисление идемпотентно: при рестарте посреди enumerate уже созданные items пропускаются,
       // недостающие досоздаются; после полного прохода ставится `enumeratedAt`.
       if (run.enumeratedAt === null) {
+        // V3-15: запуск от активации (cron, папка, Drive) перечисляет только свой TRIGGER-узел
+        const triggerNodeKey = run.triggerId
+          ? (
+              await this.prisma.triggerState.findFirst({
+                where: { id: run.triggerId, tenantId: run.tenantId },
+                select: { nodeKey: true },
+              })
+            )?.nodeKey
+          : undefined;
+        const ownTrigger = version.nodeInstances.some((n) => n.nodeKey === triggerNodeKey);
         await this.enumerateSources(
           runId,
           run.tenantId,
           routine.id,
           run.reprocess,
           origin,
-          version.nodeInstances,
+          ownTrigger
+            ? version.nodeInstances.filter(
+                (n) => n.nodeDefinition.kind !== 'TRIGGER' || n.nodeKey === triggerNodeKey,
+              )
+            : version.nodeInstances,
           topoKeys,
           outgoingByKey,
           ac.signal,

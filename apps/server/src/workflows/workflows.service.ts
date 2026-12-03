@@ -364,7 +364,16 @@ export class WorkflowsService {
         : false;
 
       let version: VersionRow;
+      // V3-15: если черновик перезаписывается на месте до публикации, сохраняем выданный secretHash
+      const preservedSecrets = new Map<string, string>();
       if (existingDraft && existingDraft.status === targetStatus && !draftHasRuns) {
+        const existingWebhookTriggers = await tx.triggerState.findMany({
+          where: { workflowVersionId: existingDraft.id, secretHash: { not: null } },
+          select: { nodeKey: true, secretHash: true },
+        });
+        for (const t of existingWebhookTriggers) {
+          if (t.secretHash) preservedSecrets.set(t.nodeKey, t.secretHash);
+        }
         await tx.edge.deleteMany({ where: { workflowVersionId: existingDraft.id } });
         await tx.triggerState.deleteMany({ where: { workflowVersionId: existingDraft.id } });
         await tx.nodeInstance.deleteMany({ where: { workflowVersionId: existingDraft.id } });
@@ -401,6 +410,7 @@ export class WorkflowsService {
         version.id,
         canonicalGraph,
         validated.nodesByKey,
+        preservedSecrets,
       );
 
       const nextRoutineStatus = routine.publishedVersionId ? routine.status : targetStatus;
@@ -902,6 +912,7 @@ export class WorkflowsService {
     routineVersionId: string,
     graph: WorkflowGraph,
     nodesByKey: Map<string, { elementDefinitionId: string; config: unknown }>,
+    preservedSecrets: ReadonlyMap<string, string> = new Map(),
   ): Promise<void> {
     for (const node of graph.nodes) {
       const meta = nodesByKey.get(node.id);
@@ -939,6 +950,20 @@ export class WorkflowsService {
     for (const node of graph.nodes) {
       const state = node.activation ? triggerStateOf(node.activation) : null;
       if (!state) continue;
+      // V3-15: токен вебхука принадлежит узлу, а не версии — переносится в новую версию
+      const preservedHash = preservedSecrets.get(node.id);
+      const issued =
+        state.type === 'WEBHOOK' && !preservedHash
+          ? await tx.triggerState.findFirst({
+              where: {
+                tenantId,
+                workflowId: routineId,
+                nodeKey: node.id,
+                secretHash: { not: null },
+              },
+              select: { secretHash: true },
+            })
+          : null;
       await tx.triggerState.create({
         data: {
           tenantId,
@@ -947,6 +972,7 @@ export class WorkflowsService {
           triggerKey: node.id,
           nodeKey: node.id,
           type: state.type,
+          secretHash: preservedHash ?? issued?.secretHash ?? null,
           enabled: node.disabled !== true,
           sourceNodeKey: node.id,
           config: state.config as Prisma.InputJsonValue,

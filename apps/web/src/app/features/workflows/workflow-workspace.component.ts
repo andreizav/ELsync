@@ -29,6 +29,7 @@ import { ShellStoreService } from '../../core/shell-store.service';
 import { NodeConfigFormComponent } from './node-config-form.component';
 import { WorkflowCanvasComponent, type CanvasEdgeCreate } from './workflow-canvas.component';
 import { WorkflowJobPanelComponent } from './workflow-job-panel.component';
+import { WebhookInspectorComponent } from './webhook-inspector.component';
 import { RunStepLogComponent } from './run-step-log.component';
 import { apiErrorMessage } from '../../core/api-error';
 
@@ -66,6 +67,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
     NodeConfigFormComponent,
     WorkflowCanvasComponent,
     WorkflowJobPanelComponent,
+    WebhookInspectorComponent,
     RunStepLogComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -212,6 +214,32 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                   </dt>
                   <dd class="font-mono text-[var(--el-text)]">{{ node.contextMode }}</dd>
                 </div>
+                @if (node.activation; as act) {
+                  <div>
+                    <dt class="text-[var(--el-text-muted)]">
+                      {{ 'CANVAS.INSPECTOR_ACTIVATION' | translate }}
+                    </dt>
+                    <dd class="font-mono text-[var(--el-text)]" data-testid="inspector-activation">
+                      {{ act.mode }}
+                    </dd>
+                  </div>
+                }
+                @if (node.nodeType === 'webhook.http.trigger') {
+                  <div>
+                    <els-webhook-inspector [workflowId]="current.workflow.id" [nodeId]="node.id" />
+                  </div>
+                }
+                @if (
+                  node.nodeType === 'whatsapp.baileys.trigger' ||
+                  node.nodeType === 'telegram.teleproto.trigger'
+                ) {
+                  <p
+                    class="rounded border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1.5 text-[11px] text-[var(--el-text-muted)]"
+                    data-testid="event-trigger-stub-notice"
+                  >
+                    {{ 'WEBHOOK.EVENT_STUB_NOTICE' | translate }}
+                  </p>
+                }
                 <div>
                   <dt class="text-[var(--el-text-muted)]">
                     {{ 'CANVAS.INSPECTOR_CONFIG' | translate }}

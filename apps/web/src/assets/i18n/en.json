@@ -105,6 +105,7 @@
     "INSPECTOR_VERSION": "Version",
     "INSPECTOR_STATUS": "Status",
     "INSPECTOR_CONTEXT_MODE": "Context mode",
+    "INSPECTOR_ACTIVATION": "Activation",
     "INSPECTOR_CONFIG": "Configuration",
     "READONLY_NOTICE": "Published workflow is open in read-only mode.",
     "RUN_CANCEL": "Stop",
@@ -617,6 +618,10 @@
       "FLOW_BRANCH_MERGE": {
         "TITLE": "If / Merge: branching and joining",
         "DESC": "If node with True/False ports, Merge with two inputs, live per-port item badges"
+      },
+      "GRAPH_TRIGGERS_WEBHOOK": {
+        "TITLE": "Graph triggers and webhook",
+        "DESC": "Webhook (URL + curl + token), Cron, chat /command, and Baileys/Teleproto stubs"
       }
     },
     "WORKTREE_V3": {
@@ -786,5 +791,24 @@
     "DEGRADED": "no workers",
     "HINT": "Queue Mode: main enqueues runs, workers execute them",
     "ARIA": "Core role {{role}}, {{alive}} live workers, {{busy}} busy, status {{status}}"
+  },
+  "WEBHOOK": {
+    "TITLE": "Webhook trigger",
+    "LIVE": "Published",
+    "DRAFT_HINT": "Draft (inactive)",
+    "TOKEN_SET": "Token configured",
+    "TOKEN_NONE": "Token not issued",
+    "RESPOND": {
+      "immediately": "202 accepted immediately",
+      "on_finish": "200 on finish (≤ 30 s)"
+    },
+    "COPY_CURL": "Copy curl",
+    "COPIED": "Copied to clipboard",
+    "COPY_FAILED": "Failed to copy",
+    "ISSUE_TOKEN": "Issue token",
+    "ROTATE_TOKEN": "Rotate token",
+    "TOKEN_ONCE": "Token shown once — store it now:",
+    "EMPTY": "Save the workflow to see the webhook URL",
+    "EVENT_STUB_NOTICE": "Event trigger contract (Phase 2): messenger connectors will be wired after Phase 3."
   }
 }

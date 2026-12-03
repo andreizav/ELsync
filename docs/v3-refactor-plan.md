@@ -163,10 +163,11 @@
   - *Что увидеть:* на холсте узел If с портами `true/false`, Merge с двумя входами; живые бейджи по веткам.
   - *Приёмка:* юнит + int (ветвление и слияние по `meta.rootItemId`).
   - *Сделано:* контракты в `@elsync/shared/flow` (порты If `main → true/false`, Merge `0/1 → main`; операторы `equals…regex` с AND/OR; режимы `append | wait_all | merge_by_root`), порты в манифесте узла (`inputPorts/outputPorts`, сид → `node_definitions`), V3-батч-обработчики. Холст: коннектор 14×14 на каждый порт с подписью и живым бейджем items (`workflow.run.step.updated.ports`); рёбра создаются с портами. Фикс гонки `finalizePass` ↔ `skip_step` (итог алерта не перетирается).
-- [ ] **V3-15 — Триггеры как узлы графа** (`feat/v3-p2-triggers`)
+- [x] **V3-15 — Триггеры как узлы графа** (`feat/v3-p2-triggers`)
   - `webhook.http.trigger` (`/webhooks/:namespace/:path`, токен на триггер, nginx location), `schedule.cron.trigger`, `chat.command.trigger`; `local.folder.trigger`/`gdrive.folder.trigger` с `activation`; типизированные контракты-заглушки `whatsapp.baileys.trigger`, `telegram.teleproto.trigger`.
   - *Что увидеть:* в инспекторе вебхук-триггера — URL + «Скопировать curl»; вызов curl → запуск виден в пульте.
   - *Приёмка:* int-тесты вебхука (401 без токена, дедуп), cron, перенос курсоров при публикации.
+  - *Сделано:* встроенные триггеры `webhook.http.trigger`, `schedule.cron.trigger`, `chat.command.trigger` и контракты-заглушки `whatsapp.baileys.trigger`/`telegram.teleproto.trigger` (`0.1.0`), общий шлюз событийных запусков `EventRunService` (дедуп + перенос `secretHash`/`cursor` при публикации), `POST/GET /webhooks/:namespace/*path` вне `/api/v1` (SHA-256 токен / HMAC raw body ≤ 1 МБ / rate-limit / `on_finish`, `location /webhooks/` в `nginx.conf` и `proxy.conf.json`), `/команда` в чате → карточка `run`, `WebhookInspectorComponent` («Скопировать curl» + одноразовый выпуск/ротация токена) и секция `/lab` `graph-triggers-webhook` (`reports/ui/V3-15/`).
 - [ ] **V3-16 — Песочница QuickJS + `code.quickjs.action`** (`feat/v3-p2-quickjs-sandbox`) — новая зависимость `quickjs-emscripten`
   - `QuickJsSandboxService` в `worker_threads`-пуле: память ≤ 128 МБ, дедлайн 15 с (max 30), страховочный `worker.terminate()`, вход/выход — только JSON-клон `items[].json`, без `fs/process/env/net/секретов`.
   - *Что увидеть:* в инспекторе узла — редактор кода + «▶ Проверить на последнем входе» с результатом/ошибкой/временем.

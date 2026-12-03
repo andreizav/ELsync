@@ -8,6 +8,11 @@ import { localFolderReceiver } from './destinations/local.folder.destination/man
 import { uiNotifyReceiver } from './destinations/ui.notify.delivery/manifest.js';
 import { gdriveFolderSource } from './triggers/gdrive.folder.trigger/manifest.js';
 import { localFolderSource } from './triggers/local.folder.trigger/manifest.js';
+import { chatCommandTrigger } from './triggers/chat.command.trigger/manifest.js';
+import { scheduleCronTrigger } from './triggers/schedule.cron.trigger/manifest.js';
+import { telegramTeleprotoTrigger } from './triggers/telegram.teleproto.trigger/manifest.js';
+import { webhookHttpTrigger } from './triggers/webhook.http.trigger/manifest.js';
+import { whatsappBaileysTrigger } from './triggers/whatsapp.baileys.trigger/manifest.js';
 
 /**
  * Реестр встроенных элементов (§10.7). Агент добавляет сюда строку импорта своего элемента
@@ -16,6 +21,11 @@ import { localFolderSource } from './triggers/local.folder.trigger/manifest.js';
 export const BUILTIN_ELEMENTS: readonly DefinedElement[] = [
   localFolderSource,
   gdriveFolderSource,
+  webhookHttpTrigger,
+  scheduleCronTrigger,
+  chatCommandTrigger,
+  whatsappBaileysTrigger,
+  telegramTeleprotoTrigger,
   imageGrayscale,
   llmTransform,
   flowIf,
