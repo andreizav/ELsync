@@ -13,6 +13,7 @@ import {
   PipelineDataPayloadSchema,
   type PayloadKind,
 } from './payload.js';
+import { NodePortSchema, TriggerActivationModeSchema } from './ports.js';
 import { SettingKeySchema } from './settings.js';
 
 /** @deprecated V2 — используйте `NodeKindSchema` (V3, снимается в V3-28). */
@@ -82,6 +83,14 @@ export const ElementManifestSchema = z
     executionModel: ExecutionModelSchema.default('sync'),
     /** Не задано — значение по умолчанию для вида (`elementExposure`, по V2 строго opt-in false). */
     exposure: ElementExposureSchema.optional(),
+    /**
+     * V3-14: именованные порты MANIPULATOR (If — `true/false`, Merge — входы `0/1`).
+     * Не заданы — `main`. У SOURCE входов и у RECEIVER выходов нет по определению.
+     */
+    inputPorts: z.array(NodePortSchema).min(1).optional(),
+    outputPorts: z.array(NodePortSchema).min(1).optional(),
+    /** V3-15: режимы активации SOURCE; не заданы — по `supportsWatch`. */
+    activationModes: z.array(TriggerActivationModeSchema).min(1).optional(),
   })
   .superRefine((manifest, ctx) => {
     const issue = (message: string, path: PropertyKey[]): void => {
@@ -107,6 +116,20 @@ export const ElementManifestSchema = z
       issue('preserveIncomingKindDefault допустим только у RECEIVER', [
         'preserveIncomingKindDefault',
       ]);
+    }
+    if (kind !== 'MANIPULATOR') {
+      for (const field of ['inputPorts', 'outputPorts'] as const) {
+        if (manifest[field] !== undefined)
+          issue(`${field} допустимы только у MANIPULATOR`, [field]);
+      }
+    }
+    for (const field of ['inputPorts', 'outputPorts'] as const) {
+      const names = manifest[field]?.map((p) => p.name) ?? [];
+      if (new Set(names).size !== names.length)
+        issue(`${field}: имена портов повторяются`, [field]);
+    }
+    if (manifest.activationModes !== undefined && kind !== 'SOURCE') {
+      issue('activationModes допустимы только у SOURCE', ['activationModes']);
     }
     if (kind !== 'MANIPULATOR') {
       for (const field of ['inputSchema', 'outputSchema'] as const) {

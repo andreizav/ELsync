@@ -106,8 +106,8 @@ export function nodeManifestFromElement(manifest: ElementManifest): NodeManifest
     kind,
     name: manifest.name,
     description: manifest.description,
-    inputPorts: kind === 'TRIGGER' ? [] : [MAIN_PORT_DEF],
-    outputPorts: kind === 'DESTINATION' ? [] : [MAIN_PORT_DEF],
+    inputPorts: kind === 'TRIGGER' ? [] : (manifest.inputPorts ?? [MAIN_PORT_DEF]),
+    outputPorts: kind === 'DESTINATION' ? [] : (manifest.outputPorts ?? [MAIN_PORT_DEF]),
     inputKinds: kind === 'TRIGGER' ? [] : manifest.inputKinds,
     outputKinds: kind === 'DESTINATION' ? [] : manifest.outputKinds,
     configSchema: manifest.configSchema,
@@ -133,7 +133,9 @@ export function nodeManifestFromElement(manifest: ElementManifest): NodeManifest
     },
     ...(kind === 'TRIGGER' && {
       activationModes:
-        ACTIVATION_MODES[key] ?? (manifest.supportsWatch ? ['manual', 'watch'] : ['manual']),
+        manifest.activationModes ??
+        ACTIVATION_MODES[key] ??
+        (manifest.supportsWatch ? ['manual', 'watch'] : ['manual']),
     }),
     ...(manifest.requiredSecrets !== undefined && { requiredSecrets: manifest.requiredSecrets }),
   });

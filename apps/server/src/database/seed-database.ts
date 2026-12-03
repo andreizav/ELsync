@@ -124,6 +124,9 @@ export async function seedDatabase(
             (manifest.outputSchema as Prisma.InputJsonObject | undefined) ?? Prisma.DbNull,
           exposeApi: exposure.api,
           exposeMcp: exposure.mcp,
+          // V3-14: именованные порты (If/Merge); без них — `main` по виду узла
+          inputPorts: (manifest.inputPorts as Prisma.InputJsonArray | undefined) ?? Prisma.DbNull,
+          outputPorts: (manifest.outputPorts as Prisma.InputJsonArray | undefined) ?? Prisma.DbNull,
           implementationPath,
         } as const;
         await tx.nodeDefinition.upsert({

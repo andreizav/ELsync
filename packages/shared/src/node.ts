@@ -3,6 +3,16 @@ import { JsonSchemaSchema, LocalizedTextSchema, SemverSchema } from './common.js
 import { ExecutionModelSchema, LifecycleStatusSchema, type ElementKind } from './element.js';
 import { ItemKindSchema } from './execution-data.js';
 import { SettingKeySchema } from './settings.js';
+import { MAIN_PORT, NodePortSchema, TriggerActivationModeSchema } from './ports.js';
+
+export {
+  MAIN_PORT,
+  MAIN_PORT_DEF,
+  NodePortSchema,
+  TriggerActivationModeSchema,
+  type NodePort,
+  type TriggerActivationMode,
+} from './ports.js';
 
 /**
  * Узлы V3 (spec §3.3, заменяет `element.ts`): TRIGGER → ACTION → DESTINATION.
@@ -41,20 +51,6 @@ export function nodeKindOfKey(key: string): NodeKind | null {
 export const NodeVisibilitySchema = z.enum(['private', 'marketplace']);
 export type NodeVisibility = z.infer<typeof NodeVisibilitySchema>;
 
-/** Порт узла: `main` по умолчанию; `true/false` у If, `0/1…` у Merge. */
-export const NodePortSchema = z.strictObject({
-  name: z
-    .string()
-    .min(1)
-    .max(64)
-    .regex(/^[a-z0-9_]+$/, 'имя порта: [a-z0-9_]'),
-  label: LocalizedTextSchema,
-});
-export type NodePort = z.infer<typeof NodePortSchema>;
-
-export const MAIN_PORT = 'main';
-export const MAIN_PORT_DEF: NodePort = { name: MAIN_PORT, label: { ru: 'Основной', en: 'Main' } };
-
 /** Внешняя публикация Action — строго opt-in (по умолчанию закрыто). */
 export const NodeExposureSchema = z.strictObject({
   asMcp: z.boolean().default(false),
@@ -80,18 +76,6 @@ export const NODE_EXPOSURE_CLOSED: NodeExposure = {
 export function nodeMcpToolName(key: string): string {
   return `node__${key.replace(/[.-]/g, '_')}`;
 }
-
-/** Режимы активации TRIGGER (`TriggerActivation.mode`, spec §3.4). */
-export const TriggerActivationModeSchema = z.enum([
-  'manual',
-  'watch',
-  'poll',
-  'schedule',
-  'webhook',
-  'chat_command',
-  'event',
-]);
-export type TriggerActivationMode = z.infer<typeof TriggerActivationModeSchema>;
 
 export const NodeManifestSchema = z
   .strictObject({

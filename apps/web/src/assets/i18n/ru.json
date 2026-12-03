@@ -613,6 +613,10 @@
       "DAG_STEP_INSPECTOR": {
         "TITLE": "DAG-раннер: шаг и батч по портам",
         "DESC": "Fan-out/fan-in одного root item, items по портам, неактивная ветка If — SKIPPED без ошибки"
+      },
+      "FLOW_BRANCH_MERGE": {
+        "TITLE": "If / Merge: ветвление и слияние",
+        "DESC": "Узел If с портами «Да/Нет», Merge с двумя входами, живые бейджи items по портам"
       }
     },
     "WORKTREE_V3": {
@@ -647,6 +651,10 @@
       "BRANCH_INACTIVE": "BRANCH_INACTIVE — ветка не активирована",
       "MERGED_INPUT": "Вход Destination: 2 items из двух веток (один rootItemId)",
       "EMPTY": "Шагов нет"
+    },
+    "FLOW": {
+      "RUN_BADGES": "Запуск 12 items: 9 → «Да», 3 → «Нет», Merge собрал 12",
+      "NO_RUN": "Запуска не было — бейджей портов нет"
     }
   },
   "EXEC_DATA": {

@@ -46,6 +46,7 @@ import { NODE_CARDS } from '../testing/node-v3-fixtures';
 import { ExecutionDataViewerComponent } from '../shared/execution-data-viewer/execution-data-viewer.component';
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
 import { EXECUTION_ITEMS } from '../testing/execution-data-fixtures';
+import { FLOW_CATALOG, FLOW_GRAPH, FLOW_PORT_COUNTS } from '../testing/flow-fixtures';
 import {
   FOLDER_TREE,
   NODE_BW,
@@ -305,6 +306,20 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                         [runProgress]="filled(s) ? runProgress : null"
                         [nodes]="catalog"
                       />
+                    </div>
+                  }
+                  @case ('flow-branch-merge') {
+                    <div class="flex flex-col gap-2" data-testid="flow-branch-merge">
+                      <p class="text-xs text-[var(--el-text-muted)]">
+                        {{ (filled(s) ? 'LAB.FLOW.RUN_BADGES' : 'LAB.FLOW.NO_RUN') | translate }}
+                      </p>
+                      <div class="h-[28rem] border border-[var(--el-border)]">
+                        <els-workflow-canvas
+                          [graph]="flowGraph"
+                          [nodes]="flowCatalog"
+                          [portCounts]="filled(s) ? flowPortCounts : {}"
+                        />
+                      </div>
                     </div>
                   }
                   @case ('node-config-form') {
@@ -596,6 +611,10 @@ export class LabPageComponent implements OnDestroy {
   readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
   readonly userInput = MOCK_USER_INPUT;
   readonly executionItems = EXECUTION_ITEMS;
+  /** V3-14: If → две ветки → Merge, порты из манифестов `flow.*.action`. */
+  readonly flowGraph = FLOW_GRAPH;
+  readonly flowCatalog = FLOW_CATALOG;
+  readonly flowPortCounts = FLOW_PORT_COUNTS;
   /** V3-13: fan-out/fan-in одного root item — шаги, items по портам, неактивная ветка. */
   readonly dagSteps: { node: string; status: string; ports: [string, number][] }[] = [
     { node: 'local.folder.trigger', status: 'SUCCEEDED', ports: [['main', 1]] },

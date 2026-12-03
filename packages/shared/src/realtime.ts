@@ -65,6 +65,8 @@ export const RealtimeEventSchemasV3 = {
     status: StepStatusSchema,
     attempt: z.int().nonnegative(),
     error: ErrorBodySchema.optional(),
+    /** V3-14: число items на выходных портах шага (`true: 1, false: 0`) — живые бейджи веток. */
+    ports: z.record(z.string(), z.int().nonnegative()).optional(),
   }),
   'workflow.run.step.awaiting_confirm': z.strictObject({
     workflowRunId: IdSchema,

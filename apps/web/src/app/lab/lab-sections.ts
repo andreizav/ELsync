@@ -40,6 +40,7 @@ export const LAB_SECTIONS: readonly LabSection[] = [
   { id: 'chat-interactive-cards', ticket: 'V3-11', source: 'api', states: LAB_STATES },
   { id: 'queue-mode-status', ticket: 'V3-12', source: 'inputs', states: ['populated', 'empty'] },
   { id: 'dag-step-inspector', ticket: 'V3-13', source: 'inputs', states: ['populated', 'empty'] },
+  { id: 'flow-branch-merge', ticket: 'V3-14', source: 'inputs', states: ['populated', 'empty'] },
 ];
 
 export function labSectionKey(id: string): string {
