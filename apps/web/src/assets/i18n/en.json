@@ -395,9 +395,12 @@
       "ADD_SETTING": "Add setting",
       "CHAT_FILE_WRITE": "Chat file write",
       "CREATE_ELEMENT": "Create node",
+      "CREATE_NODE": "Create node",
       "CREATE_ROUTINE": "Create workflow",
+      "CREATE_WORKFLOW": "Create workflow",
       "EDIT_NODE": "Edit node",
-      "EDIT_ROUTINE": "Edit workflow"
+      "EDIT_ROUTINE": "Edit workflow",
+      "EDIT_WORKFLOW": "Edit workflow"
     },
     "NODE_CHAT": "Node chat “{{label}}”",
     "NODE_DONE": "Done",
@@ -579,7 +582,20 @@
       "API_V3_PROBE": {
         "TITLE": "API V3 Probe",
         "DESC": "Live responses of /workflows, /nodes, /workflows/:id/runs and V2 aliases (Deprecation)"
+      },
+      "AGENT_WORKTREE_V3": {
+        "TITLE": "Agents & worktree V3",
+        "DESC": "feat/workflow-* and feat/node-* branches, V3 path-allowlist, diff"
       }
+    },
+    "WORKTREE_V3": {
+      "WORKFLOW_BRANCH": "Workflow branch",
+      "NODE_BRANCH": "Node branch",
+      "ALLOWLIST": "V3 path-allowlist",
+      "DIFF": "Worktree files",
+      "ALLOWED": "allowlist",
+      "OUTSIDE": "CONFIRM required",
+      "EMPTY": "No active worktrees"
     },
     "TENANT": {
       "TENANT": "Tenant",

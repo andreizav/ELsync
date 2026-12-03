@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CliAgentKindSchema, InputModeSchema, WorktreeDiffSchema } from './agent.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
+import { NodeKindSchema } from './node.js';
 import { ExecutionModeSchema } from './routine.js';
 import { WorkflowGraphSchema } from './workflow.js';
 
@@ -46,13 +47,13 @@ export const ChatTargetSchema = z.discriminatedUnion('type', [
 export type ChatTarget = z.infer<typeof ChatTargetSchema>;
 
 /** Цель черновика промпта: в какой мастер он передаётся в 1 клик. */
-export const DraftPromptGoalSchema = z.enum(['ROUTINE', 'ELEMENT']);
+export const DraftPromptGoalSchema = z.enum(['ROUTINE', 'ELEMENT', 'WORKFLOW', 'NODE']);
 export type DraftPromptGoal = z.infer<typeof DraftPromptGoalSchema>;
 
 /**
- * Структурированный черновик готового промпта. Поля переносятся в `AgentPrompt` как есть:
- * «Протестировать в создании рутины» → мастер «+ Создать рутину» (`CREATE_ROUTINE`),
- * «Создать элемент по промпту» → «+ Добавить элемент» (`CREATE_ELEMENT`).
+ * Структурированный черновик готового промпта. Поля переносятся в `AgentPrompt`:
+ * «Протестировать в создании сценария» → мастер «+ Создать сценарий» (`CREATE_WORKFLOW`),
+ * «Создать узел по промпту» → «+ Добавить узел» (`CREATE_NODE`).
  */
 export const DraftPromptSchema = z
   .strictObject({
@@ -60,29 +61,33 @@ export const DraftPromptSchema = z
     title: z.string().min(1).max(200),
     /** Лимит как у `AgentPrompt.text`. */
     text: z.string().min(1).max(20_000),
-    /** Только ELEMENT (обязательно). */
+    /** Только NODE/ELEMENT (обязателен `nodeKind` или `elementKind`). */
+    nodeKind: NodeKindSchema.optional(),
     elementKind: ElementKindSchema.optional(),
-    /** Только ROUTINE: папка, предвыбранная в мастере. */
+    /** Только WORKFLOW/ROUTINE: папка, предвыбранная в мастере. */
     folderId: IdSchema.optional(),
-    /** Только ROUTINE. */
+    /** Только WORKFLOW/ROUTINE. */
     executionMode: ExecutionModeSchema.optional(),
-    /** Только ELEMENT: переключатели диалога («реактивный триггер», «сохранять тип входа»). */
+    /** Только NODE/ELEMENT: переключатели диалога («реактивный триггер», «сохранять тип входа»). */
     toggles: z.record(z.string(), z.boolean()).optional(),
   })
   .superRefine((draft, ctx) => {
     const issue = (message: string, path: PropertyKey[]): void => {
       ctx.addIssue({ code: 'custom', message, path });
     };
-    if (draft.goal === 'ELEMENT') {
-      if (draft.elementKind === undefined) issue('ELEMENT требует elementKind', ['elementKind']);
-      if (draft.folderId !== undefined) issue('folderId допустим только у ROUTINE', ['folderId']);
+    const isNode = draft.goal === 'NODE' || draft.goal === 'ELEMENT';
+    if (isNode) {
+      if (draft.nodeKind === undefined && draft.elementKind === undefined) {
+        issue(`${draft.goal} требует nodeKind`, ['nodeKind']);
+      }
+      if (draft.folderId !== undefined) issue('folderId допустим только у WORKFLOW', ['folderId']);
       if (draft.executionMode !== undefined) {
-        issue('executionMode допустим только у ROUTINE', ['executionMode']);
+        issue('executionMode допустим только у WORKFLOW', ['executionMode']);
       }
     } else {
-      if (draft.elementKind !== undefined)
-        issue('elementKind допустим только у ELEMENT', ['elementKind']);
-      if (draft.toggles !== undefined) issue('toggles допустимы только у ELEMENT', ['toggles']);
+      if (draft.nodeKind !== undefined || draft.elementKind !== undefined)
+        issue('nodeKind допустим только у NODE', ['nodeKind']);
+      if (draft.toggles !== undefined) issue('toggles допустимы только у NODE', ['toggles']);
     }
   });
 export type DraftPrompt = z.infer<typeof DraftPromptSchema>;

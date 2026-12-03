@@ -126,11 +126,12 @@
   - *Что увидеть:* URL и все подписи — V3; e2e-скриншоты до/после в `reports/ui/V3-07/`.
   - *Приёмка:* `test:e2e` + `test:e2e:full` зелёные; снятие дублей старых WS-событий на сервере.
   - *Итог (2026-12-03):* `apps/web` переведён на маршруты `/workflows` и `/workflows/:id` (редирект с `/routines*`), `features/workflows/*` (`WorkflowGraph` v2, `WorkflowRunProgress`, `WorkflowCatalog`), `layout/workflow-tree`, диалоги/i18n-ключи V3 (`ru.json`/`en.json`), `MockBackend` V3 и `/lab` (`workflow-tree`, `workflow-canvas`, 20 скриншотов в `reports/ui/V3-07/`). Снято дублирование старых WS-событий на сервере (`workflow:<id>`, `workflow.*`, `workflow.run.*` напрямую). Проверено: `build` (prod `582.68 kB`), `typecheck`, `test`, `lint`, `format:check`, `test:int` (14 файлов), `test:e2e` (3), `test:e2e:full` (3).
-- [ ] **V3-08 — Агенты и скиллы V3** (`feat/v3-p1-agents-skills`)
+- [x] **V3-08 — Агенты и скиллы V3** (`feat/v3-p1-agents-skills`)
   - `WorktreeKind`, ветки агентов `feat/workflow-*`, `feat/node-*`; path-allowlist `apps/server/src/nodes/**`, `apps/web/src/app/nodes/**`, `packages/shared/src/nodes/**`, `.claude/skills/workflows/**`; генерация `SKILL.md` в `.claude/skills/workflows/<slug>/`.
   - `.claude/skills/core/{workflow-builder,node-author,settings-extender,delegation}` (переименование + содержание V3).
   - *Что увидеть:* в карточке агентской задачи — новые ветки/пути; diff-панель показывает allowlist V3.
   - *Приёмка:* тесты allowlist/гейтов; `worktree-publish.int.spec.ts` зелёный.
+  - *Итог (2026-12-03):* `agentPathAllowlist` переведён на `AGENT_V3_PATH_ALLOWLIST` (`nodes/**`, `.claude/skills/workflows/**`), `WorktreeService` создаёт ветки `feat/workflow-*`/`feat/node-*`/`feat/setting-*`/`feat/chat-*` и генерирует скилл в `.claude/skills/workflows/<slug>/SKILL.md` (`chore(skills): workflow ...`), добавлен MCP `update_workflow_graph` (+ алиас `update_routine_graph`). Переименованы и обновлены под V3 core-скиллы (`workflow-builder`, `node-author`, `settings-extender`, `delegation`); в `/lab` добавлена секция `agent-worktree-v3` (16 скриншотов в `reports/ui/V3-08/`). Проверено: `build`, `typecheck`, `test`, `lint`, `format:check`, `test:int` (14 файлов), `test:e2e`, `test:e2e:full`.
 
 ### Фаза 4a — Chat-First пульт (перенесено вперёд ради UI-First)
 - [ ] **V3-09 — Оболочка пульта** (`feat/v3-p4-command-chat-shell`)

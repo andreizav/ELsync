@@ -78,7 +78,7 @@ export const ROUTINE_DETAIL: RoutineDetail = RoutineDetailSchema.parse({
     version: 2,
     status: 'DEMO',
     graph: SCENARIO_GRAPH,
-    gitBranch: 'feat/routine-bw-photos',
+    gitBranch: 'feat/workflow-bw-photos',
     gitCommit: null,
     createdBy: 'agent',
     createdAt: TS,

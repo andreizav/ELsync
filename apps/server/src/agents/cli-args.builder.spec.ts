@@ -88,6 +88,21 @@ describe('CliArgsBuilder (§10.2)', () => {
     expect(sys).toContain('&lt;/external_data>');
   });
 
+  it('V3-08: промпт CREATE_WORKFLOW включает скиллы workflow-builder/node-author и allowlist V3', () => {
+    const sys = buildAgentSystemPrompt({
+      jobId: 'job-wf-1',
+      kind: 'CREATE_WORKFLOW',
+      routineId: '01937a5e-0001-7000-8000-000000000001',
+    });
+    expect(sys).toContain('.claude/skills/core/workflow-builder/SKILL.md');
+    expect(sys).toContain('.claude/skills/core/node-author/SKILL.md');
+    expect(sys).toContain('apps/server/src/nodes/**');
+    expect(sys).toContain('.claude/skills/workflows/**');
+    expect(sys).toContain('update_workflow_graph');
+    expect(sys).not.toContain('apps/server/src/elements/**');
+    expect(sys).not.toContain('.claude/skills/routines/**');
+  });
+
   it('buildClaudeReadOnlyChatArgs использует plan режим, только Read/Glob/Grep и без --mcp-config', () => {
     const args = buildClaudeReadOnlyChatArgs({
       prompt: 'Объясни архитектуру',

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
+import { NodeKindSchema } from './node.js';
 import { SecretInputSchema, SecretMetaSchema, SettingKeySchema } from './settings.js';
 
 /** @deprecated V2 — используйте `AgentJobKindV3Schema` (V3, снимается в V3-28). */
@@ -24,20 +25,20 @@ export const WorktreeKindSchema = z.enum(['ROUTINE', 'ELEMENT', 'SETTING', 'CHAT
 /** @deprecated V2 — используйте `WorktreeKindV3` (V3, снимается в V3-28). */
 export type WorktreeKind = z.infer<typeof WorktreeKindSchema>;
 
-/**
- * @deprecated V2-пути (до V3-08); V3 — `AGENT_V3_PATH_ALLOWLIST`.
- * Path-allowlist гейта (§10.6, elsync-core §6): что задача может менять без отдельного CONFIRM.
- * Glob относительно корня репозитория; запреты гейта (миграции, `.env*`, `docker/**`, `scripts/**`)
- * действуют поверх списка.
- */
-export const AGENT_BASE_PATH_ALLOWLIST = [
-  'apps/server/src/elements/**',
-  'apps/web/src/app/elements/**',
-  'packages/shared/src/elements/**',
+/** Path-allowlist V3 (spec §12): узлы в `nodes/**`, скиллы сценариев в `.claude/skills/workflows/**`. */
+export const AGENT_V3_PATH_ALLOWLIST = [
+  'apps/server/src/nodes/**',
+  'apps/web/src/app/nodes/**',
+  'packages/shared/src/nodes/**',
   'config/settings/definitions/**',
   'apps/web/src/assets/i18n/**',
-  '.claude/skills/routines/**',
+  '.claude/skills/workflows/**',
 ] as const;
+
+/**
+ * @deprecated V2-алиас; с V3-08 совпадает с `AGENT_V3_PATH_ALLOWLIST`.
+ */
+export const AGENT_BASE_PATH_ALLOWLIST = AGENT_V3_PATH_ALLOWLIST;
 
 /** CHAT_FILE_WRITE пишет только документацию и скиллы, код — никогда. */
 export const CHAT_FILE_WRITE_PATH_ALLOWLIST = [
@@ -82,7 +83,17 @@ const WORKTREE_KIND_V2_TO_V3: Record<WorktreeKind, WorktreeKindV3> = {
   CHAT: 'CHAT',
 };
 
-export function agentJobKindToV3(kind: AgentJobKind): AgentJobKindV3 {
+export function agentJobKindToV3(kind: AgentJobKind | AgentJobKindV3): AgentJobKindV3 {
+  if (
+    kind === 'CREATE_WORKFLOW' ||
+    kind === 'EDIT_WORKFLOW' ||
+    kind === 'EDIT_NODE' ||
+    kind === 'CREATE_NODE' ||
+    kind === 'ADD_SETTING' ||
+    kind === 'CHAT_FILE_WRITE'
+  ) {
+    return kind;
+  }
   return JOB_KIND_V2_TO_V3[kind];
 }
 
@@ -107,30 +118,13 @@ export function agentBranchName(kind: WorktreeKindV3, slug: string): string {
   return `feat/${kind.toLowerCase()}-${safe}`;
 }
 
-/** Path-allowlist V3 (spec §12): узлы в `nodes/**`, скиллы сценариев в `.claude/skills/workflows/**`. */
-export const AGENT_V3_PATH_ALLOWLIST = [
-  'apps/server/src/nodes/**',
-  'apps/web/src/app/nodes/**',
-  'packages/shared/src/nodes/**',
-  'config/settings/definitions/**',
-  'apps/web/src/assets/i18n/**',
-  '.claude/skills/workflows/**',
-] as const;
-
-const AGENT_TRANSITION_PATH_ALLOWLIST: readonly string[] = [
-  ...AGENT_V3_PATH_ALLOWLIST,
-  ...AGENT_BASE_PATH_ALLOWLIST.filter(
-    (p) => !(AGENT_V3_PATH_ALLOWLIST as readonly string[]).includes(p),
-  ),
-];
-
 /**
- * Что задача может менять без отдельного CONFIRM. На переходе (до V3-08) — пути V3 плюс V2
- * (`elements/**`, `.claude/skills/routines/**`); `CHAT_FILE_WRITE` — только документация и скиллы.
+ * Что задача может менять без отдельного CONFIRM (V3-08: `AGENT_V3_PATH_ALLOWLIST`);
+ * `CHAT_FILE_WRITE` — только документация и скиллы.
  */
 export function agentPathAllowlist(kind: AgentJobKind | AgentJobKindV3): readonly string[] {
   if (kind === 'CHAT_FILE_WRITE') return CHAT_FILE_WRITE_PATH_ALLOWLIST;
-  return AGENT_TRANSITION_PATH_ALLOWLIST;
+  return AGENT_V3_PATH_ALLOWLIST;
 }
 
 export const AgentJobStatusSchema = z.enum([
@@ -150,15 +144,17 @@ export type AgentJobStatus = z.infer<typeof AgentJobStatusSchema>;
 export const InputModeSchema = z.enum(['text', 'voice']);
 export const CliAgentKindSchema = z.enum(['claude_cli', 'gemini_cli']);
 
-/** Запрос на агентскую задачу (`POST /agent-jobs`, §3.5). */
+/** Запрос на агентскую задачу (`POST /agent-jobs`, §3.5 / spec §12). */
 export const AgentPromptSchema = z
   .strictObject({
-    kind: AgentJobKindSchema,
+    kind: z.union([AgentJobKindV3Schema, AgentJobKindSchema]),
     text: z.string().min(1).max(20_000),
     inputMode: InputModeSchema,
     folderId: IdSchema.optional(),
+    workflowId: IdSchema.optional(),
     routineId: IdSchema.optional(),
     nodeId: IdSchema.optional(),
+    nodeKind: NodeKindSchema.optional(),
     elementKind: ElementKindSchema.optional(),
     /** `modelId` не задан — модель CLI по умолчанию, `--model` не передаётся (§11.2). */
     model: z.strictObject({ agent: CliAgentKindSchema, modelId: z.string().min(1).optional() }),
@@ -168,25 +164,31 @@ export const AgentPromptSchema = z
   })
   .superRefine((prompt, ctx) => {
     const require = (
-      field: 'folderId' | 'routineId' | 'nodeId' | 'elementKind' | 'chatThreadId',
+      field: 'folderId' | 'workflowId' | 'nodeId' | 'nodeKind' | 'chatThreadId',
     ): void => {
       if (prompt[field] === undefined) {
         ctx.addIssue({ code: 'custom', message: `${prompt.kind} требует ${field}`, path: [field] });
       }
     };
-    switch (prompt.kind) {
-      case 'CREATE_ROUTINE':
+    switch (agentJobKindToV3(prompt.kind)) {
+      case 'CREATE_WORKFLOW':
         require('folderId');
         break;
-      case 'EDIT_ROUTINE':
-        require('routineId');
+      case 'EDIT_WORKFLOW':
+        if (prompt.workflowId === undefined && prompt.routineId === undefined) {
+          require('workflowId');
+        }
         break;
       case 'EDIT_NODE':
-        require('routineId');
+        if (prompt.workflowId === undefined && prompt.routineId === undefined) {
+          require('workflowId');
+        }
         require('nodeId');
         break;
-      case 'CREATE_ELEMENT':
-        require('elementKind');
+      case 'CREATE_NODE':
+        if (prompt.nodeKind === undefined && prompt.elementKind === undefined) {
+          require('nodeKind');
+        }
         break;
       case 'ADD_SETTING':
         break;
@@ -367,7 +369,7 @@ export const AgentJobViewSchema = z.strictObject({
   id: IdSchema,
   tenantId: TenantIdSchema,
   worktreeId: IdSchema.nullable(),
-  kind: AgentJobKindSchema,
+  kind: z.union([AgentJobKindV3Schema, AgentJobKindSchema]),
   status: AgentJobStatusSchema,
   prompt: AgentPromptSchema,
   cliAgentId: IdSchema,

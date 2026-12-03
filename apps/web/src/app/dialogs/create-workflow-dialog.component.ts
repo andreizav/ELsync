@@ -302,13 +302,13 @@ export class CreateWorkflowDialogComponent {
   private async startBuild(): Promise<string> {
     const modelId = this.modelId.trim();
     const job = await this.api.createAgentJob({
-      kind: 'CREATE_ROUTINE',
+      kind: 'CREATE_WORKFLOW',
       text: this.promptText.trim(),
       inputMode: this.inputMode,
       folderId: this.folderId,
       model: { agent: this.agent, ...(modelId && { modelId }) },
     });
-    const workflowId = job.prompt.routineId;
+    const workflowId = job.prompt.workflowId ?? job.prompt.routineId;
     if (!workflowId) throw new Error('сервер не вернул сценарий задачи');
     const name = this.name.trim();
     if (name || this.executionMode !== 'auto') {

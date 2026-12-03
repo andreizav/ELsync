@@ -194,13 +194,13 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
   }
 
   it('worktree вне репо, блокировка outside-allowlist до CONFIRM, блок секретов и allowlist CHAT_FILE_WRITE', async () => {
-    // 1) Рутинный worktree
+    // 1) Узел worktree V3 (`CREATE_NODE` -> ветка `feat/node-*`, allowlist `nodes/**`)
     const job1 = await worktrees.createWorktreeForJob(
       LOCAL_TENANT_ID,
       {
-        kind: 'CREATE_ELEMENT',
-        elementKind: 'MANIPULATOR',
-        text: 'Allowlist test element',
+        kind: 'CREATE_NODE',
+        nodeKind: 'ACTION',
+        text: 'Allowlist test node',
         inputMode: 'text',
         model: { agent: 'claude_cli' },
       },
@@ -208,15 +208,16 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     );
     if (!job1.worktreeId) throw new Error('missing worktreeId');
     const wt1 = await prisma.worktree.findUniqueOrThrow({ where: { id: job1.worktreeId } });
+    expect(wt1.branch).toMatch(/^feat\/node-allowlist-check/);
     expect(wt1.path.startsWith(worktreesDir)).toBe(true);
     expect(wt1.path.startsWith(repoDir + path.sep)).toBe(false);
 
-    // Правка файла вне allowlist (`apps/server/src/custom.ts`) + допустимого файла
-    await mkdir(path.join(wt1.path, 'apps/server/src/elements/manipulator/demo'), {
+    // Правка файла вне allowlist (`apps/server/src/outside.ts`) + допустимого файла (`nodes/**`)
+    await mkdir(path.join(wt1.path, 'apps/server/src/nodes/actions/demo'), {
       recursive: true,
     });
     await writeFile(
-      path.join(wt1.path, 'apps/server/src/elements/manipulator/demo/handler.ts'),
+      path.join(wt1.path, 'apps/server/src/nodes/actions/demo/handler.ts'),
       'export const ok = 1;\n',
     );
     await writeFile(path.join(wt1.path, 'apps/server/src/outside.ts'), 'export const x = 1;\n');
@@ -253,7 +254,7 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
 
     // Сканер секретов блокирует дифф с sk-ant-...
     await writeFile(
-      path.join(wt1.path, 'apps/server/src/elements/manipulator/demo/handler.ts'),
+      path.join(wt1.path, 'apps/server/src/nodes/actions/demo/handler.ts'),
       'export const leaked = "sk-ant-api03-secretvalue1234567890";\n',
     );
     const blockedSecret = await api('POST', `/agent-jobs/${job1.id}/publish`, {});
@@ -364,10 +365,11 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
       await worktrees.createWorktreeForJob(
         LOCAL_TENANT_ID,
         {
-          kind: 'CREATE_ROUTINE',
+          kind: 'CREATE_WORKFLOW',
           folderId: INBOX_FOLDER_ID,
+          workflowId: routineId,
           routineId,
-          text: 'Сделай рутину конвертации фото в ч/б',
+          text: 'Сделай сценарий конвертации фото в ч/б',
           inputMode: 'text',
           model: { agent: 'claude_cli' },
         },
@@ -376,9 +378,10 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     );
     if (!job.worktreeId) throw new Error('missing worktreeId');
     const wt = await prisma.worktree.findUniqueOrThrow({ where: { id: job.worktreeId } });
-    await mkdir(path.join(wt.path, 'apps/server/src/elements/manipulator/bw'), { recursive: true });
+    expect(wt.branch).toMatch(/^feat\/workflow-bw-publish/);
+    await mkdir(path.join(wt.path, 'apps/server/src/nodes/actions/bw'), { recursive: true });
     await writeFile(
-      path.join(wt.path, 'apps/server/src/elements/manipulator/bw/handler.ts'),
+      path.join(wt.path, 'apps/server/src/nodes/actions/bw/handler.ts'),
       'export const bw = true;\n',
     );
 
@@ -396,12 +399,12 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
       (await api('POST', `/agent-jobs/${job.id}/publish`, {})).json,
     );
     expect(published.status).toBe('PUBLISHED');
-    expect(published.skillPath).toContain('SKILL.md');
+    expect(published.skillPath).toMatch(/^\.claude\/skills\/workflows\/.*\/SKILL\.md$/);
 
-    // Merge commit в main + SKILL.md по шаблону §10.8 + cleanup worktree и ветки
+    // Merge commit в main + SKILL.md в .claude/skills/workflows/<slug>/ + cleanup worktree и ветки
     const logOut = await git(repoDir, 'log', '-n', '3', '--oneline');
-    expect(logOut).toContain('feat(routine): Demo Publish Routine');
-    expect(logOut).toContain('chore(skills): routine');
+    expect(logOut).toContain('feat(workflow): Demo Publish Routine');
+    expect(logOut).toContain('chore(skills): workflow');
     if (!published.skillPath) throw new Error('missing skillPath');
     const skillContent = await readFile(path.join(repoDir, published.skillPath), 'utf8');
     expect(skillContent).toContain('# Demo Publish Routine');
@@ -482,8 +485,8 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     const brokenJob = await worktrees.createWorktreeForJob(
       LOCAL_TENANT_ID,
       {
-        kind: 'EDIT_ROUTINE',
-        routineId,
+        kind: 'EDIT_WORKFLOW',
+        workflowId: routineId,
         text: 'Break main build on purpose',
         inputMode: 'text',
         model: { agent: 'claude_cli' },
@@ -494,8 +497,9 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     const brokenWt = await prisma.worktree.findUniqueOrThrow({
       where: { id: brokenJob.worktreeId },
     });
+    await mkdir(path.join(brokenWt.path, 'apps/server/src/nodes/actions/bw'), { recursive: true });
     await writeFile(
-      path.join(brokenWt.path, 'apps/server/src/elements/manipulator/bw/broken.ts'),
+      path.join(brokenWt.path, 'apps/server/src/nodes/actions/bw/broken.ts'),
       'bad\n',
     );
 
@@ -517,8 +521,8 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
       await worktrees.createWorktreeForJob(
         LOCAL_TENANT_ID,
         {
-          kind: 'EDIT_ROUTINE',
-          routineId,
+          kind: 'EDIT_WORKFLOW',
+          workflowId: routineId,
           text: 'Rebase behind main',
           inputMode: 'text',
           model: { agent: 'claude_cli' },
@@ -528,8 +532,9 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     );
     if (!lagJob.worktreeId) throw new Error('missing worktreeId');
     const lagWt = await prisma.worktree.findUniqueOrThrow({ where: { id: lagJob.worktreeId } });
+    await mkdir(path.join(lagWt.path, 'apps/server/src/nodes/actions/bw'), { recursive: true });
     await writeFile(
-      path.join(lagWt.path, 'apps/server/src/elements/manipulator/bw/extra.ts'),
+      path.join(lagWt.path, 'apps/server/src/nodes/actions/bw/extra.ts'),
       'export const extra = 1;\n',
     );
     await writeFile(path.join(repoDir, 'CHANGELOG.md'), 'upstream commit\n');

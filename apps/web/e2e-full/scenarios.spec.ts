@@ -110,7 +110,7 @@ test('Сценарий 1: промпт → DEMO-граф → прогон 100/10
   expect(git(repoDir, 'branch', '--format=%(refname:short)')).toBe('main');
   expect(git(repoDir, 'worktree', 'list').split('\n')).toHaveLength(1);
   expect(existsSync(worktreesDir) ? readdirSync(worktreesDir) : []).toEqual([]);
-  const skills = path.join(repoDir, '.claude', 'skills', 'routines');
+  const skills = path.join(repoDir, '.claude', 'skills', 'workflows');
   const [skillDir] = readdirSync(skills);
   expect(readFileSync(path.join(skills, skillDir ?? '', 'SKILL.md'), 'utf8')).toContain(
     'PUBLISHED',

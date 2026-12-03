@@ -12,6 +12,7 @@ import {
   AgentPromptSchema,
   ModelRefSchema,
   type AgentJobKind,
+  type AgentJobKindV3,
   type AgentJobStatus,
   type AgentMessage,
 } from '@elsync/shared';
@@ -165,7 +166,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     const prompt = AgentPromptSchema.parse(job.prompt);
-    const routineId = prompt.routineId ?? job.worktree.workflowId;
+    const routineId = prompt.workflowId ?? prompt.routineId ?? job.worktree.workflowId;
     const nodeKey = data.nodeId ?? job.nodeKey ?? prompt.nodeId ?? null;
 
     this.activeJobs.add(data.jobId);
@@ -384,7 +385,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
   private async tryStartPreviewInTesting(params: {
     tenantId: string;
     jobId: string;
-    kind: AgentJobKind;
+    kind: AgentJobKind | AgentJobKindV3;
     nodeKey: string | null;
     worktreePath: string;
   }): Promise<string | undefined> {

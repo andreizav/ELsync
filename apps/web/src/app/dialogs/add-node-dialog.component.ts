@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
-import { elementKindFromNodeKind, type NodeKind } from '@elsync/shared';
+import type { NodeKind } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../core/api.service';
 import { FolderBrowserComponent } from '../features/agent-job/folder-browser.component';
@@ -283,8 +283,8 @@ export class AddNodeDialogComponent {
       const modelId = this.modelId.trim();
       const toggles = this.toggleValues();
       const job = await this.api.createAgentJob({
-        kind: 'CREATE_ELEMENT',
-        elementKind: elementKindFromNodeKind(this.kind()),
+        kind: 'CREATE_NODE',
+        nodeKind: this.kind(),
         text: `${this.promptText.trim()}${folderLine}`,
         inputMode: this.inputMode,
         model: { agent: 'claude_cli', ...(modelId && { modelId }) },

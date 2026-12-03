@@ -397,9 +397,9 @@ describe('PreviewInstanceManager, cookie/HTTP+WS proxy, DEMO preview queue, prev
     const job = await worktrees.createWorktreeForJob(
       LOCAL_TENANT_ID,
       {
-        kind: 'CREATE_ELEMENT',
-        elementKind: 'MANIPULATOR',
-        text: 'Server-only element change',
+        kind: 'CREATE_NODE',
+        nodeKind: 'ACTION',
+        text: 'Server-only node change',
         inputMode: 'text',
         model: { agent: 'claude_cli' },
       },
@@ -408,11 +408,11 @@ describe('PreviewInstanceManager, cookie/HTTP+WS proxy, DEMO preview queue, prev
     if (!job.worktreeId) throw new Error('missing worktreeId');
     const wt = await prisma.worktree.findUniqueOrThrow({ where: { id: job.worktreeId } });
 
-    await mkdir(path.join(wt.path, 'apps/server/src/elements/manipulator/demo'), {
+    await mkdir(path.join(wt.path, 'apps/server/src/nodes/actions/demo'), {
       recursive: true,
     });
     await writeFile(
-      path.join(wt.path, 'apps/server/src/elements/manipulator/demo/handler.ts'),
+      path.join(wt.path, 'apps/server/src/nodes/actions/demo/handler.ts'),
       'export const demo = 1;\n',
       'utf8',
     );
