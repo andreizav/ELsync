@@ -12,6 +12,8 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { ChatPanelComponent } from '../chat/chat-panel.component';
+import { WorkflowChatCardComponent } from './cards/workflow-chat-card.component';
+import { WorkflowGraphDrawerComponent } from './workflow-graph-drawer.component';
 
 /**
  * Chat-First пульт управления — главный экран `/` (§16.2–16.3, V3-09). Строго Read-Only:
@@ -20,7 +22,12 @@ import { ChatPanelComponent } from '../chat/chat-panel.component';
  */
 @Component({
   selector: 'els-command-chat-page',
-  imports: [TranslatePipe, ChatPanelComponent],
+  imports: [
+    TranslatePipe,
+    ChatPanelComponent,
+    WorkflowChatCardComponent,
+    WorkflowGraphDrawerComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section
@@ -82,14 +89,44 @@ import { ChatPanelComponent } from '../chat/chat-panel.component';
         </p>
       }
 
-      <div class="min-h-0 flex-1">
-        <els-chat-panel
-          variant="console"
-          [thread]="activeThread()"
-          [contextWorkflowId]="contextWorkflowId()"
-          (threadCreated)="onThreadCreated($event)"
-          (threadUpdated)="onThreadUpdated($event)"
-        />
+      <div class="relative flex min-h-0 flex-1">
+        <div class="flex min-w-0 flex-1 flex-col">
+          @if (contextWorkflowId(); as quickId) {
+            <div
+              class="border-b border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-2"
+              data-testid="console-quick-workflow"
+            >
+              <div class="mx-auto max-w-3xl">
+                <els-workflow-chat-card [workflowId]="quickId" (showGraph)="openGraph($event)" />
+              </div>
+            </div>
+          }
+          <div class="min-h-0 flex-1">
+            <els-chat-panel
+              variant="console"
+              [thread]="activeThread()"
+              [contextWorkflowId]="contextWorkflowId()"
+              (threadCreated)="onThreadCreated($event)"
+              (threadUpdated)="onThreadUpdated($event)"
+              (openWorkflowGraph)="openGraph($event)"
+            />
+          </div>
+        </div>
+
+        <!-- Вторичный холст (V3-10): @foblex/flow грузится лениво только при открытии графа. -->
+        @defer (when graphWorkflowId()) {
+          @if (graphWorkflowId(); as graphId) {
+            <div
+              class="fixed inset-0 z-40 md:static md:z-auto md:w-1/2 md:shrink-0 md:border-l md:border-[var(--el-border)]"
+              data-testid="console-graph-pane"
+            >
+              <els-workflow-graph-drawer
+                [workflowId]="graphId"
+                (closed)="graphWorkflowId.set(null)"
+              />
+            </div>
+          }
+        }
       </div>
     </section>
   `,
@@ -101,6 +138,8 @@ export class CommandChatPageComponent {
   readonly threads = signal<ChatThread[]>([]);
   readonly activeThread = signal<ChatThread | null>(null);
   readonly loadError = signal(false);
+  /** Сценарий во вторичном холсте справа; `null` — граф закрыт. */
+  readonly graphWorkflowId = signal<string | null>(null);
 
   readonly context = this.store.consoleContext;
   /** `routineId` нового треда: сценарий контекста WORKFLOW/NODE, иначе без привязки. */
@@ -154,6 +193,10 @@ export class CommandChatPageComponent {
   onThreadPick(event: Event): void {
     const id = (event.target as HTMLSelectElement | null)?.value ?? '';
     this.activeThread.set(this.threads().find((t) => t.id === id) ?? null);
+  }
+
+  openGraph(workflowId: string): void {
+    this.graphWorkflowId.set(workflowId);
   }
 
   startNewThread(): void {

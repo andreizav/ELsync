@@ -596,6 +596,10 @@
       "COMMAND_CHAT_SHELL": {
         "TITLE": "Console shell",
         "DESC": "Chat-First console: threads, context, feed and composer (API)"
+      },
+      "WORKFLOW_GRAPH_DRAWER": {
+        "TITLE": "Workflow graph drawer",
+        "DESC": "Workflow card and graph next to the feed (API)"
       }
     },
     "WORKTREE_V3": {
@@ -706,5 +710,23 @@
     "TIER_DOSSIER": "Contact dossiers and key facts",
     "TIER_RAG": "Compressed memory in Qdrant linked to raw records",
     "BACK": "← Back to console"
+  },
+  "WORKFLOW_CARD": {
+    "ENABLED": "Enabled",
+    "DISABLED": "Disabled",
+    "LAST_RUN": "Last run: {{status}} · {{done}} / {{total}}",
+    "NO_RUNS": "No runs yet",
+    "RUN": "Run",
+    "CLONE": "Clone",
+    "SHOW_GRAPH": "Show graph",
+    "OPEN_CANVAS": "Open the workflow canvas",
+    "LOAD_ERROR": "Failed to load the workflow",
+    "RUN_STARTED": "Run queued",
+    "CLONED": "Created copy “{{name}}”"
+  },
+  "GRAPH_DRAWER": {
+    "LABEL": "Workflow graph",
+    "CLOSE": "Close graph",
+    "LOAD_ERROR": "Failed to load the workflow graph"
   }
 }

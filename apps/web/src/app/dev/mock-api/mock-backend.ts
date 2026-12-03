@@ -557,6 +557,8 @@ export class MockBackend {
 
   private postChat(threadId: string, text: string): Json {
     const now = new Date().toISOString();
+    // V3-10: «покажи сценарий Ч/б фото» → карточка сценария в ленте пульта.
+    const showWorkflow = /(покажи|show).*(сценари|workflow)/i.test(text);
     const message: ChatMessage = {
       id: mockId(++this.seq),
       tenantId: TENANT,
@@ -571,7 +573,10 @@ export class MockBackend {
       tenantId: TENANT,
       threadId,
       role: 'assistant',
-      content: `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
+      content: showWorkflow
+        ? `Сценарий «${WORKFLOW_DETAIL.workflow.name}» — карточка ниже: запуск, вкл/выкл, клон и граф.`
+        : `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
+      ...(showWorkflow && { cards: [{ type: 'workflow' as const, workflowId: WORKFLOW_ID }] }),
       status: 'COMPLETED',
       modelUsed: 'mock-model',
       inputTokens: 120,

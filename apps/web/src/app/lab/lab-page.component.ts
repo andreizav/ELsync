@@ -27,6 +27,8 @@ import { MOCK_HEALTH } from '../testing/mock-fixtures';
 import { MockBackend } from '../dev/mock-api/mock-backend';
 import { ChatPanelComponent } from '../features/chat/chat-panel.component';
 import { CommandChatPageComponent } from '../features/command-chat/command-chat-page.component';
+import { WorkflowChatCardComponent } from '../features/command-chat/cards/workflow-chat-card.component';
+import { WorkflowGraphDrawerComponent } from '../features/command-chat/workflow-graph-drawer.component';
 import { AgentJobSession } from '../features/agent-job/agent-job.session';
 import { UserInputCardComponent } from '../features/agent-job/user-input-card.component';
 import { LocalProvidersBannerComponent } from '../features/settings/local-providers-banner.component';
@@ -111,6 +113,8 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     RunStepLogComponent,
     ChatPanelComponent,
     CommandChatPageComponent,
+    WorkflowChatCardComponent,
+    WorkflowGraphDrawerComponent,
     LocalProvidersBannerComponent,
     SimilarExperienceComponent,
     UserInputCardComponent,
@@ -325,6 +329,19 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       data-testid="lab-command-chat-shell"
                     >
                       <els-command-chat-page />
+                    </div>
+                  }
+                  @case ('workflow-graph-drawer') {
+                    <div
+                      class="flex flex-col gap-3 md:flex-row"
+                      data-testid="lab-workflow-graph-drawer"
+                    >
+                      <div class="md:w-1/2">
+                        <els-workflow-chat-card [workflowId]="workflowId" />
+                      </div>
+                      <div class="h-[30rem] border border-[var(--el-border)] md:w-1/2">
+                        <els-workflow-graph-drawer [workflowId]="workflowId" />
+                      </div>
                     </div>
                   }
                   @case ('local-providers') {
