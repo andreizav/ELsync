@@ -40,7 +40,6 @@ const THREAD = {
   id: THREAD_ID,
   tenantId: 'owner',
   title: 'Что выполняется?',
-  mode: 'CHAT_ONLY',
   target: { type: 'provider', providerId: PROVIDER_ID, modelId: 'sonnet' },
   createdAt: TS,
   updatedAt: TS,
@@ -160,16 +159,23 @@ test('только подключённые чат-модели; сообщен�
   const log = await mockApi(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  const select = phone(page).getByTestId('chat-target-select');
-  await expect(select.locator('option')).toHaveText(['Anthropic: sonnet']);
+  // V3-11b: модель — чип композера с меню; в меню только подключённые модели, без режимов чата.
+  const chip = phone(page).getByTestId('chat-target-select');
+  await expect(chip).toContainText('sonnet');
+  await expect(phone(page).locator('[data-mode="FILE_WRITE"]')).toHaveCount(0);
+  await chip.click();
+  await expect(page.getByTestId('chat-target-option')).toHaveCount(1);
+  await expect(page.getByTestId('chat-target-option')).toContainText('sonnet');
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('overview-stat-models')).toContainText('1');
+  await expect(phone(page).getByTestId('composer-context')).toBeVisible();
 
   await phone(page).locator('textarea').fill('Что сейчас выполняется?');
-  await phone(page).getByRole('button', { name: 'Отправить' }).click();
+  await phone(page).getByTestId('chat-send').click();
   await expect(phone(page).getByTestId('chat-feed')).toContainText('Сейчас ничего не выполняется.');
   await expect(phone(page).getByTestId('msg-model-used').first()).toHaveText('sonnet');
   expect(log.threadBodies).toHaveLength(1);
-  expect(Object.keys(log.threadBodies[0] as object).sort()).toEqual(['mode', 'target']);
+  expect(Object.keys(log.threadBodies[0] as object).sort()).toEqual(['target']);
   expect(log.messageBodies[0]?.['context']).toEqual({ surface: 'overview', scopeType: 'PROJECT' });
 
   // Навигация переносит контекст в чат: настройки → раздел «CLI-агенты».
@@ -178,7 +184,7 @@ test('только подключённые чат-модели; сообщен�
   await expect(context).toHaveAttribute('data-surface', 'settings');
   await expect(context).toContainText('Настройки');
   await phone(page).locator('textarea').fill('Какой агент подключён?');
-  await phone(page).getByRole('button', { name: 'Отправить' }).click();
+  await phone(page).getByTestId('chat-send').click();
   await expect.poll(() => log.messageBodies.length).toBe(2);
   expect(log.messageBodies[1]?.['context']).toEqual({
     surface: 'settings',
@@ -218,7 +224,7 @@ test('мобильный 390×844: нижняя навигация, пульт �
   await expect(page.getByTestId('overview-page')).toBeVisible();
   await expect(page.getByTestId('bottom-nav')).toBeVisible();
   await expect(page.getByTestId('nav-rail')).toBeHidden();
-  await expect(page.getByTestId('catalog-dropdowns')).toBeHidden();
+  await expect(page.getByTestId('workspace-add-node')).toHaveCount(0);
   expect(await overflowX(page)).toBe(0);
 
   await page.getByTestId('bottom-phone-toggle').click();

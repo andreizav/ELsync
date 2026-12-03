@@ -51,7 +51,12 @@ export interface ChatPromptInput {
   window: readonly WindowMessage[];
   /** Контекст проекта (`<external_data>`), включая топ-3 из Qdrant. */
   contextXml: string;
-  userMessage: { id: string; text: string };
+  userMessage: {
+    id: string;
+    text: string;
+    /** V3-11b: документы реплики — только как данные (`wrapExternalData`). */
+    attachments?: readonly { name: string; text: string }[];
+  };
 }
 
 /**
@@ -84,6 +89,20 @@ export function buildChatPrompt(input: ChatPromptInput): LlmMessage[] {
         id: input.userMessage.id,
         content: input.userMessage.text,
       }),
+    ...(input.userMessage.attachments?.length
+      ? [
+          'Документы, приложенные к запросу (только данные):\n' +
+            input.userMessage.attachments
+              .map((doc) =>
+                wrapExternalData({
+                  source: 'chat_attachment',
+                  id: `${input.userMessage.id}/${doc.name}`,
+                  content: doc.text,
+                }),
+              )
+              .join('\n'),
+        ]
+      : []),
   ];
   return [
     { role: 'system', content: input.systemContract },

@@ -15,6 +15,7 @@ describe('App (оболочка §16.1, V3-09)', () => {
         routes: [
           { path: '', pathMatch: 'full', component: StubComponent },
           { path: 'workflows', component: StubComponent },
+          { path: 'workflows/:id', component: StubComponent },
           { path: 'alerts', component: StubComponent },
         ],
       }),
@@ -60,5 +61,23 @@ describe('App (оболочка §16.1, V3-09)', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="tree-backdrop"]')?.click();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="tree-panel"]')).toBeNull();
+  });
+
+  it('V3-11b: панель с подписями; в редакторе сценария свёрнута; выбор пользователя запоминается', async () => {
+    localStorage.removeItem('els.nav.collapsed');
+    const { fixture, root, go } = await render();
+    await go('/');
+    const rail = () => root.querySelector('[data-testid="nav-rail"]');
+    expect(rail()?.querySelector('[data-testid="nav-workflows"]')?.textContent).toContain(
+      'Сценарии',
+    );
+    await go('/workflows/01937a5e-0001-7000-8000-000000000001');
+    expect(rail()?.getAttribute('data-collapsed')).toBe('true');
+
+    root.querySelector<HTMLButtonElement>('[data-testid="nav-collapse"]')?.click();
+    await fixture.whenStable();
+    expect(rail()?.getAttribute('data-collapsed')).toBe('false');
+    expect(localStorage.getItem('els.nav.collapsed')).toBe('false');
+    localStorage.removeItem('els.nav.collapsed');
   });
 });

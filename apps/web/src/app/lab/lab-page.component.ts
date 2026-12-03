@@ -294,10 +294,6 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                     <els-top-bar
                       [coreStatus]="topBarStatus(stateFor(s))"
                       [tenantId]="filled(s) ? tenantId : null"
-                      [activeWorkflowId]="stateFor(s) === 'populated' ? workflowId : null"
-                      [triggers]="filled(s) ? triggers : []"
-                      [actions]="filled(s) ? actions : []"
-                      [destinations]="filled(s) ? destinations : []"
                       [openAlertsCount]="filled(s) ? 3 : 0"
                       [devicesCount]="filled(s) ? 2 : 0"
                       [tokenBudget]="filled(s) ? { tokens: 184200, costUsd: 1.37 } : null"
@@ -353,6 +349,19 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                   @case ('chat-panel') {
                     <div class="h-[28rem] max-w-md border border-[var(--el-border)]">
                       <els-chat-panel [thread]="filled(s) ? chatThread : null" />
+                    </div>
+                  }
+                  @case ('console-composer') {
+                    <div class="flex flex-wrap gap-6" data-testid="lab-console-composer">
+                      <div class="h-[40rem] w-[420px] border border-[var(--el-border)]">
+                        <els-chat-panel variant="phone" [thread]="filled(s) ? chatThread : null" />
+                      </div>
+                      <div class="h-[40rem] w-[720px] border border-[var(--el-border)]">
+                        <els-chat-panel
+                          variant="console"
+                          [thread]="filled(s) ? chatThread : null"
+                        />
+                      </div>
                     </div>
                   }
                   @case ('chat-streaming') {
@@ -473,7 +482,6 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       <els-top-bar
                         coreStatus="active"
                         [tenantId]="tenantId"
-                        [activeWorkflowId]="null"
                         [tokenBudget]="
                           filled(s)
                             ? { tokens: 331650, costUsd: 1.27, budget: labHotBudget }

@@ -154,7 +154,7 @@ export const RealtimeEventSchemas = {
     ok: z.boolean(),
     message: z.string().optional(),
   }),
-  /** Новое сообщение Чата проекта (в т.ч. асинхронный ответ FILE_WRITE с `fileDiff`). */
+  /** Новое или завершённое сообщение Чата проекта (итог DB-First ответа, V3-18). */
   'chat.message': ChatMessageSchema,
   'usage.updated': z.strictObject({
     provider: ProviderTypeSchema,

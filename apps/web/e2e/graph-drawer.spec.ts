@@ -80,7 +80,6 @@ async function mockBackend(page: Page): Promise<ApiLog> {
         id: THREAD_ID,
         tenantId: 'owner',
         title: 'Покажи сценарий',
-        mode: 'CHAT_ONLY',
         target: { type: 'provider', providerId: PROVIDER_ID, modelId: 'sonnet' },
         createdAt: TS,
         updatedAt: TS,

@@ -262,9 +262,10 @@ export const MOCK_PROVIDERS: AiProvider[] = [
   }),
 ];
 
+/** Модели облачного провайдера (Anthropic) стенда; у локальных — свои, из автообнаружения. */
 export const MOCK_PROVIDER_MODELS = [
-  { id: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5' },
-  { id: 'claude-haiku-5-5', displayName: 'Claude Haiku 5.5' },
+  { id: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5', contextWindow: 200_000 },
+  { id: 'claude-haiku-5-5', displayName: 'Claude Haiku 5.5', contextWindow: 200_000 },
 ];
 
 export const MOCK_LOCAL_DISCOVERY: LocalProviderDiscovery[] = [
@@ -272,7 +273,10 @@ export const MOCK_LOCAL_DISCOVERY: LocalProviderDiscovery[] = [
     type: 'LM_STUDIO',
     baseUrl: 'http://localhost:1234/v1',
     reachable: true,
-    models: [{ id: 'qwen3-coder-30b', displayName: 'Qwen3 Coder 30B' }],
+    models: [
+      { id: 'qwen3-coder-30b', displayName: 'Qwen3 Coder 30B', contextWindow: 32_768 },
+      { id: 'text-embedding-nomic-embed-text-v1.5' },
+    ],
     configuredProviderId: null,
   }),
   LocalProviderDiscoverySchema.parse({
@@ -482,7 +486,6 @@ export const MOCK_CHAT_THREADS: ChatThread[] = [
     id: THREAD_ID,
     tenantId: TENANT,
     title: 'Как ускорить ч/б фото?',
-    mode: 'CHAT_ONLY',
     target: { type: 'provider', providerId: PROVIDER_ANTHROPIC, modelId: 'claude-sonnet-5-5' },
     routineId: ROUTINE_ID,
     scopeType: 'PROJECT',
@@ -527,7 +530,6 @@ export const MOCK_STREAM_THREAD: ChatThread = ChatThreadSchema.parse({
   id: MOCK_STREAM_THREAD_ID,
   tenantId: TENANT,
   title: 'Сводка дня',
-  mode: 'CHAT_ONLY',
   target: { type: 'provider', providerId: PROVIDER_ANTHROPIC, modelId: 'claude-haiku-5-5' },
   scopeType: 'PROJECT',
   rollingSummary: 'Владелец разбирает утренние запуски; бюджет daily почти исчерпан.',

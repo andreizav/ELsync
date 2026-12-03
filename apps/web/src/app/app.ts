@@ -7,47 +7,92 @@ import {
   computed,
   inject,
   signal,
-  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
-import type { NodeCatalogItem } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from './core/api.service';
 import { RealtimeService } from './core/realtime.service';
 import { consoleContextFromUrl } from './core/console-context';
 import { PhoneConsoleService } from './core/phone-console.service';
 import { ShellStoreService } from './core/shell-store.service';
+import { WorkflowExportService } from './core/workflow-export.service';
 import { DialogsService } from './dialogs/dialogs.service';
 import { PhoneConsoleComponent } from './features/phone/phone-console.component';
 import { WorkflowTreeComponent } from './layout/workflow-tree/workflow-tree.component';
 import { TopBarComponent } from './layout/top-bar/top-bar.component';
 import { apiErrorMessage } from './core/api-error';
 
-/** Пункт левого навигатора (§16.1). */
+/** Пункт левого навигатора (§16.1, V3-11b): SVG-иконка (пути 24×24, обводка) + подпись + подсказка. */
 interface NavItem {
   path: string;
-  icon: string;
+  /** `d` путей иконки в стиле обводки 24×24. */
+  icon: readonly string[];
   labelKey: string;
+  hintKey: string;
   testId: string;
   exact: boolean;
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  { path: '/', icon: '◎', labelKey: 'NAV.OVERVIEW', testId: 'nav-console', exact: true },
+  {
+    path: '/',
+    icon: ['M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z'],
+    labelKey: 'NAV.OVERVIEW',
+    hintKey: 'NAV.HINT.OVERVIEW',
+    testId: 'nav-console',
+    exact: true,
+  },
   {
     path: '/workflows',
-    icon: '⛓',
+    icon: ['M3 4h6v6H3z', 'M15 14h6v6h-6z', 'M9 7h4a3 3 0 0 1 3 3v4'],
     labelKey: 'NAV.WORKFLOWS',
+    hintKey: 'NAV.HINT.WORKFLOWS',
     testId: 'nav-workflows',
     exact: false,
   },
-  { path: '/archive', icon: '🗄', labelKey: 'NAV.ARCHIVE', testId: 'nav-archive', exact: false },
-  { path: '/alerts', icon: '⚠', labelKey: 'NAV.ALERTS', testId: 'nav-alerts', exact: false },
-  { path: '/devices', icon: '📱', labelKey: 'NAV.DEVICES', testId: 'nav-devices', exact: false },
-  { path: '/settings', icon: '⚙', labelKey: 'NAV.SETTINGS', testId: 'nav-settings', exact: false },
+  {
+    path: '/alerts',
+    icon: ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0'],
+    labelKey: 'NAV.ALERTS',
+    hintKey: 'NAV.HINT.ALERTS',
+    testId: 'nav-alerts',
+    exact: false,
+  },
+  {
+    path: '/devices',
+    icon: ['M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z', 'M11 18h2'],
+    labelKey: 'NAV.DEVICES',
+    hintKey: 'NAV.HINT.DEVICES',
+    testId: 'nav-devices',
+    exact: false,
+  },
+  {
+    path: '/archive',
+    icon: ['M3 4h18v4H3zM5 8v12h14V8M10 12h4'],
+    labelKey: 'NAV.ARCHIVE',
+    hintKey: 'NAV.HINT.ARCHIVE',
+    testId: 'nav-archive',
+    exact: false,
+  },
+  {
+    path: '/settings',
+    icon: ['M4 7h9M17 7h3M15 5v4', 'M4 17h3M11 17h9M9 15v4'],
+    labelKey: 'NAV.SETTINGS',
+    hintKey: 'NAV.HINT.SETTINGS',
+    testId: 'nav-settings',
+    exact: false,
+  },
 ];
+
+/** V3-11b: свёрнутая/развёрнутая левая панель запоминается между сессиями. */
+const NAV_COLLAPSED_KEY = 'els.nav.collapsed';
+/**
+ * С этой ширины панель по умолчанию развёрнута (подписи рядом с иконками). В редакторе сценария
+ * (холст) по умолчанию свёрнута — место отдаётся графу, как в n8n / Figma.
+ */
+const NAV_EXPANDED_QUERY = '(min-width: 1440px)';
 
 /** Ширина, начиная с которой дерево сценариев встаёт колонкой (иначе — выезжающая панель). */
 const DESKTOP_QUERY = '(min-width: 640px)';
@@ -55,7 +100,8 @@ const DESKTOP_QUERY = '(min-width: 640px)';
 const PHONE_DOCK_QUERY = '(min-width: 1280px)';
 
 /**
- * Корневая оболочка elsync (§16.1, V3-09): строка статуса, левый навигатор (рейка `w-14` +
+ * Корневая оболочка elsync (§16.1, V3-09, V3-11b): строка статуса, левый навигатор (панель с
+ * подписями `w-52`, сворачивается в рейку «иконка + подпись» `72px`) +
  * панель дерева сценариев: колонка на `/workflows*`, выезжающая панель на остальных экранах),
  * на мобильных ≤ 640 px — нижняя навигация и дерево поверх контента. Справа — пульт-«телефон»
  * (V3-11a): чат + экраны, контекст — из навигации; ≥ 1280 px закреплён, ниже — поверх контента,
@@ -93,63 +139,142 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
       <els-top-bar
         [coreStatus]="store.coreStatus()"
         [tenantId]="store.tenantId()"
-        [activeWorkflowId]="store.activeWorkflowId()"
-        [triggers]="store.triggers()"
-        [actions]="store.actions()"
-        [destinations]="store.destinations()"
         [openAlertsCount]="store.openAlertsCount()"
         [phoneOpen]="phone.open()"
         [devicesCount]="store.devicesCount()"
         [tokenBudget]="store.tokenBudget()"
         [workers]="store.workers()"
         [processRole]="store.processRole()"
-        (exportCurrent)="onExportCurrent()"
-        (importWorkflow)="dialogs.openImportWorkflow()"
-        (selectNode)="onNodeSelected($event)"
-        (addNode)="dialogs.openAddNode()"
         (togglePhone)="phone.toggle()"
       />
 
       <div class="relative flex flex-1 min-h-0 overflow-hidden">
         <nav
           [attr.aria-label]="'NAV.MAIN_LABEL' | translate"
-          class="hidden w-14 shrink-0 flex-col items-center gap-1 border-r border-[var(--el-border)] bg-[var(--el-bg-surface)] py-2 sm:flex"
+          class="hidden shrink-0 flex-col gap-0.5 border-r border-[var(--el-border)] bg-[var(--el-bg-surface)] py-2 transition-[width] sm:flex"
+          [class.w-52]="!navCollapsed()"
+          [class.px-2]="!navCollapsed()"
+          [class.w-[72px]]="navCollapsed()"
+          [class.px-1.5]="navCollapsed()"
+          [attr.data-collapsed]="navCollapsed()"
           data-testid="nav-rail"
         >
           @for (item of navItems; track item.path) {
-            <a
-              [routerLink]="item.path"
-              routerLinkActive="border-[var(--el-accent)] bg-[rgba(47,129,247,0.14)] text-[var(--el-text)]"
-              [routerLinkActiveOptions]="{ exact: item.exact }"
-              class="relative flex h-10 w-10 items-center justify-center rounded-[var(--el-radius)] border border-transparent text-base text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
-              [attr.aria-label]="item.labelKey | translate"
-              [attr.title]="item.labelKey | translate"
-              [attr.data-testid]="item.testId"
+            <div
+              class="relative flex"
+              [class.flex-col]="navCollapsed()"
+              [class.items-center]="!navCollapsed()"
             >
-              <span aria-hidden="true">{{ item.icon }}</span>
-              @if (item.path === '/alerts' && store.openAlertsCount() > 0) {
-                <span
-                  class="absolute -right-1 -top-1 rounded-full bg-[var(--el-danger)] px-1 text-[9px] font-semibold leading-4 text-white"
-                  data-testid="nav-alerts-badge"
-                >
-                  {{ store.openAlertsCount() }}
-                </span>
-              }
-            </a>
-            @if (item.path === '/workflows') {
-              <button
-                type="button"
-                class="flex h-7 w-10 items-center justify-center rounded-[var(--el-radius)] text-xs text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
-                [attr.aria-pressed]="treeOpen()"
-                [attr.aria-label]="'NAV.TREE_TOGGLE' | translate"
-                [attr.title]="'NAV.TREE_TOGGLE' | translate"
-                data-testid="tree-toggle"
-                (click)="toggleTree()"
+              <a
+                [routerLink]="item.path"
+                routerLinkActive="!bg-[rgba(47,129,247,0.14)] !text-[var(--el-text)]"
+                [routerLinkActiveOptions]="{ exact: item.exact }"
+                class="relative flex min-w-0 flex-1 items-center rounded-lg text-[var(--el-text-muted)] no-underline hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
+                [class.gap-3]="!navCollapsed()"
+                [class.px-3]="!navCollapsed()"
+                [class.py-2]="!navCollapsed()"
+                [class.flex-col]="navCollapsed()"
+                [class.gap-1]="navCollapsed()"
+                [class.py-2.5]="navCollapsed()"
+                [attr.aria-label]="item.labelKey | translate"
+                [attr.title]="item.hintKey | translate"
+                [attr.data-testid]="item.testId"
               >
-                {{ treeOpen() ? '«' : '»' }}
-              </button>
-            }
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  class="h-5 w-5 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  @for (d of item.icon; track $index) {
+                    <path [attr.d]="d" />
+                  }
+                </svg>
+                <span
+                  class="truncate"
+                  [class.text-[13px]]="!navCollapsed()"
+                  [class.font-medium]="!navCollapsed()"
+                  [class.text-[10px]]="navCollapsed()"
+                  [class.leading-none]="navCollapsed()"
+                  [class.max-w-full]="navCollapsed()"
+                  >{{ item.labelKey | translate }}</span
+                >
+                @if (item.path === '/alerts' && store.openAlertsCount() > 0) {
+                  <span
+                    class="rounded-full bg-[var(--el-danger)] px-1.5 text-[10px] font-semibold leading-4 text-white"
+                    [class.ml-auto]="!navCollapsed()"
+                    [class.absolute]="navCollapsed()"
+                    [class.right-2]="navCollapsed()"
+                    [class.top-1]="navCollapsed()"
+                    data-testid="nav-alerts-badge"
+                  >
+                    {{ store.openAlertsCount() }}
+                  </span>
+                }
+              </a>
+              @if (item.path === '/workflows') {
+                <button
+                  type="button"
+                  class="flex items-center justify-center rounded-md text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
+                  [class]="navCollapsed() ? 'mx-auto h-6 w-10' : 'absolute right-1 h-7 w-7'"
+                  [attr.aria-pressed]="treeOpen()"
+                  [attr.aria-label]="'NAV.TREE_TOGGLE' | translate"
+                  [attr.title]="'NAV.TREE_TOGGLE' | translate"
+                  data-testid="tree-toggle"
+                  (click)="toggleTree()"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    class="h-3.5 w-3.5 fill-current"
+                    [class.rotate-180]="treeOpen()"
+                  >
+                    <path
+                      d="M6.2 4.2a.75.75 0 0 1 1.06 0l3.27 3.27a.75.75 0 0 1 0 1.06L7.26 11.8a.75.75 0 1 1-1.06-1.06L8.94 8 6.2 5.26a.75.75 0 0 1 0-1.06Z"
+                    />
+                  </svg>
+                </button>
+              }
+            </div>
           }
+
+          <span class="flex-1"></span>
+          <button
+            type="button"
+            class="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px] text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
+            [class.justify-center]="navCollapsed()"
+            [attr.aria-pressed]="!navCollapsed()"
+            [attr.aria-label]="(navCollapsed() ? 'NAV.EXPAND' : 'NAV.COLLAPSE') | translate"
+            [attr.title]="(navCollapsed() ? 'NAV.EXPAND' : 'NAV.COLLAPSE') | translate"
+            data-testid="nav-collapse"
+            (click)="toggleNavCollapsed()"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              class="h-4 w-4 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M3 4h18v16H3z" />
+              <path d="M9 4v16" />
+              @if (navCollapsed()) {
+                <path d="M13 10l2 2-2 2" />
+              } @else {
+                <path d="M16 10l-2 2 2 2" />
+              }
+            </svg>
+            @if (!navCollapsed()) {
+              <span>{{ 'NAV.COLLAPSE' | translate }}</span>
+            }
+          </button>
         </nav>
 
         @if (treeOpen()) {
@@ -165,11 +290,7 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
           <aside
             [attr.aria-label]="'TREE.SIDEBAR_LABEL' | translate"
             class="w-64 shrink-0 overflow-y-auto border-r border-[var(--el-border)] bg-[var(--el-bg-surface)]"
-            [class]="
-              treeDocked()
-                ? ''
-                : 'absolute inset-y-0 left-0 z-40 max-w-[85vw] shadow-2xl sm:left-14'
-            "
+            [class]="treeDocked() ? '' : 'absolute inset-y-0 left-0 z-40 max-w-[85vw] shadow-2xl'"
             data-testid="tree-panel"
           >
             <!-- Дерево ленивое (V3-09): на пульте «/» начальный бандл его не тянет. -->
@@ -184,6 +305,7 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
                 (renameWorkflow)="dialogs.openRenameWorkflow($event.id, $event.name)"
                 (archiveWorkflow)="onArchiveWorkflow($event)"
                 (exportWorkflow)="exportWorkflowById($event)"
+                (importWorkflow)="dialogs.openImportWorkflow()"
               />
             }
           </aside>
@@ -242,7 +364,20 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
             class="relative flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] text-[var(--el-text-muted)] no-underline"
             [attr.data-testid]="'bottom-' + item.testId"
           >
-            <span aria-hidden="true" class="text-base leading-none">{{ item.icon }}</span>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              class="h-5 w-5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              @for (d of item.icon; track $index) {
+                <path [attr.d]="d" />
+              }
+            </svg>
             <span class="max-w-full truncate">{{ item.labelKey | translate }}</span>
             @if (item.path === '/alerts' && store.openAlertsCount() > 0) {
               <span
@@ -298,12 +433,12 @@ export class App {
   readonly realtime = inject(RealtimeService);
   readonly dialogs = inject(DialogsService);
   readonly phone = inject(PhoneConsoleService);
+  private readonly exporter = inject(WorkflowExportService);
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly translate = inject(TranslateService);
   private readonly doc = inject(DOCUMENT);
 
-  private readonly topBar = viewChild(TopBarComponent);
   private readonly destroyRef = inject(DestroyRef);
   readonly navItems = NAV_ITEMS;
 
@@ -313,6 +448,13 @@ export class App {
   /** На `/workflows*` (десктоп) дерево — колонка рядом с холстом, иначе — выезжающая панель. */
   readonly treeDocked = computed(() => this.onWorkflowsRoute() && this.desktop());
   readonly treeOpen = signal(false);
+  /** Явный выбор пользователя (localStorage); null — по умолчанию от экрана и ширины. */
+  private readonly navPreference = signal<boolean | null>(this.savedNavPreference());
+  private readonly navWide = signal(this.matches(NAV_EXPANDED_QUERY));
+  readonly onWorkflowEditor = computed(() => /^\/(workflows|routines)\/[^/?#]+/.test(this.url()));
+  readonly navCollapsed = computed(
+    () => this.navPreference() ?? (this.onWorkflowEditor() || !this.navWide()),
+  );
   readonly phoneDocked = signal(this.matches(PHONE_DOCK_QUERY));
   /** Настоящий телефон (< 640 px): пульт — во весь экран без корпуса. */
   readonly mobile = computed(() => !this.desktop());
@@ -343,6 +485,26 @@ export class App {
       });
   }
 
+  toggleNavCollapsed(): void {
+    const next = !this.navCollapsed();
+    this.navPreference.set(next);
+    try {
+      this.doc.defaultView?.localStorage.setItem(NAV_COLLAPSED_KEY, String(next));
+    } catch {
+      // localStorage недоступен (приватный режим) — выбор живёт до перезагрузки.
+    }
+  }
+
+  private savedNavPreference(): boolean | null {
+    try {
+      const saved = this.doc.defaultView?.localStorage.getItem(NAV_COLLAPSED_KEY);
+      if (saved === 'true' || saved === 'false') return saved === 'true';
+    } catch {
+      // нет доступа к localStorage — значение по экрану и ширине окна
+    }
+    return null;
+  }
+
   toggleTree(): void {
     this.desktop.set(this.matchesDesktop());
     this.treeOpen.update((open) => !open);
@@ -351,6 +513,7 @@ export class App {
   @HostListener('window:resize')
   onResize(): void {
     this.desktop.set(this.matchesDesktop());
+    this.navWide.set(this.matches(NAV_EXPANDED_QUERY));
     const docked = this.matches(PHONE_DOCK_QUERY);
     if (docked !== this.phoneDocked()) {
       this.phoneDocked.set(docked);
@@ -385,8 +548,9 @@ export class App {
       event.preventDefault();
       this.dialogs.openCreateWorkflow();
     } else if (event.key === '/') {
+      // V3-11b: «/» — каталог узлов с поиском (раньше — выпадающие списки в шапке).
       event.preventDefault();
-      this.topBar()?.focusNodeSearch();
+      void this.dialogs.openCatalog();
     }
   }
 
@@ -395,33 +559,8 @@ export class App {
     void this.router.navigate(['/workflows', workflowId]);
   }
 
-  onNodeSelected(item: NodeCatalogItem): void {
-    void this.dialogs.addNodeToDraftOrInspect(item);
-  }
-
-  async onExportCurrent(): Promise<void> {
-    const id = this.store.activeWorkflowId();
-    if (!id) return;
-    await this.exportWorkflowById(id);
-  }
-
-  async exportWorkflowById(workflowId: string): Promise<void> {
-    try {
-      const bundle = await this.store.exportWorkflowBundle(workflowId);
-      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const anchor = this.doc.createElement('a');
-      anchor.href = url;
-      anchor.download = `${bundle.workflow.slug}.elsync.json`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-      this.store.notify(this.translate.instant('COMMON.EXPORT_SUCCESS'));
-    } catch (error) {
-      this.store.notify(
-        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
-        'error',
-      );
-    }
+  exportWorkflowById(workflowId: string): Promise<void> {
+    return this.exporter.exportToFile(workflowId);
   }
 
   async onArchiveWorkflow(workflowId: string): Promise<void> {

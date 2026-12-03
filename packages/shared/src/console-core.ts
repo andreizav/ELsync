@@ -56,3 +56,35 @@ const NON_CHAT_MODEL_RE =
 export function isChatCapableModelId(modelId: string): boolean {
   return !NON_CHAT_MODEL_RE.test(modelId);
 }
+
+/**
+ * V3-11b: окно контекста модели для индикатора композера. Точное значение приходит от провайдера
+ * (`ProviderModelInfo.contextWindow`, напр. LM Studio `max_context_length`); иначе — консервативная
+ * оценка по семейству модели. Это подсказка UI, а не лимит: обрезку делает Sliding Window сервера.
+ */
+const CONTEXT_WINDOW_RULES: readonly (readonly [RegExp, number])[] = [
+  [/gemini/i, 1_000_000],
+  [/claude|anthropic|opus|sonnet|haiku|fable/i, 200_000],
+  [/gpt-4\.1|gpt-5|o[134](-|$)/i, 400_000],
+  [/gpt-4o|gpt-4-turbo/i, 128_000],
+  [/qwen(2\.5|3)|llama-?3\.[123]|hermes-?[34]|mistral-(large|nemo)|deepseek/i, 131_072],
+];
+export const DEFAULT_CONTEXT_WINDOW = 32_768;
+
+export function contextWindowFor(modelId: string, reported?: number | null): number {
+  if (reported !== undefined && reported !== null && reported > 0) return reported;
+  for (const [re, size] of CONTEXT_WINDOW_RULES) if (re.test(modelId)) return size;
+  return DEFAULT_CONTEXT_WINDOW;
+}
+
+/** Грубая оценка токенов (≈ 4 символа на токен для латиницы, ≈ 2.5 — для кириллицы/CJK). */
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  let ascii = 0;
+  let other = 0;
+  for (const ch of text) {
+    if ((ch.codePointAt(0) ?? 0) < 0x80) ascii += 1;
+    else other += 1;
+  }
+  return Math.ceil(ascii / 4 + other / 2.5);
+}

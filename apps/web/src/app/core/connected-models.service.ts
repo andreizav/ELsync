@@ -1,9 +1,12 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import type { ChatTarget, CliAgentType, ProviderModelInfo, ProviderType } from '@elsync/shared';
-import { isChatCapableModelId } from '@elsync/shared/console-core';
+import { contextWindowFor, isChatCapableModelId } from '@elsync/shared/console-core';
 import { TranslateService } from '@ngx-translate/core';
 import { providerBadge } from '../features/settings/tabs/provider-models';
 import { ApiService } from './api.service';
+
+/** V3-11b: группа в выборе модели — как в Gemini/Claude: локальные, облачные, CLI-агенты. */
+export type ChatTargetGroup = 'local' | 'cloud' | 'cli';
 
 /** Модель/агент, к которому пульт может обратиться прямо сейчас. */
 export interface ChatTargetOption {
@@ -12,7 +15,15 @@ export interface ChatTargetOption {
   target: ChatTarget;
   /** Тип провайдера (для значка); у CLI-агентов — нет. */
   providerType?: ProviderType;
+  /** V3-11b: короткое имя модели (чип композера) и источник (подпись в меню). */
+  modelName?: string;
+  sourceName?: string;
+  group?: ChatTargetGroup;
+  /** Окно контекста в токенах: от провайдера или оценка по семейству модели. */
+  contextWindow?: number;
 }
+
+const LOCAL_TYPES: ReadonlySet<ProviderType> = new Set(['LM_STUDIO', 'OLLAMA']);
 
 export function serializeChatTarget(target: ChatTarget): string {
   if (target.type === 'provider') return `provider:${target.providerId}:${target.modelId}`;
@@ -79,6 +90,10 @@ export class ConnectedModelsService {
             label: `${badge}${provider.name}: ${model.displayName ?? model.id}`,
             target,
             providerType: provider.type,
+            modelName: model.displayName ?? model.id,
+            sourceName: provider.name,
+            group: LOCAL_TYPES.has(provider.type) ? 'local' : 'cloud',
+            contextWindow: contextWindowFor(model.id, model.contextWindow),
           });
         }
       });
@@ -87,13 +102,18 @@ export class ConnectedModelsService {
         if (cli.lastCheckOk === false) continue;
         const agent = cliAgentToKind(cli.type);
         const target: ChatTarget = { type: 'cli', agent };
+        const cliLabel = this.translate.instant('CHAT.TARGET_CLI_DEFAULT', { agent });
         options.push({
           key: serializeChatTarget(target),
-          label: this.translate.instant('CHAT.TARGET_CLI_DEFAULT', { agent }),
+          label: cliLabel,
           target,
+          modelName: cliLabel,
+          sourceName: cli.binPath,
+          group: 'cli',
+          contextWindow: contextWindowFor(cli.type === 'GEMINI_CLI' ? 'gemini' : 'claude'),
         });
 
-        // Claude CLI поверх LM Studio / Ollama: «руки» (worktree, FILE_WRITE) на локальной модели.
+        // Claude CLI поверх LM Studio / Ollama: read-only ответы CLI на локальной модели.
         const local =
           cli.authMode === 'local_provider'
             ? enabled.find((p) => p.id === cli.localProviderId)
@@ -102,14 +122,19 @@ export class ConnectedModelsService {
           const badge = providerBadge(local.type);
           for (const model of modelsByProvider.get(local.id) ?? []) {
             const localTarget: ChatTarget = { type: 'cli', agent, modelId: model.id };
+            const label = this.translate.instant('CHAT.TARGET_CLI_LOCAL', {
+              agent,
+              model: `${badge}${model.displayName ?? model.id}`,
+            });
             options.push({
               key: serializeChatTarget(localTarget),
-              label: this.translate.instant('CHAT.TARGET_CLI_LOCAL', {
-                agent,
-                model: `${badge}${model.displayName ?? model.id}`,
-              }),
+              label,
               target: localTarget,
               providerType: local.type,
+              modelName: label,
+              sourceName: local.name,
+              group: 'cli',
+              contextWindow: contextWindowFor(model.id, model.contextWindow),
             });
           }
         }

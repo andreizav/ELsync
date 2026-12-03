@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { MatMenuModule } from '@angular/material/menu';
 import { ActivatedRoute, Router } from '@angular/router';
 import type {
   ConfirmStepDecision,
@@ -28,6 +29,8 @@ import { RealtimeService } from '../../core/realtime.service';
 import { withNodeFocus } from '../../core/console-context';
 import { PhoneConsoleService } from '../../core/phone-console.service';
 import { ShellStoreService } from '../../core/shell-store.service';
+import { WorkflowExportService } from '../../core/workflow-export.service';
+import { DialogsService } from '../../dialogs/dialogs.service';
 import { NodeConfigFormComponent } from './node-config-form.component';
 import { WorkflowCanvasComponent, type CanvasEdgeCreate } from './workflow-canvas.component';
 import { WorkflowJobPanelComponent } from './workflow-job-panel.component';
@@ -64,6 +67,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   imports: [
     JsonPipe,
     FormsModule,
+    MatMenuModule,
     TranslatePipe,
     NodeConfigFormComponent,
     WorkflowCanvasComponent,
@@ -101,6 +105,19 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
           </div>
 
           <div class="flex items-center gap-2">
+            <!-- V3-11b: каталог узлов и действия над сценарием — здесь, а не в шапке приложения. -->
+            @if (canAddNodes()) {
+              <button
+                type="button"
+                class="els-btn inline-flex items-center gap-1"
+                data-testid="workspace-add-node"
+                [attr.title]="'WORKSPACE.ADD_NODE_HINT' | translate"
+                (click)="openNodeCatalog()"
+              >
+                <span aria-hidden="true" class="text-sm leading-none">+</span>
+                {{ 'WORKSPACE.ADD_NODE' | translate }}
+              </button>
+            }
             @if (runActive()) {
               <button
                 type="button"
@@ -151,6 +168,43 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                 ) | translate
               }}
             </button>
+            <button
+              type="button"
+              class="els-btn px-2"
+              [matMenuTriggerFor]="workflowMenu"
+              [attr.aria-label]="'WORKSPACE.MORE_ACTIONS' | translate"
+              data-testid="workspace-more"
+            >
+              ⋯
+            </button>
+            <mat-menu #workflowMenu="matMenu" xPosition="before">
+              <button mat-menu-item type="button" (click)="dialogs.openCatalog()">
+                {{ 'WORKSPACE.NODE_CATALOG' | translate }}
+              </button>
+              <button
+                mat-menu-item
+                type="button"
+                [disabled]="!canAddNodes()"
+                (click)="dialogs.openAddNode()"
+              >
+                {{ 'WORKSPACE.CREATE_NODE_BY_PROMPT' | translate }}
+              </button>
+              <button
+                mat-menu-item
+                type="button"
+                (click)="dialogs.openRenameWorkflow(current.workflow.id, current.workflow.name)"
+              >
+                {{ 'TREE.RENAME' | translate }}
+              </button>
+              <button
+                mat-menu-item
+                type="button"
+                data-testid="workspace-export"
+                (click)="exporter.exportToFile(current.workflow.id)"
+              >
+                {{ 'TREE.EXPORT_JSON' | translate }}
+              </button>
+            </mat-menu>
           </div>
         </div>
 
@@ -415,6 +469,8 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
 })
 export class WorkflowWorkspaceComponent {
   readonly store = inject(ShellStoreService);
+  readonly dialogs = inject(DialogsService);
+  readonly exporter = inject(WorkflowExportService);
   private readonly phone = inject(PhoneConsoleService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -445,6 +501,15 @@ export class WorkflowWorkspaceComponent {
   });
 
   readonly detail = this.store.activeWorkflowDetail;
+  openNodeCatalog(): void {
+    void this.dialogs.openCatalog();
+  }
+
+  /** Узлы добавляются в черновик (DRAFT/DEMO); опубликованный сценарий меняется через «Изменить». */
+  readonly canAddNodes = computed(() => {
+    const status = this.detail()?.workflow.status;
+    return status === 'DRAFT' || status === 'DEMO';
+  });
   readonly activeVersion = computed(() => {
     const d = this.detail();
     if (!d) return null;

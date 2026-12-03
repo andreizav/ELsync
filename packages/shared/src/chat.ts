@@ -1,18 +1,21 @@
 import { z } from 'zod';
-import { CliAgentKindSchema, InputModeSchema, WorktreeDiffSchema } from './agent.js';
+import { CliAgentKindSchema, InputModeSchema } from './agent.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
+import { utf8ByteLength } from './payload.js';
 import { NodeKindSchema } from './node.js';
 import { ConsoleContextSchema, ConsoleScreenSchema, type ChatScopeTypeV3 } from './console.js';
 import { ExecutionModeSchema } from './routine.js';
 import { WorkflowGraphSchema } from './workflow.js';
 
 /**
- * Чат проекта (§3.7). `CHAT_ONLY` — строго read-only: обсуждение, контекст проекта, черновики
- * промптов. `FILE_WRITE` — создание файлов (скиллы, README, docs, отчёты) через worktree и
- * задачу `CHAT_FILE_WRITE` с диффом в чате и подтверждением публикации.
+ * Чат проекта (§3.7, V3-11b): один режим — строго Read-Only (обсуждение, контекст проекта, черновики
+ * промптов, вложения-документы). Разделения «Общение / Создание файлов» больше нет: любые изменения
+ * файлов идут только через `agent_instructions` → git worktree (V3-19).
+ * @deprecated V3-11b — значения колонки `chat_threads.mode` (в БД, не в API); снимается в V3-28.
  */
 export const ChatModeSchema = z.enum(['CHAT_ONLY', 'FILE_WRITE']);
+/** @deprecated V3-11b — см. `ChatModeSchema`. */
 export type ChatMode = z.infer<typeof ChatModeSchema>;
 
 export const ChatRoleSchema = z.enum(['user', 'assistant', 'system']);
@@ -93,19 +96,32 @@ export const DraftPromptSchema = z
   });
 export type DraftPrompt = z.infer<typeof DraftPromptSchema>;
 
-/** FILE_WRITE пишет файлы через CLI-агента в worktree (§10.2), поэтому цель — только `cli`. */
-function refineModeTarget(
-  value: { mode?: ChatMode | undefined; target?: ChatTarget | undefined },
-  ctx: z.RefinementCtx,
-): void {
-  if (value.mode === 'FILE_WRITE' && value.target !== undefined && value.target.type !== 'cli') {
-    ctx.addIssue({
-      code: 'custom',
-      message: 'режим FILE_WRITE работает только через CLI-агента',
-      path: ['target'],
-    });
-  }
-}
+// ── V3-11b: вложения-документы композера ───────────────────────────
+
+/** Лимиты вложений: inline-текст (как `json` item, ≤ 256 КБ), без путей `file://`. */
+export const CHAT_ATTACHMENT_MAX_FILES = 5;
+export const CHAT_ATTACHMENT_MAX_TOTAL_BYTES = 256 * 1024;
+
+/**
+ * Текстовый документ, приложенный к реплике (md, txt, json, csv, код…). Содержимое — данные:
+ * в промпт попадает только через `wrapExternalData()`. Бинарные файлы — через `artifactId` (V3-20).
+ */
+export const ChatAttachmentSchema = z.strictObject({
+  name: z.string().trim().min(1).max(200),
+  mimeType: z.string().min(1).max(200),
+  sizeBytes: z.int().nonnegative(),
+  text: z.string(),
+});
+export type ChatAttachment = z.infer<typeof ChatAttachmentSchema>;
+
+export const ChatAttachmentListSchema = z
+  .array(ChatAttachmentSchema)
+  .max(CHAT_ATTACHMENT_MAX_FILES)
+  .refine(
+    (list) =>
+      list.reduce((sum, a) => sum + utf8ByteLength(a.text), 0) <= CHAT_ATTACHMENT_MAX_TOTAL_BYTES,
+    { message: `вложения больше ${CHAT_ATTACHMENT_MAX_TOTAL_BYTES / 1024} КБ суммарно` },
+  );
 
 // ── V3 (spec §3.7, §16.3): scope пульта, карточки ленты, плашки субагентов ──
 
@@ -167,29 +183,24 @@ export type ChatToolCall = z.infer<typeof ChatToolCallSchema>;
 
 const ChatTitleSchema = z.string().trim().min(1).max(200);
 
-export const ChatThreadSchema = z
-  .strictObject({
-    id: IdSchema,
-    tenantId: TenantIdSchema,
-    title: ChatTitleSchema,
-    mode: ChatModeSchema,
-    target: ChatTargetSchema,
-    /** Фокус контекста: рутина и/или папка. */
-    routineId: IdSchema.optional(),
-    folderId: IdSchema.optional(),
-    /** FILE_WRITE: задача `CHAT_FILE_WRITE` (worktree, дифф, публикация). */
-    worktreeJobId: IdSchema.optional(),
-    /** V2 (U02): контекст треда; по умолчанию `PROJECT`. */
-    scopeType: ChatScopeTypeSchema.optional(),
-    scopeId: z.string().min(1).max(200).optional(),
-    /** V2 (U05): сжатая память для Sliding Window. */
-    rollingSummary: z.string().optional(),
-    /** V3: область изоляции треда (`default` | `workflow:<id>`). */
-    namespace: z.string().min(1).max(200).optional(),
-    createdAt: IsoDateTimeSchema,
-    updatedAt: IsoDateTimeSchema,
-  })
-  .superRefine(refineModeTarget);
+export const ChatThreadSchema = z.strictObject({
+  id: IdSchema,
+  tenantId: TenantIdSchema,
+  title: ChatTitleSchema,
+  target: ChatTargetSchema,
+  /** Фокус контекста: рутина и/или папка. */
+  routineId: IdSchema.optional(),
+  folderId: IdSchema.optional(),
+  /** V2 (U02): контекст треда; по умолчанию `PROJECT`. */
+  scopeType: ChatScopeTypeSchema.optional(),
+  scopeId: z.string().min(1).max(200).optional(),
+  /** V2 (U05): сжатая память для Sliding Window. */
+  rollingSummary: z.string().optional(),
+  /** V3: область изоляции треда (`default` | `workflow:<id>`). */
+  namespace: z.string().min(1).max(200).optional(),
+  createdAt: IsoDateTimeSchema,
+  updatedAt: IsoDateTimeSchema,
+});
 export type ChatThread = z.infer<typeof ChatThreadSchema>;
 
 export const ChatMessageSchema = z
@@ -201,8 +212,8 @@ export const ChatMessageSchema = z
     /** markdown */
     content: z.string(),
     draftPrompt: DraftPromptSchema.optional(),
-    /** FILE_WRITE: изменения ветки worktree для подтверждения публикации. */
-    fileDiff: WorktreeDiffSchema.optional(),
+    /** V3-11b: документы, приложенные к реплике пользователя (только `user`). */
+    attachments: ChatAttachmentListSchema.optional(),
     /** Вызов модели, породивший ответ (`TokenUsage`). */
     tokenUsageId: IdSchema.optional(),
     /** V2 (U02/U05): статус outbox ответа; у старых сообщений — `COMPLETED`. */
@@ -220,14 +231,15 @@ export const ChatMessageSchema = z
     createdAt: IsoDateTimeSchema,
   })
   .superRefine((message, ctx) => {
+    if (message.role !== 'user' && message.attachments !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'attachments есть только у реплик user',
+        path: ['attachments'],
+      });
+    }
     if (message.role === 'assistant') return;
-    for (const field of [
-      'draftPrompt',
-      'fileDiff',
-      'tokenUsageId',
-      'toolCalls',
-      'draftWorkflow',
-    ] as const) {
+    for (const field of ['draftPrompt', 'tokenUsageId', 'toolCalls', 'draftWorkflow'] as const) {
       if (message[field] !== undefined) {
         ctx.addIssue({
           code: 'custom',
@@ -239,31 +251,26 @@ export const ChatMessageSchema = z
   });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
-// ── REST (§8.2: бэкенд CHAT_ONLY — T08a, FILE_WRITE — T08b) ─────────
+// ── REST (§8.2) ─────────────────────────────────────────────────────
 
-export const CreateChatThreadRequestSchema = z
-  .strictObject({
-    /** Не задан — сервер подставит по первому сообщению. */
-    title: ChatTitleSchema.optional(),
-    mode: ChatModeSchema.default('CHAT_ONLY'),
-    target: ChatTargetSchema,
-    routineId: IdSchema.optional(),
-    folderId: IdSchema.optional(),
-  })
-  .superRefine(refineModeTarget);
+export const CreateChatThreadRequestSchema = z.strictObject({
+  /** Не задан — сервер подставит по первому сообщению. */
+  title: ChatTitleSchema.optional(),
+  target: ChatTargetSchema,
+  routineId: IdSchema.optional(),
+  folderId: IdSchema.optional(),
+});
 export type CreateChatThreadRequest = z.infer<typeof CreateChatThreadRequestSchema>;
 
-/** Переключение режима и модели. Сочетание mode+target сервер проверяет по итоговому треду. */
+/** Переименование треда и смена модели посреди диалога. */
 export const UpdateChatThreadRequestSchema = z
   .strictObject({
     title: ChatTitleSchema.optional(),
-    mode: ChatModeSchema.optional(),
     target: ChatTargetSchema.optional(),
   })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
     message: 'нужно хотя бы одно поле',
-  })
-  .superRefine(refineModeTarget);
+  });
 export type UpdateChatThreadRequest = z.infer<typeof UpdateChatThreadRequestSchema>;
 
 export const PostChatMessageRequestSchema = z.strictObject({
@@ -275,18 +282,18 @@ export const PostChatMessageRequestSchema = z.strictObject({
    * Read-Only ассистенту; права и тред от неё не меняются.
    */
   context: ConsoleContextSchema.optional(),
+  /** V3-11b: документы из композера (текст, ≤ 5 файлов, ≤ 256 КБ суммарно). */
+  attachments: ChatAttachmentListSchema.optional(),
 });
 export type PostChatMessageRequest = z.infer<typeof PostChatMessageRequestSchema>;
 
 /**
- * CHAT_ONLY (V3-18, DB-First): `reply` — реплика ассистента в статусе `QUEUED` с пустым текстом;
- * текст печатается дельтами `chat.stream.delta` (только RAM), итог (`COMPLETED | FAILED`) приходит
- * одним `chat.message`. `/команда` отвечает сразу (`COMPLETED`). FILE_WRITE ставит/продолжает
- * задачу `CHAT_FILE_WRITE` (`jobId`), ответ и `fileDiff` приходят событием `chat.message`.
+ * V3-18, DB-First: `reply` — реплика ассистента в статусе `QUEUED` с пустым текстом; текст
+ * печатается дельтами `chat.stream.delta` (только RAM), итог (`COMPLETED | FAILED`) приходит одним
+ * `chat.message`. `/команда` отвечает сразу (`COMPLETED`).
  */
 export const PostChatMessageResponseSchema = z.strictObject({
   message: ChatMessageSchema,
   reply: ChatMessageSchema.optional(),
-  jobId: IdSchema.optional(),
 });
 export type PostChatMessageResponse = z.infer<typeof PostChatMessageResponseSchema>;

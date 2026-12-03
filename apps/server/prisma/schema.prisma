@@ -1140,6 +1140,7 @@ model ChatThread {
   tenantId         String        @map("tenant_id")
   title            String
   namespace        String        @default("default")
+  /// @deprecated V3-11b: у чата один режим (Read-Only); колонка не читается API, снимается в V3-28.
   mode             ChatMode      @default(CHAT_ONLY)
   /// V2: контекст треда; `scopeId` — routineId или elementKey.
   scopeType        ChatScopeType @default(PROJECT) @map("scope_type")
@@ -1187,8 +1188,10 @@ model ChatMessage {
   outputTokens  Int?         @map("output_tokens")
   /// DraftPrompt { goal: ROUTINE | ELEMENT, title, text, … } — передача в мастер в 1 клик.
   draftWorkflow Json?        @map("draft_workflow")
-  /// WorktreeDiff — изменения FILE_WRITE для подтверждения публикации.
+  /// @deprecated V3-11b: дифф старого режима FILE_WRITE (в API не отдаётся); снимается в V3-28.
   fileDiff      Json?        @map("file_diff")
+  /// V3-11b: документы, приложенные к реплике пользователя (ChatAttachment[], ≤ 256 КБ текста).
+  attachments   Json?
   /// V3: карточки ленты пульта (ChatCard[]) и вызовы инструментов субагентов.
   cards         Json?
   toolCalls     Json?        @map("tool_calls")
