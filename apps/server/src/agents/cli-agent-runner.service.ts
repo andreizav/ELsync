@@ -9,6 +9,7 @@ import { RealtimeService } from '../realtime/realtime.service.js';
 import { SecretsService } from '../secrets/secrets.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { UsageService } from '../usage/usage.service.js';
+import { AgentLogService } from './agent-log.service.js';
 import { resolveLocalCliModel, withCliModelArg } from './cli-args.builder.js';
 
 export const CLI_SPAWN_FN = Symbol('CLI_SPAWN_FN');
@@ -49,6 +50,7 @@ export type StreamJsonEvent =
 export interface CliRunRequest {
   tenantId: string;
   jobId: string;
+  agentInstructionId?: string | null;
   routineId?: string | null;
   nodeKey?: string | null;
   cliAgent: CliAgent;
@@ -322,6 +324,7 @@ export class CliAgentRunner {
     private readonly usage: UsageService,
     private readonly realtime: RealtimeService,
     @Optional() @Inject(CLI_SPAWN_FN) spawnImpl?: CliSpawnFn | null,
+    @Optional() @Inject(AgentLogService) private readonly agentLogs?: AgentLogService,
   ) {
     this.spawnImpl = spawnImpl ?? defaultSpawn;
   }
@@ -337,6 +340,7 @@ export class CliAgentRunner {
       jobToken: request.jobToken,
       routineId: request.routineId ?? null,
       agentJobId: request.jobId,
+      agentInstructionId: request.agentInstructionId ?? null,
       nodeKey: request.nodeKey ?? null,
       explicitModelId: request.explicitModelId ?? null,
       ...(request.timeoutMs !== undefined && { timeoutMs: request.timeoutMs }),
@@ -458,6 +462,7 @@ export class CliAgentRunner {
     jobToken?: string | null;
     routineId: string | null;
     agentJobId: string | null;
+    agentInstructionId?: string | null;
     nodeKey: string | null;
     explicitModelId: string | null;
     timeoutMs?: number;
@@ -611,6 +616,8 @@ export class CliAgentRunner {
             source,
             routineId: params.routineId,
             agentJobId: params.agentJobId,
+            agentInstructionId: params.agentInstructionId ?? null,
+            tier: params.agentJobId ? (localEndpoint ? 1 : 3) : null,
             nodeKey: params.nodeKey,
             inputTokens: event.inputTokens,
             outputTokens: event.outputTokens,
@@ -627,7 +634,12 @@ export class CliAgentRunner {
 
     const enqueueLine = (line: string): void => {
       lineChain = lineChain
-        .then(() => handleLine(line))
+        .then(async () => {
+          if (params.agentJobId && this.agentLogs && line.trim().length > 0) {
+            await this.agentLogs.append(params.agentJobId, `[stdout] ${line}`);
+          }
+          await handleLine(line);
+        })
         .catch((err: unknown) => {
           this.logger.warn(
             `Ошибка обработки stream-json для ${params.logLabel}: ${describeError(err)}`,
@@ -649,6 +661,11 @@ export class CliAgentRunner {
     child.stderr?.on('data', (chunk: Buffer | string) => {
       const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
       stderrTail = (stderrTail + text).slice(-MAX_STDERR_CHARS);
+      if (params.agentJobId && this.agentLogs && text.trim().length > 0) {
+        lineChain = lineChain
+          .then(() => this.agentLogs?.append(params.agentJobId ?? '', `[stderr] ${text.trim()}`))
+          .catch(() => {});
+      }
     });
 
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -698,6 +715,9 @@ export class CliAgentRunner {
       stdoutBuffer = '';
     }
     await lineChain;
+    if (params.agentJobId && this.agentLogs) {
+      await this.agentLogs.close(params.agentJobId).catch(() => {});
+    }
 
     const ok = !timedOut && spawnErrorMsg === null && exitResult.code === 0 && !resultIsError;
 

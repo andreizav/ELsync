@@ -1,4 +1,3 @@
-import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
@@ -47,6 +46,7 @@ import { SettingsService } from '../settings/settings.service.js';
 import type { VerifiedMcpToken } from './mcp-token.service.js';
 import { MCP_PREVIEW_RUNNER, type McpPreviewRunner } from './preview-runner.js';
 import { UserInputRequestsService } from './user-input-requests.service.js';
+import { SubagentRouterService } from '../agents/subagent-router.service.js';
 
 const JOB_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
   {
@@ -77,6 +77,7 @@ const JOB_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
               'element_description',
               'setting_recipe',
               'alert_resolution',
+              'instruction_result',
             ],
           },
         },
@@ -228,15 +229,19 @@ const JOB_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
   },
   {
     name: 'delegate',
-    description: 'Делегирует read-only подзадачу субагенту (gemini_cli или ollama).',
+    description:
+      'Делегирует read-only подзадачу субагенту по уровням Tier 1 ($0 локальная) → Tier 2 (быстрая облачная) → Tier 3 (флагман) с автоэскалацией при сбое или невалидном JSON.',
     inputSchema: {
       type: 'object',
       properties: {
-        agent: { type: 'string', enum: ['gemini_cli', 'ollama'] },
         task: { type: 'string', minLength: 1, maxLength: 20000 },
+        tool: { type: 'string', minLength: 1, maxLength: 64 },
+        startTier: { type: 'integer', enum: [1, 2, 3], default: 1 },
+        outputSchema: { type: 'object' },
+        agent: { type: 'string', enum: ['gemini_cli', 'ollama'] },
         files: { type: 'array', items: { type: 'string' }, maxItems: 50 },
       },
-      required: ['agent', 'task'],
+      required: ['task'],
       additionalProperties: false,
     },
   },
@@ -303,15 +308,6 @@ function toToolResponse(payload: Record<string, unknown>, isError = false): McpT
   };
 }
 
-function isExecutableFile(candidate: string): boolean {
-  try {
-    accessSync(candidate, constants.X_OK);
-    return statSync(candidate).isFile();
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Серверная реализация инструментов MCP-шлюза (§3.2.1, §10.3, T08b):
  * - JOB-токен: 9 инструментов оркестрации + опубликованные манипуляторы (`exposure.mcp = true`);
@@ -335,6 +331,9 @@ export class McpToolsService {
     @Optional()
     @Inject(MCP_PREVIEW_RUNNER)
     private readonly previewRunner?: McpPreviewRunner | null,
+    @Optional()
+    @Inject(SubagentRouterService)
+    private readonly subagentRouter?: SubagentRouterService,
   ) {}
 
   async listTools(
@@ -898,61 +897,54 @@ export class McpToolsService {
 
   private async handleDelegate(
     tenantId: string,
-    _jobId: string,
+    jobId: string,
     args: Record<string, unknown>,
   ): Promise<McpToolCallResponse> {
     const input = this.parseArgs(DelegateInputSchema, args, 'delegate');
 
-    if (input.agent === 'gemini_cli') {
-      const configuredBin = process.env['ELSYNC_GEMINI_BIN']?.trim();
-      const dbAgent = await this.prisma.cliAgent.findFirst({
-        where: { tenantId, type: 'GEMINI_CLI' },
-        select: { binPath: true },
-      });
-      const candidate = configuredBin || dbAgent?.binPath;
-      if (!candidate || !isExecutableFile(candidate)) {
-        return toToolResponse(
-          {
-            ok: false,
-            code: 'DELEGATE_NOT_CONFIGURED',
-            agent: input.agent,
-            message: 'Субагент gemini_cli не настроен (бинарь не задан или недоступен)',
-          },
-          true,
-        );
-      }
+    if (!this.subagentRouter) {
       return toToolResponse(
         {
           ok: false,
           code: 'DELEGATE_NOT_CONFIGURED',
-          agent: input.agent,
-          message: 'Выполнение gemini_cli в read-only режиме делегирования не активировано',
+          message: 'SubagentRouterService не подключён',
         },
         true,
       );
     }
 
-    const ollamaBin = process.env['ELSYNC_OLLAMA_BIN']?.trim();
-    if (!ollamaBin || !isExecutableFile(ollamaBin)) {
+    const result = await this.subagentRouter.delegate({
+      tenantId,
+      task: input.task,
+      tool: input.tool,
+      startTier: input.startTier,
+      ...(input.outputSchema !== undefined && { outputSchema: input.outputSchema }),
+      ...(input.files !== undefined && { files: input.files }),
+      agentJobId: jobId,
+    });
+
+    if (!result.ok) {
       return toToolResponse(
         {
           ok: false,
-          code: 'DELEGATE_NOT_CONFIGURED',
-          agent: input.agent,
-          message: 'Субагент ollama не настроен (бинарь не задан или недоступен)',
+          code: result.code,
+          message: result.message,
+          runs: result.runs,
         },
         true,
       );
     }
-    return toToolResponse(
-      {
-        ok: false,
-        code: 'DELEGATE_NOT_CONFIGURED',
-        agent: input.agent,
-        message: 'Локальное делегирование через ollama CLI не активировано',
-      },
-      true,
-    );
+
+    return toToolResponse({
+      ok: true,
+      tier: result.tier,
+      provider: result.provider,
+      modelId: result.modelId,
+      text: result.text,
+      ...(result.data !== undefined && { data: result.data }),
+      costUsd: result.costUsd,
+      runs: result.runs,
+    });
   }
 
   private async callElementTool(

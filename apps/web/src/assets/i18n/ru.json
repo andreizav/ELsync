@@ -257,7 +257,8 @@
         "element_runtime": "Узлы сценариев",
         "routine_build": "Сборка сценариев",
         "stt_postprocess": "Постобработка голоса",
-        "subagent_tier1": "Субагент Tier 1 (сводки, локально)"
+        "subagent_tier1": "Субагент Tier 1 (сводки, локально)",
+        "subagent_tier2": "Субагент Tier 2 (быстрая облачная)"
       }
     },
     "PRICES": {
@@ -664,6 +665,10 @@
       "CONSOLE_COMPOSER": {
         "TITLE": "Композер пульта",
         "DESC": "Один режим чата: модель — чип с меню (локальные / облачные / CLI), вложения-документы, индикатор контекста, голос и отправка"
+      },
+      "SUBAGENT_INSTRUCTIONS": {
+        "TITLE": "Инструкции CLI-оркестратору и субагенты",
+        "DESC": "Микро-плашки субагентов (Tier 1 $0 / Tier 2 / Tier 3 с эскалацией), карточка agent_instruction с гейтами, дисковым логом и публикацией в main"
       }
     },
     "WORKTREE_V3": {
@@ -974,5 +979,36 @@
     "MORE_ACTIONS": "Действия со сценарием",
     "NODE_CATALOG": "Каталог узлов",
     "CREATE_NODE_BY_PROMPT": "Создать узел по описанию…"
+  },
+  "INSTRUCTION_CARD": {
+    "TITLE": "Инструкция CLI-оркестратору",
+    "SEND_TO_ORCHESTRATOR": "Отдать CLI-оркестратору",
+    "SENDING": "Отправка…",
+    "SENT_TOAST": "Инструкция поставлена в очередь worktree",
+    "STATUS": {
+      "QUEUED": "В очереди",
+      "RUNNING": "Выполняется",
+      "DEMO_READY": "Готово к проверке",
+      "PUBLISHED": "Влито в main",
+      "FAILED": "Ошибка"
+    },
+    "SUBAGENTS_LABEL": "Субагенты",
+    "TIER": "Tier {{tier}}",
+    "FREE": "$0",
+    "ESCALATED_HINT": "Эскалировано на следующий уровень",
+    "RUN_GATES": "Проверить гейты",
+    "GATES_RUNNING": "Гейты…",
+    "PUBLISH_MAIN": "Опубликовать в main",
+    "PUBLISHING": "Публикация…",
+    "PUBLISHED_TOAST": "Изменения влиты в main",
+    "SHOW_LOG": "Лог диска",
+    "HIDE_LOG": "Скрыть лог",
+    "LOG_ROTATED": "Лог очищен по TTL (7–14 дней) или ещё не создан",
+    "LOG_TRUNCATED": "показан хвост файла ({{kb}} КБ)",
+    "OPEN_JOB": "Задача ↗",
+    "OPEN_PREVIEW": "Превью ↗",
+    "DISCARD": "Отменить",
+    "EMPTY": "Инструкций CLI-оркестратору пока нет.",
+    "NOT_FOUND": "Инструкция не найдена"
   }
 }

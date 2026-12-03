@@ -13,6 +13,7 @@ const PURPOSES: readonly ModelPurpose[] = [
   'alert_resolver',
   'stt_postprocess',
   'subagent_tier1',
+  'subagent_tier2',
 ];
 
 interface ProfileDraft {

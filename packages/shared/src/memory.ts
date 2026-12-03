@@ -15,6 +15,7 @@ export const ExperienceKindSchema = z.enum([
   'element_description',
   'setting_recipe',
   'alert_resolution',
+  'instruction_result',
 ]);
 export type ExperienceKind = z.infer<typeof ExperienceKindSchema>;
 
@@ -33,6 +34,7 @@ export const ExperiencePayloadSchema = z.strictObject({
     routineVersionId: IdSchema.optional(),
     elementKey: ElementKeySchema.optional(),
     settingKey: SettingKeySchema.optional(),
+    instructionId: IdSchema.optional(),
   }),
   title: z.string().min(1).max(300),
   /** Текст, который эмбеддится (префикс `passage: ` добавляет ai-worker). */

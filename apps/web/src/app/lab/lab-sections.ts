@@ -52,6 +52,7 @@ export const LAB_SECTIONS: readonly LabSection[] = [
   { id: 'phone-screens', ticket: 'V3-11a', source: 'inputs', states: ['populated', 'empty'] },
   { id: 'chat-streaming', ticket: 'V3-18', source: 'api', states: ['populated', 'empty'] },
   { id: 'console-composer', ticket: 'V3-11b', source: 'api', states: ['populated', 'empty'] },
+  { id: 'subagent-instructions', ticket: 'V3-19', source: 'api', states: LAB_STATES },
 ];
 
 export function labSectionKey(id: string): string {

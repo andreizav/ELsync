@@ -172,12 +172,14 @@ export const ChatCardSchema = z.discriminatedUnion('type', [
 ]);
 export type ChatCard = z.infer<typeof ChatCardSchema>;
 
-/** Плашка вызова инструмента/субагента (`chat.tool_call`, 3-уровневое делегирование). */
+/** Плашка вызова инструмента/субагента (`chat.tool_call`, 3-уровневое делегирование, V3-19). */
 export const ChatToolCallSchema = z.strictObject({
   tool: z.string().min(1).max(128),
   tier: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-  status: z.enum(['ok', 'error']),
+  status: z.enum(['ok', 'error', 'escalated']),
   durationMs: z.int().nonnegative(),
+  costUsd: z.number().nonnegative().nullable().optional(),
+  modelId: z.string().min(1).max(200).optional(),
 });
 export type ChatToolCall = z.infer<typeof ChatToolCallSchema>;
 

@@ -3,6 +3,8 @@ import { Injectable, inject } from '@angular/core';
 import type {
   MeResponse,
   AgentGatesResult,
+  AgentInstructionLogResponse,
+  AgentInstructionView,
   AgentJobView,
   AgentMessage,
   AgentPrompt,
@@ -13,11 +15,13 @@ import type {
   AnswerUserInputSecretResponse,
   AvailableModelOption,
   ChatMessage,
+  ChatScopeTypeV3,
   ChatThread,
   CliAgentCheckResult,
   CliAgentView,
   CloneWorkflowRequest,
   ConfirmStepDecision,
+  CreateAgentInstructionRequestV3,
   CreateAiProviderRequest,
   CreateChatThreadRequest,
   CreateFolderRequest,
@@ -313,7 +317,45 @@ export class ApiService {
     return firstValueFrom(this.http.get<CliAgentView[]>(`${BASE}/cli-agents`));
   }
 
-  // ── Агентские задачи (§8.2, T08a/T08b) ──────────────────────────────
+  // ── Агентские задачи (§8.2, T08a/T08b) и инструкции V3-19 ───────────
+
+  listAgentInstructions(
+    query: {
+      scopeType?: ChatScopeTypeV3;
+      scopeId?: string;
+      workflowId?: string;
+      chatSessionId?: string;
+      limit?: number;
+    } = {},
+  ): Promise<AgentInstructionView[]> {
+    let params = new HttpParams();
+    if (query.scopeType) params = params.set('scopeType', query.scopeType);
+    if (query.scopeId) params = params.set('scopeId', query.scopeId);
+    if (query.workflowId) params = params.set('workflowId', query.workflowId);
+    if (query.chatSessionId) params = params.set('chatSessionId', query.chatSessionId);
+    if (query.limit !== undefined) params = params.set('limit', String(query.limit));
+    return firstValueFrom(
+      this.http.get<AgentInstructionView[]>(`${BASE}/agent-instructions`, { params }),
+    );
+  }
+
+  getAgentInstruction(id: string): Promise<AgentInstructionView> {
+    return firstValueFrom(this.http.get<AgentInstructionView>(`${BASE}/agent-instructions/${id}`));
+  }
+
+  getAgentInstructionLog(id: string, tail?: number): Promise<AgentInstructionLogResponse> {
+    let params = new HttpParams();
+    if (tail !== undefined) params = params.set('tail', String(tail));
+    return firstValueFrom(
+      this.http.get<AgentInstructionLogResponse>(`${BASE}/agent-instructions/${id}/log`, {
+        params,
+      }),
+    );
+  }
+
+  createAgentInstruction(body: CreateAgentInstructionRequestV3): Promise<AgentInstructionView> {
+    return firstValueFrom(this.http.post<AgentInstructionView>(`${BASE}/agent-instructions`, body));
+  }
 
   createAgentJob(body: AgentPrompt): Promise<AgentJobView> {
     return firstValueFrom(this.http.post<AgentJobView>(`${BASE}/agent-jobs`, body));

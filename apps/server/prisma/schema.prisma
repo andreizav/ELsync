@@ -1259,6 +1259,9 @@ model AgentInstruction {
   sourceMessageId    String?                @map("source_message_id")
   scopeType          ChatScopeType          @map("scope_type")
   scopeId            String?                @map("scope_id")
+  /// V3-19: область изоляции (`default` | `workflow:<id>`) и сценарий узла для scope NODE.
+  namespace          String                 @default("default")
+  workflowId         String?                @map("workflow_id")
   promptText         String                 @map("prompt_text")
   /// 'claude_cli' | 'gemini_cli' | 'ollama' …
   targetOrchestrator String                 @map("target_orchestrator")
@@ -1284,6 +1287,7 @@ model AgentInstruction {
   @@index([tenantId, scopeType, scopeId])
   @@index([chatSessionId])
   @@index([agentJobId])
+  @@index([tenantId, namespace])
   @@map("agent_instructions")
 }
 

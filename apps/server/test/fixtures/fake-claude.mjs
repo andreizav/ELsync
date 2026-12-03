@@ -652,6 +652,73 @@ const SCENARIOS = {
       await client.close();
     }
   },
+
+  async delegate_doc(ctx) {
+    ctx.emit({
+      type: 'system',
+      subtype: 'init',
+      cwd: ctx.cwd,
+      session_id: ctx.sessionId,
+      model: ctx.modelId ?? 'claude-sonnet-fake',
+      tools: ['Read', 'Write', 'mcp__elsync__delegate'],
+    });
+
+    const mcpConfig = ctx.parseMcpConfig();
+    const elsyncServer = mcpConfig?.mcpServers?.elsync;
+    if (!elsyncServer) {
+      throw new Error('Отсутствует конфигурация mcpServers.elsync в .elsync/mcp.json');
+    }
+
+    const client = createStdioMcpClient(elsyncServer, ctx.cwd);
+    try {
+      await client.request('initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'fake-claude', version: '1.0.0' },
+      });
+      client.notify('notifications/initialized', {});
+
+      const delegateRes = await client.request('tools/call', {
+        name: 'delegate',
+        arguments: {
+          task: 'Суммаризируй README проекта в JSON { summary }',
+          tool: 'summarize',
+          startTier: 1,
+          files: ['README.md'],
+          outputSchema: {
+            type: 'object',
+            required: ['summary'],
+            properties: { summary: { type: 'string', minLength: 1 } },
+            additionalProperties: false,
+          },
+        },
+      });
+
+      const structured = delegateRes?.structuredContent ?? {};
+      const relPath = extractTag(ctx.prompt, 'write') ?? 'docs/v3-19-summary.md';
+      const absPath = path.resolve(ctx.cwd, relPath);
+      mkdirSync(path.dirname(absPath), { recursive: true });
+      writeFileSync(
+        absPath,
+        `# V3-19 Summary\n\nTier: ${structured.tier ?? 'unknown'}\n${JSON.stringify(structured.data ?? {})}\n`,
+        'utf8',
+      );
+
+      const resultText = `Готово: ${relPath} (tier=${structured.tier ?? 'n/a'})`;
+      ctx.emit({
+        type: 'assistant',
+        session_id: ctx.sessionId,
+        message: {
+          id: `msg_${randomUUID().slice(0, 8)}`,
+          role: 'assistant',
+          content: [{ type: 'text', text: resultText }],
+        },
+      });
+      ctx.emitResult({ resultText });
+    } finally {
+      await client.close();
+    }
+  },
 };
 
 async function main() {

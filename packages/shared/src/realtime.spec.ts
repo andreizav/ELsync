@@ -31,6 +31,8 @@ describe('RealtimeEvents', () => {
         'budget.warning',
         'budget.exceeded',
         'ingestion.stats',
+        'agent.instruction.updated',
+        'subagent.run',
         'alert.created',
         'alert.updated',
         'agent.job.status',

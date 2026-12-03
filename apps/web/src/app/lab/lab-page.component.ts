@@ -52,6 +52,7 @@ import { QueueModeBadgeComponent } from '../layout/top-bar/queue-mode-badge.comp
 import { NodeCardComponent } from '../shared/node-card/node-card.component';
 import { ApiProbeComponent } from './api-probe.component';
 import { LabInteractiveCardsComponent } from './lab-interactive-cards.component';
+import { LabSubagentInstructionsComponent } from './lab-subagent-instructions.component';
 import { MOCK_WEBHOOK_INFO, NODE_CARDS, TRIGGER_V3_CARDS } from '../testing/node-v3-fixtures';
 import { ExecutionDataViewerComponent } from '../shared/execution-data-viewer/execution-data-viewer.component';
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
@@ -138,6 +139,7 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     WorkflowChatCardComponent,
     WorkflowGraphDrawerComponent,
     LabInteractiveCardsComponent,
+    LabSubagentInstructionsComponent,
     LocalProvidersBannerComponent,
     SimilarExperienceComponent,
     UserInputCardComponent,
@@ -656,6 +658,9 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                     <div class="max-w-md">
                       <els-user-input-card [request]="userInput" />
                     </div>
+                  }
+                  @case ('subagent-instructions') {
+                    <els-lab-subagent-instructions />
                   }
                 }
               </div>

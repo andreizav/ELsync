@@ -45,6 +45,8 @@ export interface LlmCompleteRequest {
    * `sessionId` — тред чата. Без бюджетов в БД проверка не выполняется.
    */
   budget?: { jobId?: string; sessionId?: string };
+  /** V3-19: атрибуция в `token_usage` — уровень делегирования, задача worktree, инструкция. */
+  attribution?: { tier?: 1 | 2 | 3; agentJobId?: string; agentInstructionId?: string };
 }
 
 export interface LlmCompleteResult {

@@ -86,6 +86,11 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
+          "options": {
+            "prebundle": {
+              "exclude": ["@elsync/shared", "zod"]
+            }
+          },
           "configurations": {
             "production": {
               "buildTarget": "web:build:production"

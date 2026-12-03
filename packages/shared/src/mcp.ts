@@ -154,12 +154,28 @@ export const ReportProgressInputSchema = z.strictObject({
 });
 export type ReportProgressInput = z.infer<typeof ReportProgressInputSchema>;
 
+/** @deprecated V2: субагенты-CLI; с V3-19 делегирование идёт по уровням (`SubagentRouterService`). */
 export const DelegateAgentKindSchema = z.enum(['gemini_cli', 'ollama']);
 export type DelegateAgentKind = z.infer<typeof DelegateAgentKindSchema>;
 
+/**
+ * MCP `delegate` (V3-19): read-only подзадача субагенту по уровням Tier 1 → 2 → 3 с автоэскалацией.
+ * Ответ — текст или JSON по `outputSchema` (невалидный ответ = эскалация).
+ */
 export const DelegateInputSchema = z.strictObject({
-  agent: DelegateAgentKindSchema,
   task: z.string().trim().min(1).max(20_000),
+  /** Подпись плашки: `summarize`, `ocr`, `rag_search`, `quickjs_eval` … */
+  tool: z
+    .string()
+    .trim()
+    .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+    .default('delegate'),
+  /** С какого уровня начать (по умолчанию — Tier 1, $0). */
+  startTier: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+  /** JSON Schema ответа (Structured Outputs). */
+  outputSchema: z.record(z.string(), z.unknown()).optional(),
+  /** @deprecated V2-поле: игнорируется (уровень выбирает роутер). */
+  agent: DelegateAgentKindSchema.optional(),
   files: z.array(z.string().min(1).max(500)).max(50).optional(),
 });
 export type DelegateInput = z.infer<typeof DelegateInputSchema>;

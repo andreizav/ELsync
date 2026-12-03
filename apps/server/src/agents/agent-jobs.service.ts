@@ -43,6 +43,7 @@ export class AgentJobsService {
     tenantId: string,
     body: CreateAgentJobRequest,
     actor: AuditActor,
+    options?: { deferEnqueue?: boolean },
   ): Promise<AgentJobView> {
     if (body.folderId) {
       const folder = await this.prisma.folder.findFirst({
@@ -179,27 +180,8 @@ export class AgentJobsService {
       { jobId: createdJob.id, ...(workflowId && { workflowId }) },
     );
 
-    try {
-      await this.queue.enqueue({
-        jobId: createdJob.id,
-        tenantId,
-        mode: 'initial',
-        promptText: body.text,
-        ...(nodeKey !== null && { nodeId: nodeKey }),
-      });
-    } catch (error) {
-      await this.prisma.agentJob.update({
-        where: { id: createdJob.id },
-        data: {
-          status: 'FAILED',
-          finishedAt: new Date(),
-          error: {
-            code: error instanceof ElsyncError ? error.code : 'QUEUE_ENQUEUE_FAILED',
-            message: error instanceof Error ? error.message : String(error),
-          } as Prisma.InputJsonValue,
-        },
-      });
-      throw error;
+    if (!options?.deferEnqueue) {
+      await this.enqueuePreparedJob(tenantId, createdJob.id, body.text, nodeKey);
     }
 
     return {
@@ -218,6 +200,37 @@ export class AgentJobsService {
       startedAt: updatedJob.jobRow.startedAt?.toISOString() ?? null,
       finishedAt: updatedJob.jobRow.finishedAt?.toISOString() ?? null,
     };
+  }
+
+  /** Ставит уже подготовленную задачу в BullMQ; при сбое очереди помечает задачу `FAILED`. */
+  async enqueuePreparedJob(
+    tenantId: string,
+    jobId: string,
+    promptText: string,
+    nodeKey: string | null,
+  ): Promise<void> {
+    try {
+      await this.queue.enqueue({
+        jobId,
+        tenantId,
+        mode: 'initial',
+        promptText,
+        ...(nodeKey !== null && { nodeId: nodeKey }),
+      });
+    } catch (error) {
+      await this.prisma.agentJob.update({
+        where: { id: jobId },
+        data: {
+          status: 'FAILED',
+          finishedAt: new Date(),
+          error: {
+            code: error instanceof ElsyncError ? error.code : 'QUEUE_ENQUEUE_FAILED',
+            message: error instanceof Error ? error.message : String(error),
+          } as Prisma.InputJsonValue,
+        },
+      });
+      throw error;
+    }
   }
 
   async postMessage(

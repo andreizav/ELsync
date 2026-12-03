@@ -257,7 +257,8 @@
         "element_runtime": "Node runtime",
         "routine_build": "Workflow build",
         "stt_postprocess": "STT post-processing",
-        "subagent_tier1": "Tier 1 sub-agent (summaries, local)"
+        "subagent_tier1": "Tier 1 sub-agent (summaries, local)",
+        "subagent_tier2": "Tier 2 sub-agent (fast cloud)"
       }
     },
     "PRICES": {
@@ -664,6 +665,10 @@
       "CONSOLE_COMPOSER": {
         "TITLE": "Console composer",
         "DESC": "Single chat mode: model chip with menu (local / cloud / CLI), document attachments, context indicator, voice and send"
+      },
+      "SUBAGENT_INSTRUCTIONS": {
+        "TITLE": "CLI orchestrator instructions & sub-agents",
+        "DESC": "Sub-agent micro-chips (Tier 1 $0 / Tier 2 / Tier 3 with escalation), agent_instruction card with gates, disk log and publish to main"
       }
     },
     "WORKTREE_V3": {
@@ -974,5 +979,36 @@
     "MORE_ACTIONS": "Workflow actions",
     "NODE_CATALOG": "Node catalog",
     "CREATE_NODE_BY_PROMPT": "Create node from a prompt…"
+  },
+  "INSTRUCTION_CARD": {
+    "TITLE": "CLI orchestrator instruction",
+    "SEND_TO_ORCHESTRATOR": "Hand off to CLI orchestrator",
+    "SENDING": "Sending…",
+    "SENT_TOAST": "Instruction queued in git worktree",
+    "STATUS": {
+      "QUEUED": "Queued",
+      "RUNNING": "Running",
+      "DEMO_READY": "Ready for review",
+      "PUBLISHED": "Merged into main",
+      "FAILED": "Failed"
+    },
+    "SUBAGENTS_LABEL": "Sub-agents",
+    "TIER": "Tier {{tier}}",
+    "FREE": "$0",
+    "ESCALATED_HINT": "Escalated to the next tier",
+    "RUN_GATES": "Run gates",
+    "GATES_RUNNING": "Gates…",
+    "PUBLISH_MAIN": "Publish to main",
+    "PUBLISHING": "Publishing…",
+    "PUBLISHED_TOAST": "Changes merged into main",
+    "SHOW_LOG": "Disk log",
+    "HIDE_LOG": "Hide log",
+    "LOG_ROTATED": "Log rotated by TTL (7–14 days) or not created yet",
+    "LOG_TRUNCATED": "showing tail ({{kb}} KB)",
+    "OPEN_JOB": "Job ↗",
+    "OPEN_PREVIEW": "Preview ↗",
+    "DISCARD": "Discard",
+    "EMPTY": "No CLI orchestrator instructions yet.",
+    "NOT_FOUND": "Instruction not found"
   }
 }

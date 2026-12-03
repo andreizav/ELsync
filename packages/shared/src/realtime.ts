@@ -19,6 +19,7 @@ import {
   WorkflowRunProgressSchema,
 } from './run.js';
 import { ChatMessageSchema, ChatToolCallSchema } from './chat.js';
+import { AgentInstructionViewSchema, SubagentRunSchema } from './instructions.js';
 import { WorkflowGraphSchema } from './workflow.js';
 import { ProviderTypeSchema } from './settings.js';
 
@@ -95,6 +96,10 @@ export const RealtimeEventSchemasV3 = {
     ratio: z.number().nonnegative(),
     action: z.enum(['warn', 'pause', 'local_model']),
   }),
+  /** V3-19: статус инструкции CLI-оркестратору (карточка `agent_instruction`). */
+  'agent.instruction.updated': AgentInstructionViewSchema,
+  /** V3-19: итог уровня делегирования (плашка субагента); только RAM. */
+  'subagent.run': SubagentRunSchema,
   /** Троттлинг 2 с. */
   'ingestion.stats': z.strictObject({
     accepted: z.int().nonnegative(),
@@ -126,6 +131,8 @@ export const REALTIME_V3_EVENT_ROOMS = {
   'budget.warning': ['tenant'],
   'budget.exceeded': ['tenant'],
   'ingestion.stats': ['tenant'],
+  'agent.instruction.updated': ['tenant'],
+  'subagent.run': ['tenant', 'job'],
 } as const satisfies Record<RealtimeEventTypeV3, readonly RealtimeRoomKindV3[]>;
 
 /** Схемы `data` событий server → client (§9). Ключ — `type` конверта. */
