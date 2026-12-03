@@ -3,6 +3,7 @@ import { CliAgentKindSchema, InputModeSchema, WorktreeDiffSchema } from './agent
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
 import { ExecutionModeSchema } from './routine.js';
+import { WorkflowGraphSchema } from './workflow.js';
 
 /**
  * Чат проекта (§3.7). `CHAT_ONLY` — строго read-only: обсуждение, контекст проекта, черновики
@@ -14,8 +15,12 @@ export type ChatMode = z.infer<typeof ChatModeSchema>;
 
 export const ChatRoleSchema = z.enum(['user', 'assistant', 'system']);
 
-/** V2 (U02): контекст треда — весь проект, рутина (`scopeId` = routineId) или элемент (elementKey). */
+/**
+ * V2 (U02): контекст треда — весь проект, рутина (`scopeId` = routineId) или элемент (elementKey).
+ * @deprecated V2 — используйте `ChatScopeTypeV3Schema` (V3, снимается в V3-28).
+ */
 export const ChatScopeTypeSchema = z.enum(['PROJECT', 'ROUTINE', 'ELEMENT']);
+/** @deprecated V2 — используйте `ChatScopeTypeV3` (V3, снимается в V3-28). */
 export type ChatScopeType = z.infer<typeof ChatScopeTypeSchema>;
 
 /** V2 (U02/U05): DB-First outbox ответа ассистента — INSERT `QUEUED` + один финальный UPDATE. */
@@ -96,6 +101,55 @@ function refineModeTarget(
   }
 }
 
+// ── V3 (spec §3.7, §16.3): scope пульта, карточки ленты, плашки субагентов ──
+
+/**
+ * Контекст треда V3. Временное имя: `ChatScopeType` пока V2-форма (`ROUTINE`/`ELEMENT`) —
+ * её пишет сервер и enum БД (переименование значений — миграция 🔒 V3-05).
+ */
+export const ChatScopeTypeV3Schema = z.enum(['PROJECT', 'WORKFLOW', 'NODE']);
+export type ChatScopeTypeV3 = z.infer<typeof ChatScopeTypeV3Schema>;
+
+const SCOPE_V2_TO_V3: Record<ChatScopeType, ChatScopeTypeV3> = {
+  PROJECT: 'PROJECT',
+  ROUTINE: 'WORKFLOW',
+  ELEMENT: 'NODE',
+};
+
+export function chatScopeTypeToV3(scope: ChatScopeType): ChatScopeTypeV3 {
+  return SCOPE_V2_TO_V3[scope];
+}
+
+/** Карточка ленты пульта (§16.3): ссылки на сущности, данные подгружает UI. */
+export const ChatCardSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('workflow'), workflowId: IdSchema }),
+  z.strictObject({ type: z.literal('run'), workflowRunId: IdSchema }),
+  z.strictObject({ type: z.literal('alert'), alertId: IdSchema }),
+  z.strictObject({ type: z.literal('input_request'), requestId: IdSchema }),
+  z.strictObject({ type: z.literal('agent_instruction'), instructionId: IdSchema }),
+  z.strictObject({
+    type: z.literal('memory_hits'),
+    hits: z.array(
+      z.strictObject({
+        pointId: z.string().min(1),
+        title: z.string().min(1).max(300),
+        /** Обратные ссылки Tier 3 → Tier 2 (сырые записи архива). */
+        rawEntryIds: z.array(IdSchema).min(1),
+      }),
+    ),
+  }),
+]);
+export type ChatCard = z.infer<typeof ChatCardSchema>;
+
+/** Плашка вызова инструмента/субагента (`chat.tool_call`, 3-уровневое делегирование). */
+export const ChatToolCallSchema = z.strictObject({
+  tool: z.string().min(1).max(128),
+  tier: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  status: z.enum(['ok', 'error']),
+  durationMs: z.int().nonnegative(),
+});
+export type ChatToolCall = z.infer<typeof ChatToolCallSchema>;
+
 const ChatTitleSchema = z.string().trim().min(1).max(200);
 
 export const ChatThreadSchema = z
@@ -115,6 +169,8 @@ export const ChatThreadSchema = z
     scopeId: z.string().min(1).max(200).optional(),
     /** V2 (U05): сжатая память для Sliding Window. */
     rollingSummary: z.string().optional(),
+    /** V3: область изоляции треда (`default` | `workflow:<id>`). */
+    namespace: z.string().min(1).max(200).optional(),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
   })
@@ -140,11 +196,23 @@ export const ChatMessageSchema = z
     modelUsed: z.string().min(1).max(200).optional(),
     inputTokens: z.int().nonnegative().optional(),
     outputTokens: z.int().nonnegative().optional(),
+    /** V3: карточки ленты пульта. */
+    cards: z.array(ChatCardSchema).optional(),
+    /** V3: плашки субагентов/инструментов этого ответа. */
+    toolCalls: z.array(ChatToolCallSchema).optional(),
+    /** V3: черновик графа сценария, собранный пультом (Read-Only — применяется через agent_instructions). */
+    draftWorkflow: WorkflowGraphSchema.optional(),
     createdAt: IsoDateTimeSchema,
   })
   .superRefine((message, ctx) => {
     if (message.role === 'assistant') return;
-    for (const field of ['draftPrompt', 'fileDiff', 'tokenUsageId'] as const) {
+    for (const field of [
+      'draftPrompt',
+      'fileDiff',
+      'tokenUsageId',
+      'toolCalls',
+      'draftWorkflow',
+    ] as const) {
       if (message[field] !== undefined) {
         ctx.addIssue({
           code: 'custom',

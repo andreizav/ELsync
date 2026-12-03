@@ -563,6 +563,10 @@
       "EXECUTION_DATA_VIEWER": {
         "TITLE": "ExecutionData viewer",
         "DESC": "Батч items V3: json, binary, pairedItem, lineage"
+      },
+      "NODE_CARDS_V3": {
+        "TITLE": "Карточки узлов V3",
+        "DESC": "TRIGGER, ACTION (MCP/API), DESTINATION с квитанцией, порты If/Merge"
       }
     }
   },
@@ -593,6 +597,24 @@
       "B": "Б",
       "KB": "КБ",
       "MB": "МБ"
+    }
+  },
+  "NODE_V3": {
+    "KIND": {
+      "TRIGGER": "Триггер",
+      "ACTION": "Действие",
+      "DESTINATION": "Доставка"
+    },
+    "INPUTS": "Входы",
+    "OUTPUTS": "Выходы",
+    "CLOSED": "не опубликовано",
+    "MCP_TOOL": "MCP-инструмент",
+    "ACTIVATION": "Активация",
+    "EMPTY": "Каталог узлов пуст",
+    "RECEIPT": {
+      "TITLE": "Квитанция доставки",
+      "VERIFIED": "✓ проверено",
+      "NOT_VERIFIED": "✗ не проверено"
     }
   }
 }

@@ -9,12 +9,19 @@ import {
 } from './agent.js';
 import { AlertSchema } from './alert.js';
 import { ErrorBodySchema, HealthComponentsSchema } from './api.js';
-import { ChatMessageSchema } from './chat.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { REALTIME_NAMESPACE, REALTIME_PATH } from './constants.js';
 import { LifecycleStatusSchema } from './element.js';
 import { RoutineGraphSchema } from './routine.js';
-import { RunProgressSchema, RunStatusSchema, RunTargetSchema, StepStatusSchema } from './run.js';
+import {
+  RunProgressSchema,
+  RunStatusSchema,
+  RunTargetSchema,
+  StepStatusSchema,
+  WorkflowRunProgressSchema,
+} from './run.js';
+import { ChatMessageSchema, ChatToolCallSchema } from './chat.js';
+import { WorkflowGraphSchema } from './workflow.js';
 import { ProviderTypeSchema } from './settings.js';
 
 /** Socket.IO: namespace и путь (§9). */
@@ -179,3 +186,120 @@ export const RealtimeClientEventSchemas = {
 export type RealtimeClientEvents = {
   [K in keyof typeof RealtimeClientEventSchemas]: z.infer<(typeof RealtimeClientEventSchemas)[K]>;
 };
+
+// ── V3 (spec §11): события `workflow.*`, стриминг пульта, бюджеты, ingestion ──
+// Отдельная карта: сервер начинает их публиковать в V3-06 (дубль старых до V3-07),
+// затем карты сливаются, а V2-события (`routine.*`, `run.*`) удаляются.
+
+const workflowRunLifecycleSchema = z.strictObject({
+  workflowRunId: IdSchema,
+  workflowId: IdSchema,
+  status: RunStatusSchema,
+  target: RunTargetSchema,
+});
+
+export const RealtimeEventSchemasV3 = {
+  'tree.changed': z.strictObject({
+    folderId: IdSchema.optional(),
+    workflowId: IdSchema.optional(),
+  }),
+  'workflow.updated': z.strictObject({
+    workflowId: IdSchema,
+    status: LifecycleStatusSchema,
+    enabled: z.boolean(),
+  }),
+  'workflow.graph.updated': z.strictObject({
+    workflowId: IdSchema,
+    versionId: IdSchema,
+    graph: WorkflowGraphSchema,
+  }),
+  'workflow.run.queued': workflowRunLifecycleSchema,
+  'workflow.run.started': workflowRunLifecycleSchema,
+  'workflow.run.finished': workflowRunLifecycleSchema,
+  'workflow.run.progress': WorkflowRunProgressSchema,
+  'workflow.run.step.updated': z.strictObject({
+    workflowRunId: IdSchema,
+    stepId: IdSchema,
+    nodeId: IdSchema,
+    rootItemId: IdSchema,
+    status: StepStatusSchema,
+    attempt: z.int().nonnegative(),
+    error: ErrorBodySchema.optional(),
+  }),
+  'workflow.run.step.awaiting_confirm': z.strictObject({
+    workflowRunId: IdSchema,
+    stepId: IdSchema,
+    nodeId: IdSchema,
+    rootItemId: IdSchema,
+  }),
+  /** Только RAM (Socket.IO), в БД не пишется. */
+  'chat.stream.delta': z.strictObject({
+    messageId: IdSchema,
+    seq: z.int().nonnegative(),
+    delta: z.string(),
+  }),
+  'chat.tool_call': ChatToolCallSchema.extend({ messageId: IdSchema }),
+  'budget.warning': z.strictObject({
+    scope: z.string().min(1),
+    scopeId: z.string().min(1).optional(),
+    ratio: z.number().nonnegative(),
+    action: z.enum(['warn', 'pause', 'local_model']),
+  }),
+  'budget.exceeded': z.strictObject({
+    scope: z.string().min(1),
+    scopeId: z.string().min(1).optional(),
+    ratio: z.number().nonnegative(),
+    action: z.enum(['warn', 'pause', 'local_model']),
+  }),
+  /** Троттлинг 2 с. */
+  'ingestion.stats': z.strictObject({
+    accepted: z.int().nonnegative(),
+    dropped: z.record(z.string(), z.int().nonnegative()),
+    duplicate: z.int().nonnegative(),
+  }),
+} as const;
+
+export type RealtimeEventTypeV3 = keyof typeof RealtimeEventSchemasV3;
+export type RealtimeEventsV3 = {
+  [K in RealtimeEventTypeV3]: z.infer<(typeof RealtimeEventSchemasV3)[K]>;
+};
+
+/** Комнаты V3: `tenant:<id>`, `workflow:<id>`, `run:<id>`, `job:<id>`, `chat:<threadId>`. */
+export type RealtimeRoomKindV3 = 'tenant' | 'workflow' | 'run' | 'job' | 'chat';
+
+export const REALTIME_V3_EVENT_ROOMS = {
+  'tree.changed': ['tenant'],
+  'workflow.updated': ['workflow'],
+  'workflow.graph.updated': ['workflow'],
+  'workflow.run.queued': ['workflow', 'run'],
+  'workflow.run.started': ['workflow', 'run'],
+  'workflow.run.finished': ['workflow', 'run'],
+  'workflow.run.progress': ['workflow', 'run'],
+  'workflow.run.step.updated': ['run'],
+  'workflow.run.step.awaiting_confirm': ['run'],
+  'chat.stream.delta': ['chat'],
+  'chat.tool_call': ['chat'],
+  'budget.warning': ['tenant'],
+  'budget.exceeded': ['tenant'],
+  'ingestion.stats': ['tenant'],
+} as const satisfies Record<RealtimeEventTypeV3, readonly RealtimeRoomKindV3[]>;
+
+/** Разбор конверта V3-события (тип — из `RealtimeEventSchemasV3`). */
+export function parseRealtimeEnvelopeV3(input: unknown): {
+  type: RealtimeEventTypeV3;
+  ts: string;
+  tenantId: string;
+  data: RealtimeEventsV3[RealtimeEventTypeV3];
+} {
+  const base = z
+    .strictObject({
+      type: z.enum(
+        Object.keys(RealtimeEventSchemasV3) as [RealtimeEventTypeV3, ...RealtimeEventTypeV3[]],
+      ),
+      ts: IsoDateTimeSchema,
+      tenantId: TenantIdSchema,
+      data: z.unknown(),
+    })
+    .parse(input);
+  return { ...base, data: RealtimeEventSchemasV3[base.type].parse(base.data) };
+}

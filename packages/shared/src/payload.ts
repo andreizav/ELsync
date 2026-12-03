@@ -30,7 +30,10 @@ export const FILE_PAYLOAD_KINDS = [
 
 export const Sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/, 'SHA-256 в нижнем hex');
 
-/** Ссылка на артефакт в `ELSYNC_ARTIFACTS_DIR` (§3.1, инвариант 3). */
+/**
+ * Ссылка на артефакт в `ELSYNC_ARTIFACTS_DIR` (§3.1, инвариант 3).
+ * @deprecated V2 — используйте `IBinaryFileRefSchema` (V3, снимается в V3-28).
+ */
 export const FileRefSchema = z.strictObject({
   /** `file:///var/elsync/artifacts/<runId>/<payloadId>/<name>` */
   uri: z
@@ -54,6 +57,7 @@ export const FileRefSchema = z.strictObject({
     })
     .optional(),
 });
+/** @deprecated V2 — используйте `IBinaryFileRef` (V3, снимается в V3-28). */
 export type FileRef = z.infer<typeof FileRefSchema>;
 
 export const LinkDataSchema = z.strictObject({
@@ -75,7 +79,10 @@ export const ProducedBySchema = z.strictObject({
   elementVersion: SemverSchema,
 });
 
-/** Единый конверт между узлами (§3.1, инвариант 3). */
+/**
+ * Единый конверт между узлами (§3.1, инвариант 3).
+ * @deprecated V2 — используйте `INodeExecutionDataSchema` (V3, снимается в V3-28).
+ */
 export const PipelineDataPayloadSchema = z
   .strictObject({
     /** uuid v7 */
@@ -128,6 +135,7 @@ export const PipelineDataPayloadSchema = z
       issue('для kind=link поле data — { url, title? }', ['data']);
     }
   });
+/** @deprecated V2 — используйте `INodeExecutionData` (V3, снимается в V3-28). */
 export type PipelineDataPayload = z.infer<typeof PipelineDataPayloadSchema>;
 
 export const NodeInputSchema = z.strictObject({

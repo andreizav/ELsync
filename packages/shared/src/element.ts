@@ -15,7 +15,9 @@ import {
 } from './payload.js';
 import { SettingKeySchema } from './settings.js';
 
+/** @deprecated V2 — используйте `NodeKindSchema` (V3, снимается в V3-28). */
 export const ElementKindSchema = z.enum(['SOURCE', 'MANIPULATOR', 'RECEIVER']);
+/** @deprecated V2 — используйте `NodeKind` (V3, снимается в V3-28). */
 export type ElementKind = z.infer<typeof ElementKindSchema>;
 
 export const LifecycleStatusSchema = z.enum(['DRAFT', 'DEMO', 'PUBLISHED', 'ARCHIVED']);
@@ -28,6 +30,7 @@ export type ExecutionModel = z.infer<typeof ExecutionModelSchema>;
  * Где доступен элемент вне графа (§3.2.1, §1.11): `api` — `POST /elements/:key/invoke`,
  * `mcp` — инструмент `element__<key>` общего шлюза и `elsync-mcp --element <key>`.
  * По V2 внешняя публикация строго opt-in (по умолчанию `{ api: false, mcp: false, scopes: [] }`).
+ * @deprecated V2 — используйте `NodeExposureSchema` (V3, снимается в V3-28).
  */
 export const ElementExposureSchema = z.strictObject({
   api: z.boolean(),
@@ -35,6 +38,7 @@ export const ElementExposureSchema = z.strictObject({
   mcpToolName: z.string().optional(),
   scopes: z.array(z.string()).default([]),
 });
+/** @deprecated V2 — используйте `NodeExposure` (V3, снимается в V3-28). */
 export type ElementExposure = z.infer<typeof ElementExposureSchema>;
 
 const EXPOSURE_OFF: ElementExposure = { api: false, mcp: false, scopes: [] };
@@ -44,6 +48,7 @@ const MANIPULATOR_EXPOSURE_DEFAULT: ElementExposure = { api: false, mcp: false, 
  * Манифест элемента каталога (§3.2). Рантайм-интерфейсы обработчиков (`ElementContext`,
  * `SourceHandler` …) зависят от Node (Buffer, потоки, AbortSignal) и живут в
  * `apps/server/src/elements/element-handler.ts` — этот пакет общий с браузером.
+ * @deprecated V2 — используйте `NodeManifestSchema` (V3, снимается в V3-28).
  */
 export const ElementManifestSchema = z
   .strictObject({
@@ -112,6 +117,7 @@ export const ElementManifestSchema = z
       }
     }
   });
+/** @deprecated V2 — используйте `NodeManifest` (V3, снимается в V3-28). */
 export type ElementManifest = z.infer<typeof ElementManifestSchema>;
 export type ElementManifestInput = z.input<typeof ElementManifestSchema>;
 
@@ -197,12 +203,16 @@ export type ManipulatorJobStatus = z.infer<typeof ManipulatorJobStatusSchema>;
 export const ElementCatalogOriginSchema = z.enum(['BUILTIN', 'GENERATED']);
 export type ElementCatalogOrigin = z.infer<typeof ElementCatalogOriginSchema>;
 
-/** Элемент каталога в ответе `GET /elements` и `GET /elements/:key/versions/:version`. */
+/**
+ * Элемент каталога в ответе `GET /elements` и `GET /elements/:key/versions/:version`.
+ * @deprecated V2 — используйте `NodeCatalogItemSchema` (V3, снимается в V3-28).
+ */
 export const ElementCatalogItemSchema = z.strictObject({
   manifest: ElementManifestSchema,
   status: LifecycleStatusSchema,
   origin: ElementCatalogOriginSchema,
 });
+/** @deprecated V2 — используйте `NodeCatalogItem` (V3, снимается в V3-28). */
 export type ElementCatalogItem = z.infer<typeof ElementCatalogItemSchema>;
 
 export const ElementsQuerySchema = z.strictObject({

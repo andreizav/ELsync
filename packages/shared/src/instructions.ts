@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ChatScopeTypeSchema } from './chat.js';
+import { ChatScopeTypeSchema, ChatScopeTypeV3Schema } from './chat.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 
 // ── Инструкции агенту (`agent_instructions`, V2 U02 → U06) ─────────────
@@ -133,3 +133,22 @@ export type UpsertTokenBudgetRequest = z.infer<typeof UpsertTokenBudgetRequestSc
 /** Уровень делегирования в `TokenUsage.tier` (U06): 1 — локальная, 2 — быстрая облачная, 3 — флагман/CLI. */
 export const DelegationTierSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 export type DelegationTier = z.infer<typeof DelegationTierSchema>;
+
+// ── V3: инструкция с контекстом пульта V3 (`PROJECT | WORKFLOW | NODE`) ──
+
+/** `POST /agent-instructions` V3 (V3-19): scope пульта и namespace. */
+export const CreateAgentInstructionRequestV3Schema = z
+  .strictObject({
+    scopeType: ChatScopeTypeV3Schema,
+    scopeId: z.string().min(1).max(200).optional(),
+    namespace: z.string().min(1).max(200).default('default'),
+    promptText: InstructionTextSchema,
+    targetOrchestrator: z.string().min(1).max(100),
+    chatSessionId: IdSchema.optional(),
+    sourceMessageId: IdSchema.optional(),
+  })
+  .refine((r) => r.scopeType === 'PROJECT' || r.scopeId !== undefined, {
+    message: 'scopeId обязателен для WORKFLOW и NODE',
+    path: ['scopeId'],
+  });
+export type CreateAgentInstructionRequestV3 = z.infer<typeof CreateAgentInstructionRequestV3Schema>;

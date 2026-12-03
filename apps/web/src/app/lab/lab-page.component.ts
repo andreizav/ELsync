@@ -22,6 +22,8 @@ import { RoutineCanvasComponent } from '../features/workspace/routine-canvas.com
 import { RunStepLogComponent } from '../features/workspace/run-step-log.component';
 import { RoutineTreeComponent } from '../layout/routine-tree/routine-tree.component';
 import { TopBarComponent } from '../layout/top-bar/top-bar.component';
+import { NodeCardComponent } from '../shared/node-card/node-card.component';
+import { NODE_CARDS } from '../testing/node-v3-fixtures';
 import { ExecutionDataViewerComponent } from '../shared/execution-data-viewer/execution-data-viewer.component';
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
 import { EXECUTION_ITEMS } from '../testing/execution-data-fixtures';
@@ -98,6 +100,7 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
     SimilarExperienceComponent,
     UserInputCardComponent,
     ExecutionDataViewerComponent,
+    NodeCardComponent,
   ],
   /** Карточки агентской задачи (запрос ввода) работают через сессию задачи. */
   providers: [AgentJobSession],
@@ -303,6 +306,21 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
                   @case ('execution-data-viewer') {
                     <els-execution-data-viewer [items]="filled(s) ? executionItems : []" />
                   }
+                  @case ('node-cards-v3') {
+                    <div class="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-3">
+                      @for (card of filled(s) ? nodeCards : []; track card.item.manifest.key) {
+                        <els-node-card
+                          [item]="card.item"
+                          [activation]="card.activation ?? null"
+                          [receipt]="card.receipt ?? null"
+                        />
+                      } @empty {
+                        <p class="text-xs text-[var(--el-text-muted)]">
+                          {{ 'NODE_V3.EMPTY' | translate }}
+                        </p>
+                      }
+                    </div>
+                  }
                   @case ('user-input-card') {
                     <div class="max-w-md">
                       <els-user-input-card [request]="userInput" />
@@ -362,6 +380,7 @@ export class LabPageComponent implements OnDestroy {
   readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
   readonly userInput = MOCK_USER_INPUT;
   readonly executionItems = EXECUTION_ITEMS;
+  readonly nodeCards = NODE_CARDS;
   readonly buttonClass =
     'rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 hover:border-[var(--el-accent)]';
 

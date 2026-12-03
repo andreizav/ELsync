@@ -20,7 +20,10 @@ export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 /** Namespace — область изоляции внутри tenant (дедуп, Qdrant). По умолчанию `routine:<routineId>`. */
 export const NamespaceSchema = z.string().min(1).max(200);
 
-/** Namespace рутины по умолчанию (§1, §3.1). */
+/**
+ * Namespace рутины по умолчанию (§1, §3.1).
+ * @deprecated V2 — используйте `workflowNamespace` (V3, снимается в V3-28).
+ */
 export function routineNamespace(routineId: string): string {
   return `routine:${routineId}`;
 }

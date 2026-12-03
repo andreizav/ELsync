@@ -563,6 +563,10 @@
       "EXECUTION_DATA_VIEWER": {
         "TITLE": "ExecutionData viewer",
         "DESC": "V3 item batch: json, binary, pairedItem, lineage"
+      },
+      "NODE_CARDS_V3": {
+        "TITLE": "V3 node cards",
+        "DESC": "TRIGGER, ACTION (MCP/API), DESTINATION with receipt, If/Merge ports"
       }
     }
   },
@@ -593,6 +597,24 @@
       "B": "B",
       "KB": "KB",
       "MB": "MB"
+    }
+  },
+  "NODE_V3": {
+    "KIND": {
+      "TRIGGER": "Trigger",
+      "ACTION": "Action",
+      "DESTINATION": "Destination"
+    },
+    "INPUTS": "Inputs",
+    "OUTPUTS": "Outputs",
+    "CLOSED": "not exposed",
+    "MCP_TOOL": "MCP tool",
+    "ACTIVATION": "Activation",
+    "EMPTY": "Node catalog is empty",
+    "RECEIPT": {
+      "TITLE": "Delivery receipt",
+      "VERIFIED": "✓ verified",
+      "NOT_VERIFIED": "✗ not verified"
     }
   }
 }
