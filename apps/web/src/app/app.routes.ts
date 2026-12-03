@@ -3,9 +3,13 @@ import { DEV_ROUTES } from './dev/dev-tools';
 
 export const routes: Routes = [
   {
+    // V3-09: главный экран — Chat-First пульт; холст сценария вторичен и ленив (§16.1).
     path: '',
     pathMatch: 'full',
-    redirectTo: 'workflows',
+    loadComponent: () =>
+      import('./features/command-chat/command-chat-page.component').then(
+        (m) => m.CommandChatPageComponent,
+      ),
   },
   {
     path: 'workflows',
@@ -47,8 +51,13 @@ export const routes: Routes = [
   },
   {
     path: 'chat',
+    pathMatch: 'full',
+    redirectTo: '',
+  },
+  {
+    path: 'archive',
     loadComponent: () =>
-      import('./features/chat/chat-page.component').then((m) => m.ChatPageComponent),
+      import('./features/archive/archive-page.component').then((m) => m.ArchivePageComponent),
   },
   {
     path: 'settings',
@@ -58,6 +67,6 @@ export const routes: Routes = [
   ...DEV_ROUTES,
   {
     path: '**',
-    redirectTo: 'workflows',
+    redirectTo: '',
   },
 ];

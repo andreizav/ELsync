@@ -9,10 +9,12 @@ import { Injectable, signal } from '@angular/core';
 import type {
   Alert,
   ChatMessage,
+  ChatThread,
   ErrorResponse,
   RealtimeEventType,
   RealtimeEvents,
   RunView,
+  UserInputRequest,
   WorkflowRunProgress,
 } from '@elsync/shared';
 import { workflowRunFromRunView } from '@elsync/shared';
@@ -48,6 +50,7 @@ import {
   MOCK_SETTING_VALUES,
   MOCK_SNAPSHOT,
   MOCK_USAGE,
+  MOCK_USER_INPUT,
 } from '../../testing/mock-fixtures';
 
 /** Сценарий ответов mock-API (переключатель состояний `/lab`). */
@@ -155,6 +158,8 @@ export class MockBackend {
   private readonly runs: RunView[] = [...MOCK_RUNS];
   private readonly alerts: Alert[] = [...MOCK_ALERTS];
   private readonly messages: ChatMessage[] = [...MOCK_CHAT_MESSAGES];
+  private readonly threads: ChatThread[] = MOCK_CHAT_THREADS.map((t) => ({ ...t }));
+  private readonly inputRequests: UserInputRequest[] = [{ ...MOCK_USER_INPUT }];
   private readonly routes: Route[] = this.buildRoutes();
 
   // ── Realtime ────────────────────────────────────────────────────
@@ -424,7 +429,53 @@ export class MockBackend {
         },
       },
       { method: 'GET', pattern: /^\/devices$/, populated: () => MOCK_DEVICES },
-      { method: 'GET', pattern: /^\/chat\/threads$/, populated: () => MOCK_CHAT_THREADS },
+      { method: 'GET', pattern: /^\/chat\/threads$/, populated: () => this.threads },
+      {
+        // Тело — строгое V2 (`routineId`), как `CreateChatThreadRequestSchema` до V3-18.
+        method: 'POST',
+        pattern: /^\/chat\/threads$/,
+        populated: (_m, req) => this.createThread(json(req)),
+      },
+      {
+        method: 'PATCH',
+        pattern: /^\/chat\/threads\/([^/]+)$/,
+        populated: (m, req) => {
+          const thread = this.threads.find((t) => t.id === m[1]);
+          if (!thread) return notFound('тред');
+          Object.assign(thread, json(req), { updatedAt: new Date().toISOString() });
+          return thread;
+        },
+      },
+      {
+        method: 'GET',
+        pattern: /^\/user-input-requests$/,
+        populated: (_m, req) => {
+          const status = req.params.get('status');
+          return status
+            ? this.inputRequests.filter((r) => r.status === status)
+            : this.inputRequests;
+        },
+      },
+      {
+        method: 'POST',
+        pattern: /^\/user-input-requests\/([^/]+)\/answer$/,
+        populated: (m) => {
+          const request = this.inputRequests.find((r) => r.id === m[1]);
+          if (!request) return notFound('запрос ввода');
+          request.status = 'ANSWERED';
+          return request;
+        },
+      },
+      {
+        method: 'POST',
+        pattern: /^\/user-input-requests\/([^/]+)\/secret$/,
+        populated: (m) => {
+          const request = this.inputRequests.find((r) => r.id === m[1]);
+          if (!request) return notFound('запрос ввода');
+          request.status = 'ANSWERED';
+          return { secretId: mockId(++this.seq), last4: '••••' };
+        },
+      },
       {
         method: 'GET',
         pattern: /^\/chat\/threads\/([^/]+)\/messages$/,
@@ -482,6 +533,26 @@ export class MockBackend {
         empty: () => ({ hits: [], mode: 'fallback' }),
       },
     ];
+  }
+
+  private createThread(body: Record<string, unknown>): ChatThread {
+    const base = MOCK_CHAT_THREADS[0];
+    if (!base) throw new Error('mock: нет базового треда');
+    const now = new Date().toISOString();
+    const routineId = typeof body['routineId'] === 'string' ? body['routineId'] : undefined;
+    const thread: ChatThread = {
+      id: mockId(++this.seq),
+      tenantId: TENANT,
+      title: typeof body['title'] === 'string' ? body['title'] : 'Новый диалог',
+      mode: body['mode'] === 'FILE_WRITE' ? 'FILE_WRITE' : 'CHAT_ONLY',
+      target: (body['target'] as ChatThread['target'] | undefined) ?? base.target,
+      ...(routineId && { routineId }),
+      scopeType: 'PROJECT',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.threads.unshift(thread);
+    return thread;
   }
 
   private postChat(threadId: string, text: string): Json {

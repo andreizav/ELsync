@@ -134,7 +134,7 @@
   - *Итог (2026-12-03):* `agentPathAllowlist` переведён на `AGENT_V3_PATH_ALLOWLIST` (`nodes/**`, `.claude/skills/workflows/**`), `WorktreeService` создаёт ветки `feat/workflow-*`/`feat/node-*`/`feat/setting-*`/`feat/chat-*` и генерирует скилл в `.claude/skills/workflows/<slug>/SKILL.md` (`chore(skills): workflow ...`), добавлен MCP `update_workflow_graph` (+ алиас `update_routine_graph`). Переименованы и обновлены под V3 core-скиллы (`workflow-builder`, `node-author`, `settings-extender`, `delegation`); в `/lab` добавлена секция `agent-worktree-v3` (16 скриншотов в `reports/ui/V3-08/`). Проверено: `build`, `typecheck`, `test`, `lint`, `format:check`, `test:int` (14 файлов), `test:e2e`, `test:e2e:full`.
 
 ### Фаза 4a — Chat-First пульт (перенесено вперёд ради UI-First)
-- [ ] **V3-09 — Оболочка пульта** (`feat/v3-p4-command-chat-shell`)
+- [x] **V3-09 — Оболочка пульта** (`feat/v3-p4-command-chat-shell`)
   - `''` → `CommandChatPageComponent`; верхняя статусная полоса (`core.status`, устройства, открытые алерты, слот бюджета, селектор контекста `PROJECT/WORKFLOW/NODE`, переключатель модели); компактный левый навигатор (сценарии, архив, настройки); центральная лента + поле ввода с 🎙.
   - На текущем API чата (синхронный ответ) — стриминг подключается в V3-18 без смены компонентов.
   - *Что увидеть:* открываешь `http://127.0.0.1:4200/` — сразу пульт, не холст; mobile-скриншот 390 px.

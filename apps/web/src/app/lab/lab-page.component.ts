@@ -26,6 +26,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { MOCK_HEALTH } from '../testing/mock-fixtures';
 import { MockBackend } from '../dev/mock-api/mock-backend';
 import { ChatPanelComponent } from '../features/chat/chat-panel.component';
+import { CommandChatPageComponent } from '../features/command-chat/command-chat-page.component';
 import { AgentJobSession } from '../features/agent-job/agent-job.session';
 import { UserInputCardComponent } from '../features/agent-job/user-input-card.component';
 import { LocalProvidersBannerComponent } from '../features/settings/local-providers-banner.component';
@@ -109,6 +110,7 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     NodeConfigFormComponent,
     RunStepLogComponent,
     ChatPanelComponent,
+    CommandChatPageComponent,
     LocalProvidersBannerComponent,
     SimilarExperienceComponent,
     UserInputCardComponent,
@@ -270,6 +272,13 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       [actions]="filled(s) ? actions : []"
                       [destinations]="filled(s) ? destinations : []"
                       [openAlertsCount]="filled(s) ? 3 : 0"
+                      [devicesCount]="filled(s) ? 2 : 0"
+                      [tokenBudget]="filled(s) ? { tokens: 184200, costUsd: 1.37 } : null"
+                      [consoleContext]="
+                        filled(s) ? { scopeType: 'WORKFLOW', workflowId } : { scopeType: 'PROJECT' }
+                      "
+                      [workflowOptions]="filled(s) ? [{ id: workflowId, name: 'Ч/б фото' }] : []"
+                      [activeModel]="filled(s) ? 'Anthropic: claude-sonnet-5-5' : null"
                     />
                   }
                   @case ('workflow-tree') {
@@ -308,6 +317,14 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                   @case ('chat-panel') {
                     <div class="h-[28rem] max-w-md border border-[var(--el-border)]">
                       <els-chat-panel [thread]="filled(s) ? chatThread : null" />
+                    </div>
+                  }
+                  @case ('command-chat-shell') {
+                    <div
+                      class="h-[34rem] border border-[var(--el-border)]"
+                      data-testid="lab-command-chat-shell"
+                    >
+                      <els-command-chat-page />
                     </div>
                   }
                   @case ('local-providers') {

@@ -2,12 +2,16 @@ import { DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   HostListener,
+  computed,
   inject,
   signal,
   viewChild,
 } from '@angular/core';
-import { Router, RouterOutlet } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
 import type { ChatThread, NodeCatalogItem } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from './core/api.service';
@@ -19,11 +23,44 @@ import { WorkflowTreeComponent } from './layout/workflow-tree/workflow-tree.comp
 import { TopBarComponent } from './layout/top-bar/top-bar.component';
 import { apiErrorMessage } from './core/api-error';
 
-/** Корневая оболочка elsync: верхняя панель, дерево сценариев, рабочая область и выдвижной Чат проекта (§14.2). */
+/** Пункт левого навигатора (§16.1). */
+interface NavItem {
+  path: string;
+  icon: string;
+  labelKey: string;
+  testId: string;
+  exact: boolean;
+}
+
+const NAV_ITEMS: readonly NavItem[] = [
+  { path: '/', icon: '💬', labelKey: 'NAV.CONSOLE', testId: 'nav-console', exact: true },
+  {
+    path: '/workflows',
+    icon: '⛓',
+    labelKey: 'NAV.WORKFLOWS',
+    testId: 'nav-workflows',
+    exact: false,
+  },
+  { path: '/archive', icon: '🗄', labelKey: 'NAV.ARCHIVE', testId: 'nav-archive', exact: false },
+  { path: '/alerts', icon: '⚠', labelKey: 'NAV.ALERTS', testId: 'nav-alerts', exact: false },
+  { path: '/devices', icon: '📱', labelKey: 'NAV.DEVICES', testId: 'nav-devices', exact: false },
+  { path: '/settings', icon: '⚙', labelKey: 'NAV.SETTINGS', testId: 'nav-settings', exact: false },
+];
+
+/** Ширина, начиная с которой дерево сценариев встаёт колонкой (иначе — выезжающая панель). */
+const DESKTOP_QUERY = '(min-width: 640px)';
+
+/**
+ * Корневая оболочка elsync (§16.1, V3-09): строка статуса, левый навигатор (рейка `w-14` +
+ * панель дерева сценариев: колонка на `/workflows*`, выезжающая панель на остальных экранах),
+ * на мобильных ≤ 640 px — нижняя навигация и дерево поверх контента; выдвижной Чат проекта.
+ */
 @Component({
   selector: 'els-root',
   imports: [
     RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
     TranslatePipe,
     TopBarComponent,
     WorkflowTreeComponent,
@@ -56,6 +93,13 @@ import { apiErrorMessage } from './core/api-error';
         [destinations]="store.destinations()"
         [openAlertsCount]="store.openAlertsCount()"
         [chatDrawerOpen]="store.chatDrawerOpen()"
+        [devicesCount]="store.devicesCount()"
+        [tokenBudget]="store.tokenBudget()"
+        [consoleContext]="store.consoleContext()"
+        [workflowOptions]="store.workflowOptions()"
+        [contextNodes]="store.contextNodes()"
+        [activeModel]="store.activeModelLabel()"
+        (contextChange)="store.setConsoleContext($event)"
         (exportCurrent)="onExportCurrent()"
         (importWorkflow)="dialogs.openImportWorkflow()"
         (selectNode)="onNodeSelected($event)"
@@ -63,23 +107,84 @@ import { apiErrorMessage } from './core/api-error';
         (toggleChatDrawer)="store.toggleChatDrawer()"
       />
 
-      <div class="flex flex-1 min-h-0 overflow-hidden">
-        <aside
-          [attr.aria-label]="'TREE.SIDEBAR_LABEL' | translate"
-          class="w-64 shrink-0 border-r border-[var(--el-border)] bg-[var(--el-bg-surface)]"
+      <div class="relative flex flex-1 min-h-0 overflow-hidden">
+        <nav
+          [attr.aria-label]="'NAV.MAIN_LABEL' | translate"
+          class="hidden w-14 shrink-0 flex-col items-center gap-1 border-r border-[var(--el-border)] bg-[var(--el-bg-surface)] py-2 sm:flex"
+          data-testid="nav-rail"
         >
-          <els-workflow-tree
-            [folders]="store.folders()"
-            [selectedWorkflowId]="store.activeWorkflowId()"
-            (selectWorkflow)="onSelectWorkflow($event)"
-            (createFolder)="dialogs.openCreateFolder()"
-            (openCatalog)="dialogs.openCatalog()"
-            (createWorkflow)="dialogs.openCreateWorkflow()"
-            (renameWorkflow)="dialogs.openRenameWorkflow($event.id, $event.name)"
-            (archiveWorkflow)="onArchiveWorkflow($event)"
-            (exportWorkflow)="exportWorkflowById($event)"
-          />
-        </aside>
+          @for (item of navItems; track item.path) {
+            <a
+              [routerLink]="item.path"
+              routerLinkActive="border-[var(--el-accent)] bg-[rgba(47,129,247,0.14)] text-[var(--el-text)]"
+              [routerLinkActiveOptions]="{ exact: item.exact }"
+              class="relative flex h-10 w-10 items-center justify-center rounded-[var(--el-radius)] border border-transparent text-base text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
+              [attr.aria-label]="item.labelKey | translate"
+              [attr.title]="item.labelKey | translate"
+              [attr.data-testid]="item.testId"
+            >
+              <span aria-hidden="true">{{ item.icon }}</span>
+              @if (item.path === '/alerts' && store.openAlertsCount() > 0) {
+                <span
+                  class="absolute -right-1 -top-1 rounded-full bg-[var(--el-danger)] px-1 text-[9px] font-semibold leading-4 text-white"
+                  data-testid="nav-alerts-badge"
+                >
+                  {{ store.openAlertsCount() }}
+                </span>
+              }
+            </a>
+            @if (item.path === '/workflows') {
+              <button
+                type="button"
+                class="flex h-7 w-10 items-center justify-center rounded-[var(--el-radius)] text-xs text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
+                [attr.aria-pressed]="treeOpen()"
+                [attr.aria-label]="'NAV.TREE_TOGGLE' | translate"
+                [attr.title]="'NAV.TREE_TOGGLE' | translate"
+                data-testid="tree-toggle"
+                (click)="toggleTree()"
+              >
+                {{ treeOpen() ? '«' : '»' }}
+              </button>
+            }
+          }
+        </nav>
+
+        @if (treeOpen()) {
+          @if (!treeDocked()) {
+            <button
+              type="button"
+              class="absolute inset-0 z-30 bg-black/40"
+              [attr.aria-label]="'NAV.TREE_CLOSE' | translate"
+              data-testid="tree-backdrop"
+              (click)="treeOpen.set(false)"
+            ></button>
+          }
+          <aside
+            [attr.aria-label]="'TREE.SIDEBAR_LABEL' | translate"
+            class="w-64 shrink-0 overflow-y-auto border-r border-[var(--el-border)] bg-[var(--el-bg-surface)]"
+            [class]="
+              treeDocked()
+                ? ''
+                : 'absolute inset-y-0 left-0 z-40 max-w-[85vw] shadow-2xl sm:left-14'
+            "
+            data-testid="tree-panel"
+          >
+            <!-- Дерево ленивое (V3-09): на пульте «/» начальный бандл его не тянет. -->
+            @defer {
+              <els-workflow-tree
+                [folders]="store.folders()"
+                [selectedWorkflowId]="store.activeWorkflowId()"
+                (selectWorkflow)="onSelectWorkflow($event)"
+                (createFolder)="dialogs.openCreateFolder()"
+                (openCatalog)="dialogs.openCatalog()"
+                (createWorkflow)="dialogs.openCreateWorkflow()"
+                (renameWorkflow)="dialogs.openRenameWorkflow($event.id, $event.name)"
+                (archiveWorkflow)="onArchiveWorkflow($event)"
+                (exportWorkflow)="exportWorkflowById($event)"
+              />
+            }
+          </aside>
+        }
 
         <main id="main-content" tabindex="-1" class="relative flex-1 min-w-0 overflow-hidden">
           <router-outlet />
@@ -103,6 +208,42 @@ import { apiErrorMessage } from './core/api-error';
           }
         </main>
       </div>
+
+      <nav
+        [attr.aria-label]="'NAV.MAIN_LABEL' | translate"
+        class="flex shrink-0 items-stretch justify-around border-t border-[var(--el-border)] bg-[var(--el-bg-surface)] sm:hidden"
+        data-testid="bottom-nav"
+      >
+        @for (item of navItems; track item.path) {
+          <a
+            [routerLink]="item.path"
+            routerLinkActive="text-[var(--el-accent)]"
+            [routerLinkActiveOptions]="{ exact: item.exact }"
+            class="relative flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] text-[var(--el-text-muted)] no-underline"
+            [attr.data-testid]="'bottom-' + item.testId"
+          >
+            <span aria-hidden="true" class="text-base leading-none">{{ item.icon }}</span>
+            <span class="max-w-full truncate">{{ item.labelKey | translate }}</span>
+            @if (item.path === '/alerts' && store.openAlertsCount() > 0) {
+              <span
+                class="absolute right-1/4 top-0.5 rounded-full bg-[var(--el-danger)] px-1 text-[9px] font-semibold leading-4 text-white"
+              >
+                {{ store.openAlertsCount() }}
+              </span>
+            }
+          </a>
+        }
+        <button
+          type="button"
+          class="flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] text-[var(--el-text-muted)]"
+          [attr.aria-pressed]="treeOpen()"
+          data-testid="bottom-tree-toggle"
+          (click)="toggleTree()"
+        >
+          <span aria-hidden="true" class="text-base leading-none">☰</span>
+          <span>{{ 'NAV.TREE' | translate }}</span>
+        </button>
+      </nav>
 
       @if (store.toastMessage(); as toast) {
         <div
@@ -131,10 +272,51 @@ export class App {
   private readonly doc = inject(DOCUMENT);
 
   private readonly topBar = viewChild(TopBarComponent);
+  private readonly destroyRef = inject(DestroyRef);
   readonly drawerThread = signal<ChatThread | null>(null);
+  readonly navItems = NAV_ITEMS;
+
+  private readonly url = signal(this.router.url);
+  readonly onWorkflowsRoute = computed(() => /^\/(workflows|routines)(\/|$|\?)/.test(this.url()));
+  private readonly desktop = signal(this.matchesDesktop());
+  /** На `/workflows*` (десктоп) дерево — колонка рядом с холстом, иначе — выезжающая панель. */
+  readonly treeDocked = computed(() => this.onWorkflowsRoute() && this.desktop());
+  readonly treeOpen = signal(false);
+  private routeSeen = false;
 
   constructor() {
     this.store.init();
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((e) => {
+        const wasWorkflows = this.onWorkflowsRoute();
+        this.url.set(e.urlAfterRedirects);
+        this.desktop.set(this.matchesDesktop());
+        // Колонка дерева раскрывается при входе в `/workflows*`, при уходе — панель закрывается;
+        // внутри раздела (переход между сценариями) выбор пользователя сохраняется.
+        if (!this.routeSeen || wasWorkflows !== this.onWorkflowsRoute()) {
+          this.treeOpen.set(this.treeDocked());
+        }
+        this.routeSeen = true;
+      });
+  }
+
+  toggleTree(): void {
+    this.desktop.set(this.matchesDesktop());
+    this.treeOpen.update((open) => !open);
+  }
+
+  @HostListener('window:resize')
+  onResize(): void {
+    this.desktop.set(this.matchesDesktop());
+  }
+
+  private matchesDesktop(): boolean {
+    const view = this.doc.defaultView;
+    return view?.matchMedia ? view.matchMedia(DESKTOP_QUERY).matches : true;
   }
 
   @HostListener('document:keydown', ['$event'])
@@ -161,6 +343,7 @@ export class App {
   }
 
   onSelectWorkflow(workflowId: string): void {
+    if (!this.treeDocked()) this.treeOpen.set(false);
     void this.router.navigate(['/workflows', workflowId]);
   }
 

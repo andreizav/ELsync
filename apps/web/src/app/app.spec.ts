@@ -1,23 +1,64 @@
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { App } from './app';
 import { provideWebTest } from './testing/test-providers';
 
-describe('App', () => {
+@Component({ selector: 'els-test-stub', template: '' })
+class StubComponent {}
+
+describe('App (оболочка §16.1, V3-09)', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: provideWebTest(),
+      providers: provideWebTest({
+        routes: [
+          { path: '', pathMatch: 'full', component: StubComponent },
+          { path: 'workflows', component: StubComponent },
+          { path: 'alerts', component: StubComponent },
+        ],
+      }),
     }).compileComponents();
   });
 
-  it('рендерит оболочку: верхняя панель, дерево и router-outlet', async () => {
+  async function render() {
     const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
+    const router = TestBed.inject(Router);
     const root = fixture.nativeElement as HTMLElement;
+    const go = async (url: string) => {
+      await router.navigateByUrl(url);
+      await fixture.whenStable();
+    };
+    return { fixture, root, go };
+  }
 
-    expect(root.querySelector('.shell')).not.toBeNull();
+  it('рендерит строку статуса, рейку навигации, нижнюю навигацию и router-outlet', async () => {
+    const { root, go } = await render();
+    await go('/');
     expect(root.querySelector('.shell els-top-bar')).not.toBeNull();
-    expect(root.querySelector('.shell els-workflow-tree')).not.toBeNull();
     expect(root.querySelector('.shell router-outlet')).not.toBeNull();
+    const rail = root.querySelector('[data-testid="nav-rail"]');
+    expect(rail?.querySelectorAll('a')).toHaveLength(6);
+    expect(rail?.querySelector('[data-testid="nav-console"]')?.getAttribute('href')).toBe('/');
+    expect(root.querySelector('[data-testid="bottom-nav"]')).not.toBeNull();
+  });
+
+  it('дерево сценариев: раскрыто на /workflows, на пульте — выезжающая панель по кнопке', async () => {
+    const { fixture, root, go } = await render();
+    await go('/workflows');
+    await vi.waitFor(() => expect(root.querySelector('els-workflow-tree')).not.toBeNull());
+    expect(fixture.componentInstance.treeDocked()).toBe(true);
+
+    await go('/');
+    expect(root.querySelector('[data-testid="tree-panel"]')).toBeNull();
+
+    root.querySelector<HTMLButtonElement>('[data-testid="tree-toggle"]')?.click();
+    await fixture.whenStable();
+    expect(root.querySelector('[data-testid="tree-panel"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="tree-backdrop"]')).not.toBeNull();
+
+    root.querySelector<HTMLButtonElement>('[data-testid="tree-backdrop"]')?.click();
+    await fixture.whenStable();
+    expect(root.querySelector('[data-testid="tree-panel"]')).toBeNull();
   });
 });
