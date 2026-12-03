@@ -38,6 +38,9 @@ import { NodeConfigFormComponent } from '../features/workflows/node-config-form.
 import { WorkflowCanvasComponent } from '../features/workflows/workflow-canvas.component';
 import { WebhookInspectorComponent } from '../features/workflows/webhook-inspector.component';
 import { QuickJsInspectorComponent } from '../features/workflows/quickjs-inspector.component';
+import { TokenBudgetsPanelComponent } from '../features/settings/tabs/token-budgets-panel.component';
+import { MOCK_TOKEN_BUDGETS } from '../testing/mock-fixtures';
+import { hottestBudget } from '../core/shell-store.service';
 import { RunStepLogComponent } from '../features/workflows/run-step-log.component';
 import { WorkflowTreeComponent } from '../layout/workflow-tree/workflow-tree.component';
 import { TopBarComponent } from '../layout/top-bar/top-bar.component';
@@ -120,6 +123,7 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     NodeConfigFormComponent,
     WebhookInspectorComponent,
     QuickJsInspectorComponent,
+    TokenBudgetsPanelComponent,
     RunStepLogComponent,
     ChatPanelComponent,
     CommandChatPageComponent,
@@ -424,6 +428,24 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       />
                     </div>
                   }
+                  @case ('token-budgets') {
+                    <div class="flex flex-col gap-3" data-testid="lab-token-budgets">
+                      <els-top-bar
+                        coreStatus="active"
+                        [tenantId]="tenantId"
+                        [activeWorkflowId]="null"
+                        [tokenBudget]="
+                          filled(s)
+                            ? { tokens: 331650, costUsd: 1.27, budget: labHotBudget }
+                            : { tokens: 0, costUsd: 0, budget: null }
+                        "
+                        [consoleContext]="{ scopeType: 'PROJECT' }"
+                      />
+                      <div class="max-w-3xl">
+                        <els-token-budgets-panel [staticBudgets]="filled(s) ? labBudgets : []" />
+                      </div>
+                    </div>
+                  }
                   @case ('queue-mode-status') {
                     <div class="flex flex-col gap-2 text-xs" data-testid="queue-mode-status">
                       <els-queue-mode-badge
@@ -666,6 +688,10 @@ export class LabPageComponent implements OnDestroy {
   readonly nodeCards = NODE_CARDS;
   readonly triggerCards = TRIGGER_V3_CARDS;
   readonly webhookInfo = MOCK_WEBHOOK_INFO;
+  /** V3-17: три бюджета — порог (сутки), норма (сессия), исчерпан (задача). */
+  readonly labBudgets = MOCK_TOKEN_BUDGETS;
+  readonly labHotBudget = hottestBudget(MOCK_TOKEN_BUDGETS);
+
   readonly quickJsSampleResult: SandboxEvalResponse = {
     ok: true,
     items: [{ json: { file: 'photo.jpg', sizeKb: 840, processedAt: '2026-12-03T10:00:00.000Z' } }],

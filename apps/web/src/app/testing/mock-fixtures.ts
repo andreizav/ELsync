@@ -17,6 +17,7 @@ import {
   RunViewSchema,
   SettingDefinitionSchema,
   SettingValueViewSchema,
+  TokenBudgetListResponseSchema,
   UsageSummaryResponseSchema,
   UserInputRequestSchema,
   type AiProvider,
@@ -37,6 +38,7 @@ import {
   type RunView,
   type SettingDefinition,
   type SettingValueView,
+  type TokenBudgetStatus,
   type UsageSummaryResponse,
   type UserInputRequest,
 } from '@elsync/shared';
@@ -305,6 +307,67 @@ export const MOCK_MODEL_PRICES: ModelPriceView[] = [
     validFrom: '2026-11-01T00:00:00.000Z',
   }),
 ];
+
+/** V3-17: бюджеты на трёх уровнях — в норме (сессия), порог (сутки), исчерпан (задача). */
+export const MOCK_TOKEN_BUDGETS: TokenBudgetStatus[] = TokenBudgetListResponseSchema.parse([
+  {
+    budget: {
+      id: '01937a5e-0b00-7000-8000-000000000001',
+      tenantId: TENANT,
+      scope: 'daily',
+      scopeId: null,
+      maxTokens: 400_000,
+      maxCostUsd: '5.00',
+      warnRatio: 0.8,
+      onLimitAction: 'switch_to_local',
+      createdAt: '2026-12-01T08:00:00.000Z',
+      updatedAt: '2026-12-01T08:00:00.000Z',
+    },
+    usedTokens: 331_650,
+    usedCostUsd: 1.27,
+    ratio: 0.8291,
+    level: 'warning',
+    windowStart: '2026-12-03T00:00:00.000Z',
+  },
+  {
+    budget: {
+      id: '01937a5e-0b00-7000-8000-000000000002',
+      tenantId: TENANT,
+      scope: 'session',
+      scopeId: 'thread-console',
+      maxTokens: 120_000,
+      maxCostUsd: null,
+      warnRatio: 0.8,
+      onLimitAction: 'pause',
+      createdAt: '2026-12-02T09:00:00.000Z',
+      updatedAt: '2026-12-02T09:00:00.000Z',
+    },
+    usedTokens: 38_400,
+    usedCostUsd: 0.21,
+    ratio: 0.32,
+    level: 'ok',
+    windowStart: null,
+  },
+  {
+    budget: {
+      id: '01937a5e-0b00-7000-8000-000000000003',
+      tenantId: TENANT,
+      scope: 'job',
+      scopeId: 'run-photo-bw-42',
+      maxTokens: 20_000,
+      maxCostUsd: null,
+      warnRatio: 0.7,
+      onLimitAction: 'pause',
+      createdAt: '2026-12-03T07:00:00.000Z',
+      updatedAt: '2026-12-03T07:00:00.000Z',
+    },
+    usedTokens: 21_300,
+    usedCostUsd: 0.08,
+    ratio: 1.065,
+    level: 'exceeded',
+    windowStart: null,
+  },
+]);
 
 export const MOCK_USAGE: UsageSummaryResponse = UsageSummaryResponseSchema.parse({
   groupBy: 'model',

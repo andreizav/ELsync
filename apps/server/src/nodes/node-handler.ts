@@ -40,6 +40,11 @@ export interface LlmCompleteRequest {
   routineId?: string;
   runId?: string;
   nodeId?: string;
+  /**
+   * V3-17: окна бюджета токенов (`daily` — всегда). `jobId` — agentJob/workflowRun/agentInstruction,
+   * `sessionId` — тред чата. Без бюджетов в БД проверка не выполняется.
+   */
+  budget?: { jobId?: string; sessionId?: string };
 }
 
 export interface LlmCompleteResult {

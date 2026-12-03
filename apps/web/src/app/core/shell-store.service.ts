@@ -6,12 +6,15 @@ import type {
   HealthResponse,
   NodeCatalogItem,
   NodeKind,
+  TokenBudgetLevel,
+  TokenBudgetStatus,
   UsageSummaryResponse,
   WorkflowDetail,
   WorkflowExport,
   WorkflowImportRequest,
   WorkflowImportResponse,
 } from '@elsync/shared';
+import { TranslateService } from '@ngx-translate/core';
 import { ApiService } from './api.service';
 import { RealtimeService } from './realtime.service';
 
@@ -39,10 +42,27 @@ export interface ContextNodeOption {
   label: string;
 }
 
-/** Сводка бюджета токенов для слота строки статуса (расширение — V3-17). */
+/** Самый «горячий» бюджет (максимальная доля расхода) для индикатора строки статуса (V3-17). */
+export interface TokenBudgetHeadline {
+  scope: TokenBudgetStatus['budget']['scope'];
+  ratio: number;
+  level: TokenBudgetLevel;
+}
+
+/** Слот строки статуса: расход с начала месяца + порог ближайшего бюджета (V3-17). */
 export interface TokenBudgetView {
   tokens: number;
   costUsd: number | null;
+  budget?: TokenBudgetHeadline | null;
+}
+
+/** Бюджет с максимальной долей расхода; без бюджетов — null. */
+export function hottestBudget(list: readonly TokenBudgetStatus[]): TokenBudgetHeadline | null {
+  let best: TokenBudgetStatus | null = null;
+  for (const item of list) {
+    if (!best || item.ratio > best.ratio) best = item;
+  }
+  return best ? { scope: best.budget.scope, ratio: best.ratio, level: best.level } : null;
 }
 
 /** Начало текущего месяца (UTC) — окно сводки расходов в строке статуса. */
@@ -62,6 +82,7 @@ function flattenWorkflows(nodes: FolderTreeNode[]): WorkflowOption[] {
 export class ShellStoreService {
   private readonly api = inject(ApiService);
   private readonly realtime = inject(RealtimeService);
+  private readonly translate = inject(TranslateService);
   private readonly destroyRef = inject(DestroyRef);
 
   private initialized = false;
@@ -83,6 +104,8 @@ export class ShellStoreService {
   /** V3-09: подпись активной модели/агента пульта (индикатор строки статуса). */
   readonly activeModelLabel = signal<string | null>(null);
   readonly usage = signal<UsageSummaryResponse | null>(null);
+  /** V3-17: бюджеты токенов с фактом расхода (`GET /token-budgets`). */
+  readonly tokenBudgets = signal<TokenBudgetStatus[]>([]);
   readonly toastMessage = signal<{ text: string; kind: 'info' | 'error' } | null>(null);
 
   /** V3-12: Queue Mode — живые воркеры и роль процесса (из health / `core.status`). */
@@ -103,6 +126,7 @@ export class ShellStoreService {
         n(u.totalCacheReadTokens) +
         n(u.totalCacheWriteTokens),
       costUsd: typeof u.totalCostUsd === 'number' ? u.totalCostUsd : null,
+      budget: hottestBudget(this.tokenBudgets()),
     };
   });
 
@@ -160,6 +184,32 @@ export class ShellStoreService {
         }
       });
 
+    // V3-17: расход и пороги обновляются после каждого вызова модели и на событиях бюджета.
+    this.realtime
+      .on('usage.updated')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        void this.refreshUsage();
+      });
+
+    for (const type of ['budget.warning', 'budget.exceeded'] as const) {
+      this.realtime
+        .on(type)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe((ev) => {
+          const key = type === 'budget.warning' ? 'BUDGET.TOAST_WARNING' : 'BUDGET.TOAST_EXCEEDED';
+          this.notify(
+            this.translate.instant(key, {
+              scope: this.translate.instant('BUDGET.SCOPE.' + ev.scope),
+              percent: Math.round(ev.ratio * 100),
+              action: this.translate.instant('BUDGET.EVENT_ACTION.' + ev.action),
+            }) as string,
+            type === 'budget.exceeded' ? 'error' : 'info',
+          );
+          void this.refreshUsage();
+        });
+    }
+
     void this.refreshAll();
   }
 
@@ -175,14 +225,19 @@ export class ShellStoreService {
     ]);
   }
 
-  /** Слот бюджета токенов: расходы с начала месяца (`GET /usage/summary`). */
+  /** Слот бюджета токенов: расходы с начала месяца (`GET /usage/summary`) + бюджеты (V3-17). */
   async refreshUsage(): Promise<void> {
-    try {
-      const summary = await this.api.getUsageSummary({ from: monthStartIso() });
-      // Неполный ответ (старый сервер/мок) — слот просто скрыт, оболочка не падает.
-      this.usage.set(typeof summary?.totalInputTokens === 'number' ? summary : null);
-    } catch {
-      // слот бюджета просто не показывается
+    const [summary, budgets] = await Promise.allSettled([
+      this.api.getUsageSummary({ from: monthStartIso() }),
+      this.api.listTokenBudgets(),
+    ]);
+    // Неполный ответ (старый сервер/мок) — слот просто скрыт, оболочка не падает.
+    if (summary.status === 'fulfilled') {
+      const value = summary.value;
+      this.usage.set(typeof value?.totalInputTokens === 'number' ? value : null);
+    }
+    if (budgets.status === 'fulfilled' && Array.isArray(budgets.value)) {
+      this.tokenBudgets.set(budgets.value);
     }
   }
 

@@ -626,6 +626,10 @@
       "QUICKJS_SANDBOX": {
         "TITLE": "QuickJS sandbox (code.quickjs.action)",
         "DESC": "Code editor, test on last input, console.log capture, and structured output"
+      },
+      "TOKEN_BUDGETS": {
+        "TITLE": "Token budgets & indicator",
+        "DESC": "80 % / 100 % thresholds, spend bars and the status-strip slot"
       }
     },
     "WORKTREE_V3": {
@@ -725,7 +729,8 @@
       "PROJECT": "Project",
       "WORKFLOW": "Workflow",
       "NODE": "Node"
-    }
+    },
+    "BUDGET_LIMIT_HINT": "“{{scope}}” budget: {{percent}} %"
   },
   "CONSOLE": {
     "TITLE": "Command console",
@@ -826,5 +831,49 @@
     "LOGS": "console output",
     "LINE": "line {{line}}",
     "INPUT_INVALID": "Expected a JSON array or object"
+  },
+  "BUDGET": {
+    "TITLE": "Token budgets",
+    "HINT": "Spending windows: per day (UTC), per chat session or per job. At the threshold you get a warning; at 100 % calls pause or move to a local model.",
+    "EMPTY": "No budgets — spending is unlimited.",
+    "SCOPE": {
+      "daily": "Daily",
+      "session": "Chat session",
+      "job": "Job"
+    },
+    "LEVEL": {
+      "ok": "ok",
+      "warning": "threshold",
+      "exceeded": "exhausted"
+    },
+    "ACTION": {
+      "pause": "pause",
+      "switch_to_local": "local model"
+    },
+    "EVENT_ACTION": {
+      "warn": "warning",
+      "pause": "model calls paused",
+      "local_model": "switched to a local model"
+    },
+    "ON_LIMIT": "At 100 %",
+    "WARN_AT": "warning from {{percent}} %",
+    "WARN_MARK": "Warning threshold: {{percent}} %",
+    "FIELD": {
+      "SCOPE": "Window",
+      "SCOPE_ID": {
+        "session": "Chat thread ID",
+        "job": "Job or run ID"
+      },
+      "MAX_TOKENS": "Token limit",
+      "MAX_COST": "Limit, $",
+      "WARN": "Threshold, %"
+    },
+    "SAVE": "Save budget",
+    "SAVED": "Budget saved",
+    "SAVE_FAILED": "Could not save the budget",
+    "DELETE": "Delete budget",
+    "INVALID": "Check the budget fields",
+    "TOAST_WARNING": "Budget “{{scope}}”: {{percent}} % used",
+    "TOAST_EXCEEDED": "Budget “{{scope}}” exhausted ({{percent}} %): {{action}}"
   }
 }

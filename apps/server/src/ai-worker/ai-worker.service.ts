@@ -11,12 +11,19 @@ import {
 } from '@elsync/shared';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError, withTimeout } from '../common/timeout.js';
+import { OllamaAdapter } from '../usage/adapters/ollama.adapter.js';
 
 export const AI_WORKER_FETCH = Symbol('AI_WORKER_FETCH');
 
 export type FetchLike = typeof fetch;
 
 const DEFAULT_AI_WORKER_TIMEOUT_MS = 120_000;
+
+/** Размерность `multilingual-e5-base` — запасная модель Ollama обязана совпасть (spec §9). */
+const E5_DIM = 768;
+
+/** Ошибки ai-worker, при которых эмбеддинги уходят в Ollama `/api/embed` (если она настроена). */
+const EMBED_FALLBACK_CODES = new Set(['AI_WORKER_UNAVAILABLE', 'AI_WORKER_UPSTREAM_ERROR']);
 
 /**
  * Извлекает длительность WAV-файла по RIFF `fmt ` + `data` чанкам (без декодирования аудио).
@@ -138,8 +145,36 @@ export class AiWorkerService {
     return parsed;
   }
 
+  /**
+   * Эмбеддинги: ai-worker `/embed` → при недоступности (сеть / 5xx) — Ollama `/api/embed`
+   * (`ELSYNC_EMBED_FALLBACK_OLLAMA_URL` + `ELSYNC_EMBED_FALLBACK_MODEL`, V3-17). Запасная модель —
+   * E5 той же размерности 768; префиксы `query: ` / `passage: ` добавляются здесь, как в ai-worker.
+   */
   async embed(texts: readonly string[], mode: EmbedMode): Promise<number[][]> {
     if (texts.length === 0) return [];
+    try {
+      return await this.embedViaWorker(texts, mode);
+    } catch (error) {
+      const fallback = this.embedFallback;
+      if (!fallback || !(error instanceof ElsyncError) || !EMBED_FALLBACK_CODES.has(error.code)) {
+        throw error;
+      }
+      return new OllamaAdapter(this.fetchImpl).embed({
+        baseUrl: fallback.url,
+        modelId: fallback.model,
+        texts: texts.map((t) => `${mode}: ${t}`),
+        expectedDim: E5_DIM,
+      });
+    }
+  }
+
+  private get embedFallback(): { url: string; model: string } | null {
+    const url = process.env['ELSYNC_EMBED_FALLBACK_OLLAMA_URL']?.trim();
+    const model = process.env['ELSYNC_EMBED_FALLBACK_MODEL']?.trim();
+    return url && model ? { url, model } : null;
+  }
+
+  private async embedViaWorker(texts: readonly string[], mode: EmbedMode): Promise<number[][]> {
     const req = EmbedRequestSchema.parse({ texts: [...texts], mode });
     const url = this.requireBaseUrl();
 

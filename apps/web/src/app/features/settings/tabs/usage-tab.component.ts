@@ -3,16 +3,18 @@ import { FormsModule } from '@angular/forms';
 import type { UsageGroupBy, UsageSummaryResponse } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
+import { TokenBudgetsPanelComponent } from './token-budgets-panel.component';
 
 const GROUPS: readonly UsageGroupBy[] = ['provider', 'model', 'routine', 'day'];
 const PERIODS = [1, 7, 30, 90] as const;
 
-/** Токены и стоимость (§11.4): таблица и полосы по провайдерам/моделям/рутинам/дням за период. */
+/** Токены и стоимость (§11.4): бюджеты с порогами (V3-17), таблица и полосы расхода за период. */
 @Component({
   selector: 'els-usage-tab',
-  imports: [FormsModule, TranslatePipe],
+  imports: [FormsModule, TranslatePipe, TokenBudgetsPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <els-token-budgets-panel class="mb-4 block" />
     <div class="flex flex-wrap items-center gap-2 text-xs">
       <select
         name="groupBy"
