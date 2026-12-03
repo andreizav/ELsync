@@ -1,4 +1,5 @@
 import type { DefinedElement } from './define-node.js';
+import { codeQuickJs } from './actions/code.quickjs.action/manifest.js';
 import { flowIf } from './actions/flow.if.action/manifest.js';
 import { flowMerge } from './actions/flow.merge.action/manifest.js';
 import { imageGrayscale } from './actions/image.grayscale.action/manifest.js';
@@ -30,6 +31,7 @@ export const BUILTIN_ELEMENTS: readonly DefinedElement[] = [
   llmTransform,
   flowIf,
   flowMerge,
+  codeQuickJs,
   localFolderReceiver,
   gdriveFolderReceiver,
   uiNotifyReceiver,

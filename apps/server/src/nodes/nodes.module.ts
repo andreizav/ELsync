@@ -8,6 +8,8 @@ import { DedupService } from '../triggers/dedup.service.js';
 import { TriggerBatchService } from '../triggers/trigger-batch.service.js';
 import { WriteLedgerService } from '../triggers/write-ledger.service.js';
 import { LlmGatewayService } from '../usage/llm-gateway.service.js';
+import { SandboxModule } from '../sandbox/sandbox.module.js';
+import { QuickJsSandboxService } from '../sandbox/quickjs-sandbox.service.js';
 import { UsageModule } from '../usage/usage.module.js';
 import { ArtifactsService } from './artifacts.service.js';
 import { ActionsController, ElementsController, NodesController } from './nodes.controller.js';
@@ -19,6 +21,7 @@ import { createScheduleCronTriggerHandler } from './triggers/schedule.cron.trigg
 import { createTelegramTeleprotoTriggerHandler } from './triggers/telegram.teleproto.trigger/handler.js';
 import { createWebhookHttpTriggerHandler } from './triggers/webhook.http.trigger/handler.js';
 import { createEventStubTriggerHandler } from './triggers/whatsapp.baileys.trigger/handler.js';
+import { createCodeQuickJsHandler } from './actions/code.quickjs.action/handler.js';
 import { createFlowIfHandler } from './actions/flow.if.action/handler.js';
 import { createFlowMergeHandler } from './actions/flow.merge.action/handler.js';
 import { createImageGrayscaleHandler } from './actions/image.grayscale.action/handler.js';
@@ -30,7 +33,7 @@ import { createGdriveFolderSourceHandler } from './triggers/gdrive.folder.trigge
 import { createLocalFolderSourceHandler } from './triggers/local.folder.trigger/handler.js';
 
 @Module({
-  imports: [DevicesModule, DedupModule, GoogleIntegrationModule, UsageModule],
+  imports: [DevicesModule, DedupModule, GoogleIntegrationModule, UsageModule, SandboxModule],
   controllers: [NodesController, ActionsController, ElementsController],
   providers: [
     ArtifactsService,
@@ -49,6 +52,7 @@ export class NodesModule implements OnModuleInit {
     private readonly writeLedger: WriteLedgerService,
     private readonly batchStore: TriggerBatchService,
     private readonly googleDrive: GoogleDriveClientService,
+    private readonly sandbox: QuickJsSandboxService,
   ) {}
 
   onModuleInit(): void {
@@ -92,6 +96,7 @@ export class NodesModule implements OnModuleInit {
     );
     this.registry.registerHandler('flow.if.action', createFlowIfHandler());
     this.registry.registerHandler('flow.merge.action', createFlowMergeHandler());
+    this.registry.registerHandler('code.quickjs.action', createCodeQuickJsHandler(this.sandbox));
     this.registry.registerHandler('llm.transform.action', createLlmTransformHandler());
     this.registry.registerHandler('ui.notify.delivery', createUiNotifyReceiverHandler());
   }
