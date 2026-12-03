@@ -353,4 +353,110 @@ describe('Чат проекта с CLI-целью: один Read-Only режим
       socket.disconnect();
     }
   });
+  it('/work: полный контроль CLI-агента в репозитории, /read — возврат; провайдеру /work недоступен', async () => {
+    const socket = await connectSocket();
+    const chatEvents: ChatMessage[] = [];
+    try {
+      const thread = ChatThreadSchema.parse(
+        (
+          await api('POST', '/chat/threads', {
+            title: 'Work mode',
+            target: { type: 'cli', agent: 'claude_cli' },
+          })
+        ).json,
+      );
+      expect(thread.accessMode).toBe('read');
+      await new Promise<void>((resolve) => {
+        socket.emit('subscribe', { room: `chat:${thread.id}` }, () => resolve());
+      });
+      socket.on('chat.message', (env: { data: unknown }) => {
+        const parsed = ChatMessageSchema.parse(env.data);
+        if (parsed.threadId === thread.id) chatEvents.push(parsed);
+      });
+
+      const toWork = PostChatMessageResponseSchema.parse(
+        (
+          await api('POST', `/chat/threads/${thread.id}/messages`, {
+            text: ' /WORK ',
+            inputMode: 'text',
+          })
+        ).json,
+      );
+      expect(toWork.thread?.accessMode).toBe('work');
+      expect(toWork.reply?.status).toBe('COMPLETED');
+      expect(toWork.reply?.content).toContain('WORK');
+
+      const res = PostChatMessageResponseSchema.parse(
+        (
+          await api('POST', `/chat/threads/${thread.id}/messages`, {
+            text: 'Сделай правку [scenario:chat_only]',
+            inputMode: 'text',
+          })
+        ).json,
+      );
+      const replyId = res.reply?.id ?? '';
+      await waitUntil(async () =>
+        chatEvents.some((m) => m.id === replyId && m.status !== 'QUEUED'),
+      );
+      const reply = chatEvents.find((m) => m.id === replyId && m.status !== 'QUEUED');
+      expect(reply?.status).toBe('COMPLETED');
+      expect(reply?.content).toContain('mode=acceptEdits');
+
+      const invocations = JSON.parse(
+        await readFile(path.join(repoDir, '.elsync', 'fake-claude-invocations.json'), 'utf8'),
+      ) as FakeClaudeInvocation[];
+      const inv = invocations.at(-1);
+      if (!inv) throw new Error('missing work invocation');
+      expect(inv.cwd).toBe(repoDir);
+      expect(inv.permissionMode).toBe('acceptEdits');
+      for (const tool of ['Read', 'Edit', 'Write', 'Bash', 'Glob', 'Grep']) {
+        expect(inv.allowedTools?.split(',')).toContain(tool);
+      }
+      const disallowed = inv.argv[inv.argv.indexOf('--disallowedTools') + 1] ?? '';
+      expect(disallowed).toContain('Bash(git push*)');
+      expect(disallowed).toContain('Read(./.env*)');
+      expect(inv.envNames).not.toContain('ELSYNC_MASTER_KEY');
+      expect(inv.envNames).not.toContain('DATABASE_URL');
+
+      const toRead = PostChatMessageResponseSchema.parse(
+        (
+          await api('POST', `/chat/threads/${thread.id}/messages`, {
+            text: '/read',
+            inputMode: 'text',
+          })
+        ).json,
+      );
+      expect(toRead.thread?.accessMode).toBe('read');
+
+      const provider = AiProviderSchema.parse(
+        (
+          await api('POST', '/providers', {
+            type: 'ANTHROPIC',
+            name: 'Work refuse provider',
+            apiKey: 'sk-ant-work-key-1234567890',
+          })
+        ).json,
+      );
+      const providerThread = ChatThreadSchema.parse(
+        (
+          await api('POST', '/chat/threads', {
+            title: 'Provider work',
+            target: { type: 'provider', providerId: provider.id, modelId: 'claude-sonnet-test' },
+          })
+        ).json,
+      );
+      const refused = PostChatMessageResponseSchema.parse(
+        (
+          await api('POST', `/chat/threads/${providerThread.id}/messages`, {
+            text: '/work',
+            inputMode: 'text',
+          })
+        ).json,
+      );
+      expect(refused.thread?.accessMode).toBe('read');
+      expect(refused.reply?.content).toContain('CLI');
+    } finally {
+      socket.disconnect();
+    }
+  });
 });

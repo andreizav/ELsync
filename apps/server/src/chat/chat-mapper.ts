@@ -21,6 +21,8 @@ export function toChatThreadDto(row: {
   scopeId?: string | null;
   rollingSummary?: string | null;
   archivedAt?: Date | null;
+  /** `chat_threads.mode`: `FILE_WRITE` = режим `/work`, иначе `read`. */
+  mode?: 'CHAT_ONLY' | 'FILE_WRITE';
   createdAt: Date;
   updatedAt: Date;
 }): ChatThread {
@@ -35,6 +37,7 @@ export function toChatThreadDto(row: {
     ...(row.scopeId != null && { scopeId: row.scopeId }),
     ...(row.rollingSummary != null && { rollingSummary: row.rollingSummary }),
     ...(row.archivedAt != null && { archivedAt: row.archivedAt.toISOString() }),
+    ...(row.mode !== undefined && { accessMode: row.mode === 'FILE_WRITE' ? 'work' : 'read' }),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

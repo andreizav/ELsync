@@ -7,6 +7,7 @@ import {
   DraftPromptSchema,
   PostChatMessageRequestSchema,
   UpdateChatThreadRequestSchema,
+  parseChatAccessCommand,
 } from './chat.js';
 
 const THREAD_ID = '01937a5e-0001-7000-8000-000000000001';
@@ -161,5 +162,19 @@ describe('ChatMessageSchema', () => {
         draftPrompt: { goal: 'ELEMENT', title: 'T', text: 'x', elementKind: 'RECEIVER' },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('parseChatAccessCommand', () => {
+  it('распознаёт /work и /read целым сообщением, без учёта регистра и пробелов', () => {
+    expect(parseChatAccessCommand('/work')).toBe('work');
+    expect(parseChatAccessCommand('  /WORK \n')).toBe('work');
+    expect(parseChatAccessCommand('/read')).toBe('read');
+  });
+
+  it('прочий текст и команды с аргументами — не переключение', () => {
+    expect(parseChatAccessCommand('/work сделай')).toBeNull();
+    expect(parseChatAccessCommand('work')).toBeNull();
+    expect(parseChatAccessCommand('/deploy')).toBeNull();
   });
 });

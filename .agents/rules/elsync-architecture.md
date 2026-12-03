@@ -24,7 +24,7 @@
     - запрещён отдельный процесс/контейнер на узел. Пользовательский/динамический код — **только** в песочнице QuickJS/WASM (`worker_threads`-пул, ≤ 128 МБ, ≤ 30 с, без `fs/process/env/net/секретов`); `eval`/`new Function`/`vm` для пользовательского кода запрещены;
     - внешним клиентам (REST/MCP) запрещены `file://`/`binary.uri` → `403 ARTIFACT_PATH_FORBIDDEN`; только inline JSON ≤ 256 КБ или `artifactId` из `POST /api/v1/artifacts/upload` в `tenantId + namespace`. Все вызовы — в `token_usage`.
 12. **Пульт («Мозг» vs «Руки»), DB-First:**
-    - Пульт и чат узла — строго **Read-Only** (`scopeType: 'PROJECT' | 'WORKFLOW' | 'NODE'`). Изменения кода/файлов — только `agent_instructions` → `agent_worktree` → git worktree.
+    - Пульт и чат узла — строго **Read-Only** (`scopeType: 'PROJECT' | 'WORKFLOW' | 'NODE'`). Изменения кода/файлов — только `agent_instructions` → `agent_worktree` → git worktree. Исключение — режим `/work` треда с CLI-целью (полный контроль над репозиторием по команде владельца, `/read` — назад).
     - **Ровно 2 записи на сообщение/инструкцию:** `INSERT (QUEUED)` + постановка в BullMQ, затем один финальный `UPDATE (COMPLETED | FAILED)`. Токены и шаги стримятся по Socket.IO **только в RAM**; покадровые апдейты в БД запрещены. Тяжёлые логи/диффы — на диск (`file://`, TTL 7–14 дней).
 13. **3-уровневое хранилище и RAG:**
     - Tier 1 Transit — отсев мусора и дедуп **до** записи в БД, STT/OCR в RAM/`tmpfs`, `wrapExternalData`;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildWorkChatArgsFor,
   CLAUDE_ALLOWED_TOOLS,
   CLAUDE_DISALLOWED_TOOLS,
   CLAUDE_READONLY_ALLOWED_TOOLS,
@@ -353,5 +354,44 @@ describe('Gemini CLI (V3-11c)', () => {
       ]),
     );
     expect(args.at(-1)).toBe('--prompt=SYS\n\n---\nЗадача:\n/вопрос');
+  });
+});
+
+describe('режим /work чата', () => {
+  const input = { prompt: 'сделай', systemPrompt: 'WORK', modelId: null };
+
+  it('Claude CLI: acceptEdits, полный набор инструментов, запрет push/reset --hard/rm -rf/.env', () => {
+    const args = buildWorkChatArgsFor('CLAUDE_CLI', input);
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('acceptEdits');
+    const allowed = (args[args.indexOf('--allowedTools') + 1] ?? '').split(',');
+    expect(allowed).toEqual(
+      expect.arrayContaining(['Read', 'Edit', 'Write', 'Bash', 'Glob', 'Grep']),
+    );
+    const denied = args[args.indexOf('--disallowedTools') + 1] ?? '';
+    expect(denied).toContain('Bash(git push*)');
+    expect(denied).toContain('Bash(git reset --hard*)');
+    expect(denied).toContain('Bash(rm -rf*)');
+    expect(denied).toContain('Read(./.env*)');
+    expect(args).not.toContain('plan');
+  });
+
+  it('agy: accept-edits, разрешены команды и запись, секреты запрещены', () => {
+    const args = buildWorkChatArgsFor('GEMINI_CLI', input, {
+      binPath: '/usr/local/bin/agy',
+      cwd: '/repo',
+    });
+    expect(args).toContain('accept-edits');
+    const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as {
+      permissions: { allow: string[]; deny: string[] };
+    };
+    expect(settings.permissions.allow).toContain('command(*)');
+    expect(settings.permissions.allow).toContain('write_file(*)');
+    expect(settings.permissions.deny).toContain('command(git push)');
+    expect(settings.permissions.deny).toContain('read_file(.env)');
+  });
+
+  it('Gemini CLI: --approval-mode yolo', () => {
+    const args = buildWorkChatArgsFor('GEMINI_CLI', input, { binPath: '/usr/local/bin/gemini' });
+    expect(args[args.indexOf('--approval-mode') + 1]).toBe('yolo');
   });
 });

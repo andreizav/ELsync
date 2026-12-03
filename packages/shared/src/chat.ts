@@ -18,6 +18,24 @@ export const ChatModeSchema = z.enum(['CHAT_ONLY', 'FILE_WRITE']);
 /** @deprecated V3-11b — см. `ChatModeSchema`. */
 export type ChatMode = z.infer<typeof ChatModeSchema>;
 
+/**
+ * Режим доступа треда: `read` (по умолчанию) — строго чтение; `work` — полный контроль CLI-агента
+ * над репозиторием (чтение, правка, создание, удаление файлов, shell), как у агента в IDE.
+ * Переключается командами чата `/work` и `/read`; хранится в колонке `chat_threads.mode`
+ * (`CHAT_ONLY` = `read`, `FILE_WRITE` = `work`). `work` доступен только для CLI-цели.
+ */
+export const ChatAccessModeSchema = z.enum(['read', 'work']);
+export type ChatAccessMode = z.infer<typeof ChatAccessModeSchema>;
+
+/** Команды переключения режима доступа чата. */
+export const CHAT_ACCESS_COMMANDS = { '/work': 'work', '/read': 'read' } as const;
+
+/** `/work` или `/read` (целиком сообщение, регистр не важен) → режим; иначе `null`. */
+export function parseChatAccessCommand(text: string): ChatAccessMode | null {
+  const cmd = text.trim().toLowerCase();
+  return cmd === '/work' || cmd === '/read' ? CHAT_ACCESS_COMMANDS[cmd] : null;
+}
+
 export const ChatRoleSchema = z.enum(['user', 'assistant', 'system']);
 
 /**
@@ -204,6 +222,8 @@ export const ChatThreadSchema = z.strictObject({
   updatedAt: IsoDateTimeSchema,
   /** Архивный тред: не показывается в списке по умолчанию. */
   archivedAt: IsoDateTimeSchema.optional(),
+  /** Режим доступа (`read` по умолчанию; `work` — после команды `/work`). */
+  accessMode: ChatAccessModeSchema.optional(),
 });
 export type ChatThread = z.infer<typeof ChatThreadSchema>;
 
@@ -307,5 +327,7 @@ export type PostChatMessageRequest = z.infer<typeof PostChatMessageRequestSchema
 export const PostChatMessageResponseSchema = z.strictObject({
   message: ChatMessageSchema,
   reply: ChatMessageSchema.optional(),
+  /** Обновлённый тред — после команд `/work` и `/read` (смена режима доступа). */
+  thread: ChatThreadSchema.optional(),
 });
 export type PostChatMessageResponse = z.infer<typeof PostChatMessageResponseSchema>;

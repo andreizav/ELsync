@@ -576,3 +576,114 @@ export function buildReadOnlyChatArgsFor(
   }
   return buildGeminiReadOnlyChatArgs(input);
 }
+
+// ── Режим `/work` чата: полный контроль CLI-агента над репозиторием ─────────────────────────
+
+/**
+ * Инструменты Claude CLI в режиме `/work`: всё, что есть у агента в IDE (чтение, правка, запись,
+ * shell без ограничения префиксов, веб, MCP).
+ */
+export const CLAUDE_WORK_ALLOWED_TOOLS = [
+  'Read',
+  'Edit',
+  'MultiEdit',
+  'Write',
+  'Glob',
+  'Grep',
+  'NotebookEdit',
+  'Bash',
+  'WebFetch',
+  'WebSearch',
+  'TodoWrite',
+  'Task',
+  'mcp__*',
+].join(',');
+
+/**
+ * Жёсткий минимум запретов и в `/work`: публикация наружу, разрушение истории, `rm -rf`
+ * и секреты (`.env*`, `secrets/**`) остаются недоступны.
+ */
+export const CLAUDE_WORK_DISALLOWED_TOOLS = [
+  'Bash(git push*)',
+  'Bash(git reset --hard*)',
+  'Bash(rm -rf*)',
+  'Read(./.env*)',
+  'Read(**/.env*)',
+  'Read(**/secrets/**)',
+  'Edit(./.env*)',
+  'Write(./.env*)',
+].join(',');
+
+const WORK_DENIED_SHELL = ['git push', 'git reset --hard', 'rm -rf'] as const;
+
+/** Claude CLI в режиме `/work`: `--permission-mode acceptEdits` + полный набор инструментов. */
+export function buildClaudeWorkChatArgs(input: CliReadOnlyChatArgsInput): string[] {
+  return buildCliBaseArgs(input.prompt, input.modelId, [
+    '--permission-mode',
+    'acceptEdits',
+    '--allowedTools',
+    CLAUDE_WORK_ALLOWED_TOOLS,
+    '--disallowedTools',
+    CLAUDE_WORK_DISALLOWED_TOOLS,
+    '--append-system-prompt',
+    input.systemPrompt,
+  ]);
+}
+
+/** `--settings` Antigravity CLI в режиме `/work`: разрешено всё, кроме push/reset/rm -rf и секретов. */
+export function buildAgyWorkSettings(input: {
+  cwd?: string | null | undefined;
+  authMode?: string | null | undefined;
+}): string {
+  return JSON.stringify({
+    agentMode: 'accept-edits',
+    toolPermission: 'always-proceed',
+    artifactReviewPolicy: 'always-proceed',
+    ...(input.cwd ? { trustedWorkspaces: [input.cwd] } : {}),
+    ...(input.authMode === 'api_key' && { modelProvider: 'gemini' }),
+    permissions: {
+      allow: ['command(*)', 'write_file(*)', 'mcp(*)', 'read_url(*)'],
+      deny: [
+        ...WORK_DENIED_SHELL.map((cmd) => `command(${cmd})`),
+        'read_file(.env)',
+        'read_file(.env.*)',
+        'read_file(**/secrets/**)',
+        'write_file(.env)',
+        'write_file(.env.*)',
+        'write_file(**/secrets/**)',
+      ],
+    },
+  });
+}
+
+/** Аргументы чата в режиме `/work` по типу и бинарю CLI-агента. */
+export function buildWorkChatArgsFor(
+  type: 'CLAUDE_CLI' | 'GEMINI_CLI',
+  input: CliReadOnlyChatArgsInput,
+  options?: ReadOnlyChatArgsOptions,
+): string[] {
+  if (type === 'CLAUDE_CLI') {
+    return buildClaudeWorkChatArgs(input);
+  }
+  if (isAgyBinPath(options?.binPath)) {
+    const args: string[] = [
+      '--mode',
+      'accept-edits',
+      '--output-format',
+      'stream-json',
+      '--disable-slash-commands',
+      '--settings',
+      buildAgyWorkSettings({ cwd: options?.cwd, authMode: options?.authMode }),
+    ];
+    const trimmedModel = input.modelId?.trim();
+    if (trimmedModel) args.push('--model', trimmedModel);
+    args.push(`--prompt=${geminiPromptWithContract(input.systemPrompt, input.prompt)}`);
+    return args;
+  }
+  const args = ['-o', 'stream-json', '--approval-mode', 'yolo', '--skip-trust'];
+  return [
+    ...withGeminiModel(args, input.modelId),
+    '-p',
+    geminiPromptWithContract(input.systemPrompt, input.prompt),
+  ];
+}

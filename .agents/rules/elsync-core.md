@@ -17,7 +17,7 @@
 4. Контракты — только в `packages/shared` (типы + Zod); в `apps/*` не дублировать.
 5. Любой запуск — через BullMQ с детерминированным `jobId`; в обход очереди — только в юнит-тестах. Состояние узлов — только БД/артефакты.
 6. Action = Tool: одна реализация для graph/api/mcp, `exposure` opt-in; пользовательский код — только QuickJS/WASM (≤ 128 МБ, ≤ 30 с).
-7. Пульт и чат — Read-Only; изменения кода — только `agent_instructions` → git worktree. Ровно 2 записи на сообщение (`INSERT QUEUED` + один `UPDATE`); стрим — только Socket.IO в RAM.
+7. Пульт и чат — Read-Only по умолчанию; изменения кода — `agent_instructions` → git worktree. Исключение (решение владельца): команда чата `/work` переводит тред с CLI-целью в режим полного контроля над `ELSYNC_REPO_DIR` (как агент в IDE; запрещены `git push`, `git reset --hard`, `rm -rf`, `.env`/секреты), `/read` — обратно. Ровно 2 записи на сообщение (`INSERT QUEUED` + один `UPDATE`); стрим — только Socket.IO в RAM.
 8. В Qdrant — только сжатые сводки/факты/досье с `raw_entry_ids[]`; сырые реплики — никогда.
 9. Ошибки не проглатываются: `PAUSED_ALERT` с продолжением с прерванного шага; `MOVE_TO_CLOUD` — только Verify-Before-Delete.
 10. UI-First: каждый тикет — видимый результат и скриншоты `pnpm ui:snap` в `reports/ui/<ticket>/`.
