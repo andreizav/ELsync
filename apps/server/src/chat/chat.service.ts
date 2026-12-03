@@ -248,6 +248,7 @@ export class ChatService {
         userMessageId: userRow.id,
         replyMessageId: replyRow.id,
         ...(body.context !== undefined && { context: body.context }),
+        ...(body.replyLength !== undefined && { replyLength: body.replyLength }),
       });
     } catch (error) {
       // Постановка не удалась — это и есть финальный UPDATE реплики (FAILED), не тихий сбой.

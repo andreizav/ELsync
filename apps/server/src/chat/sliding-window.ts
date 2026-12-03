@@ -56,6 +56,8 @@ export interface ChatPromptInput {
     text: string;
     /** V3-11b: документы реплики — только как данные (`wrapExternalData`). */
     attachments?: readonly { name: string; text: string }[];
+    /** Подсказка желаемой длины ответа (в пользовательской части, не в системном контракте). */
+    lengthHint?: string;
   };
 }
 
@@ -103,6 +105,7 @@ export function buildChatPrompt(input: ChatPromptInput): LlmMessage[] {
               .join('\n'),
         ]
       : []),
+    ...(input.userMessage.lengthHint ? [input.userMessage.lengthHint] : []),
   ];
   return [
     { role: 'system', content: input.systemContract },

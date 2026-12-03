@@ -5,7 +5,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import type { ConsoleContext } from '@elsync/shared';
+import type { ChatReplyLength, ConsoleContext } from '@elsync/shared';
 import { Queue, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { isMainRole, isWorkerRole } from '../app/process-role.js';
@@ -34,6 +34,8 @@ export interface ChatReplyJobData {
   replyMessageId: string;
   /** V3-11a: навигационный контекст пульта на момент отправки. */
   context?: ConsoleContext;
+  /** Желаемая длина ответа (подсказка в пользовательской реплике промпта). */
+  replyLength?: ChatReplyLength;
 }
 
 /** Детерминированный `jobId` (одна задача на реплику; `:` BullMQ в своих id не допускает). */

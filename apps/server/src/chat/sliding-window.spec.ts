@@ -80,3 +80,30 @@ describe('Sliding Window (V3-18)', () => {
     expect(last.indexOf('разбери')).toBeLessThan(last.indexOf('chat_attachment'));
   });
 });
+
+describe('buildChatPrompt: подсказка длины ответа', () => {
+  const base = {
+    systemContract: 'SYSTEM',
+    rollingSummary: null,
+    threadId: 't1',
+    window: [],
+    contextXml: '',
+  };
+
+  it('кладёт подсказку в пользовательскую часть, системный контракт не меняется', () => {
+    const messages = buildChatPrompt({
+      ...base,
+      userMessage: { id: 'u1', text: 'привет', lengthHint: 'Ответь кратко.' },
+    });
+    expect(messages[0]?.content).toBe('SYSTEM');
+    expect(messages.at(-1)?.content).toContain('Ответь кратко.');
+  });
+
+  it('без подсказки промпт не меняется', () => {
+    const messages = buildChatPrompt({
+      ...base,
+      userMessage: { id: 'u1', text: 'привет' },
+    });
+    expect(messages.at(-1)?.content).not.toContain('Ответь');
+  });
+});

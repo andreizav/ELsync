@@ -275,10 +275,16 @@ export const UpdateChatThreadRequestSchema = z
   });
 export type UpdateChatThreadRequest = z.infer<typeof UpdateChatThreadRequestSchema>;
 
+/** Желаемая длина ответа ассистента чата (подсказка модели, не жёсткий лимит токенов). */
+export const ChatReplyLengthSchema = z.enum(['short', 'normal', 'long']);
+export type ChatReplyLength = z.infer<typeof ChatReplyLengthSchema>;
+
 export const PostChatMessageRequestSchema = z.strictObject({
   text: z.string().trim().min(1).max(20_000),
   /** voice — текст получен через `POST /stt`. */
   inputMode: InputModeSchema.default('text'),
+  /** Длина ответа; не задана — `normal` (без отдельной подсказки). */
+  replyLength: ChatReplyLengthSchema.optional(),
   /**
    * V3-11a: где пользователь сейчас в системе (навигация → контекст). Только подсказка
    * Read-Only ассистенту; права и тред от неё не меняются.

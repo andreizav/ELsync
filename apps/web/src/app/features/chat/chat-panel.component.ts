@@ -15,8 +15,10 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import {
+  ChatReplyLengthSchema,
   nodeKindFromElementKind,
   type ChatMessage,
+  type ChatReplyLength,
   type ChatTarget,
   type ChatThread,
   type ChatToolCall,
@@ -49,6 +51,21 @@ import { SubagentChipsComponent } from '../../shared/subagent-chips/subagent-chi
 import { ChatComposerComponent, type ComposerSubmit } from './chat-composer.component';
 
 export type { ChatTargetOption } from '../../core/connected-models.service';
+
+const REPLY_LENGTH_STORAGE_KEY = 'elsync.chat.replyLength';
+
+/** Последняя выбранная длина ответа; при недоступном localStorage — `normal`. */
+function loadReplyLength(): ChatReplyLength {
+  try {
+    const parsed = ChatReplyLengthSchema.safeParse(
+      globalThis.localStorage?.getItem(REPLY_LENGTH_STORAGE_KEY),
+    );
+    return parsed.success ? parsed.data : 'normal';
+  } catch {
+    // Приватный режим / запрет хранилища: настройка просто не сохраняется между сессиями.
+    return 'normal';
+  }
+}
 
 /** Подсказки быстрых команд пустого пульта (ключи i18n). */
 const CONSOLE_HINTS: readonly string[] = [
@@ -145,7 +162,7 @@ const CONSOLE_HINTS: readonly string[] = [
               @if (msg.status === 'QUEUED') {
                 <!-- V3-18: ответ печатается потоком (chat.stream.delta, только RAM) -->
                 <p
-                  class="whitespace-pre-wrap text-[var(--el-text)] after:ml-0.5 after:animate-pulse after:text-[var(--el-accent)] after:content-['▍']"
+                  class="whitespace-pre-wrap text-base leading-relaxed text-[var(--el-text)] after:ml-0.5 after:animate-pulse after:text-[var(--el-accent)] after:content-['▍']"
                   data-testid="chat-streaming"
                   aria-live="polite"
                   [textContent]="streamText(msg.id)"
@@ -159,9 +176,15 @@ const CONSOLE_HINTS: readonly string[] = [
                 <p class="text-[11px] font-semibold text-[var(--el-danger)]" role="alert">
                   {{ 'CHAT.REPLY_FAILED' | translate }}
                 </p>
-                <p class="whitespace-pre-wrap text-[var(--el-text-muted)]">{{ msg.content }}</p>
+                <p
+                  class="whitespace-pre-wrap text-base leading-relaxed text-[var(--el-text-muted)]"
+                >
+                  {{ msg.content }}
+                </p>
               } @else {
-                <p class="whitespace-pre-wrap text-[var(--el-text)]">{{ msg.content }}</p>
+                <p class="whitespace-pre-wrap text-base leading-relaxed text-[var(--el-text)]">
+                  {{ msg.content }}
+                </p>
               }
 
               @if (toolCallsFor(msg).length > 0) {
@@ -350,7 +373,9 @@ const CONSOLE_HINTS: readonly string[] = [
                 <span class="font-semibold uppercase">user</span>
                 <span>{{ 'COMMON.LOADING' | translate }}</span>
               </div>
-              <p class="whitespace-pre-wrap text-[var(--el-text)]">{{ pending }}</p>
+              <p class="whitespace-pre-wrap text-base leading-relaxed text-[var(--el-text)]">
+                {{ pending }}
+              </p>
             </li>
           }
         </ul>
@@ -375,6 +400,7 @@ const CONSOLE_HINTS: readonly string[] = [
         <els-chat-composer
           #composer
           [(text)]="draftText"
+          [(replyLength)]="replyLength"
           [options]="targetOptions()"
           [selectedKey]="selectedTargetKey()"
           [targetUnavailable]="targetUnavailable()"
@@ -435,6 +461,8 @@ export class ChatPanelComponent {
   readonly messages = signal<ChatMessage[]>([]);
   readonly draftText = signal('');
   readonly sending = signal(false);
+  /** Длина ответа — выбор пользователя, помнится между сессиями. */
+  readonly replyLength = signal<ChatReplyLength>(loadReplyLength());
   readonly pendingUserText = signal<string | null>(null);
   readonly errorText = signal<string | null>(null);
   /** V3-18: накопленный текст потоковых ответов (`chat.stream.delta`) по id реплики — только RAM. */
@@ -501,6 +529,14 @@ export class ChatPanelComponent {
   });
 
   constructor() {
+    effect(() => {
+      const value = this.replyLength();
+      try {
+        globalThis.localStorage?.setItem(REPLY_LENGTH_STORAGE_KEY, value);
+      } catch {
+        // Хранилище недоступно — выбор действует только в текущей сессии.
+      }
+    });
     void this.models.ensureLoaded().then(() => {
       this.pickDefaultTarget();
       const current = this.selectedTarget();
@@ -723,6 +759,7 @@ export class ChatPanelComponent {
       const response = await this.api.postChatMessage(currentThread.id, {
         text,
         inputMode: this.inputMode,
+        replyLength: this.replyLength(),
         ...(context && { context }),
         ...(submit.attachments.length > 0 && { attachments: submit.attachments }),
       });

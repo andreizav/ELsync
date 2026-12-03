@@ -2,6 +2,7 @@ import path from 'node:path';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   ChatAttachmentListSchema,
+  type ChatReplyLength,
   ConsoleSettingsSectionSchema,
   type ChatCard,
   type ChatThread,
@@ -64,18 +65,29 @@ export const CHAT_RESPONSE_SCHEMA = {
 };
 
 /** Системный контракт провайдерного чата — неизменен между вызовами (Prompt Caching). */
-export /** Реплика пользователя, на которую отвечает воркер (вложения — JSON из БД, V3-11b). */
+/** Реплика пользователя, на которую отвечает воркер (вложения — JSON из БД, V3-11b). */
 interface ChatUserTurn {
   id: string;
   content: string;
   attachments: unknown;
+  /** Желаемая длина ответа из задачи очереди (не хранится в БД). */
+  replyLength?: ChatReplyLength;
 }
+
+/** Подсказка длины в пользовательской реплике (не в системном контракте — кэш промпта сохраняется). */
+const REPLY_LENGTH_HINTS: Record<ChatReplyLength, string | undefined> = {
+  short: 'Ответь кратко: 1–3 предложения, без вступлений и повторов.',
+  normal: undefined,
+  long: 'Ответь подробно: раскрой детали, шаги и примеры, где это уместно.',
+};
 
 function userMessageForPrompt(user: ChatUserTurn): ChatPromptInput['userMessage'] {
   const parsed = ChatAttachmentListSchema.safeParse(user.attachments ?? []);
+  const lengthHint = user.replyLength ? REPLY_LENGTH_HINTS[user.replyLength] : undefined;
   return {
     id: user.id,
     text: user.content,
+    ...(lengthHint !== undefined && { lengthHint }),
     ...(parsed.success &&
       parsed.data.length > 0 && {
         attachments: parsed.data.map((doc) => ({ name: doc.name, text: doc.text })),
@@ -177,10 +189,11 @@ export class ChatEngineService {
         userRow.content,
         job.context,
       );
+      const user: ChatUserTurn = { ...userRow, replyLength: job.replyLength };
       const generated =
         thread.target.type === 'cli'
-          ? await this.generateWithCli(tenantId, thread, window, contextXml, userRow, emit)
-          : await this.generateWithProvider(tenantId, thread, window, contextXml, userRow, (d) =>
+          ? await this.generateWithCli(tenantId, thread, window, contextXml, user, emit)
+          : await this.generateWithProvider(tenantId, thread, window, contextXml, user, (d) =>
               emit(extractor.push(d)),
             );
       final = {
