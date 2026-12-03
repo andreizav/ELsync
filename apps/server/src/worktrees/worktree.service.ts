@@ -14,6 +14,7 @@ import {
   type AgentJobKindV3,
   type AgentJobStatus,
   type AgentJobView,
+  type AgentTaskItem,
   type AgentMessage,
   type DiffFile,
   type GateCheckResult,
@@ -341,6 +342,20 @@ export class WorktreeService {
     });
 
     return toAgentJobView(job);
+  }
+
+  /** Незавершённые задачи (не опубликованы и не отброшены) — для экрана «Текущие задачи». */
+  async listActiveJobs(tenantId: string): Promise<AgentTaskItem[]> {
+    const rows = await this.prisma.agentJob.findMany({
+      where: { tenantId, status: { notIn: ['PUBLISHED', 'DISCARDED'] } },
+      include: { worktree: { select: { branch: true } } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      take: 100,
+    });
+    return rows.map((row) => ({
+      ...toAgentJobView(row),
+      branch: row.worktree?.branch ?? null,
+    }));
   }
 
   async getJob(tenantId: string, jobId: string): Promise<AgentJobView> {

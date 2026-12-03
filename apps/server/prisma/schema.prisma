@@ -1158,6 +1158,8 @@ model ChatThread {
   worktreeJobId    String?       @map("worktree_job_id")
   createdAt        DateTime      @default(now()) @map("created_at")
   updatedAt        DateTime      @updatedAt @map("updated_at")
+  /// Архив треда: скрыт из списка по умолчанию, восстанавливается сбросом в null.
+  archivedAt       DateTime?     @map("archived_at")
 
   tenant            Tenant             @relation(fields: [tenantId], references: [id])
   workflow          Workflow?          @relation(fields: [workflowId], references: [id], onDelete: SetNull)

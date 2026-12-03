@@ -5,6 +5,7 @@ import {
   type AgentGatesResult,
   type AgentJobView,
   type AgentMessage,
+  type AgentTaskItem,
   type PublishAgentJobResponse,
   type RebaseAgentJobResponse,
   type WorktreeDiff,
@@ -20,6 +21,12 @@ const idPipe = new ZodValidationPipe(IdSchema);
 @Controller('agent-jobs')
 export class WorktreesController {
   constructor(private readonly worktrees: WorktreeService) {}
+
+  @Get()
+  @RequireAction('view')
+  listJobs(@Origin() origin: RequestOrigin): Promise<AgentTaskItem[]> {
+    return this.worktrees.listActiveJobs(origin.tenantId);
+  }
 
   @Get(':id')
   @RequireAction('view')

@@ -995,7 +995,32 @@
       "SETTINGS_1": "Which models are connected right now?",
       "SETTINGS_2": "Help me connect a provider",
       "JOB_1": "What is the agent doing now?"
-    }
+    },
+    "TASKS": "Tasks",
+    "TASKS_COUNT": "Tasks: {{count}}",
+    "TASKS_REFRESH": "Refresh",
+    "TASKS_ERROR": "Could not load tasks",
+    "TASKS_EMPTY": "No open tasks",
+    "TASK_DISCARD": "Cancel task",
+    "TASK_DISCARD_CONFIRM": "Really cancel? The branch will be deleted",
+    "TASK_STATUS": {
+      "QUEUED": "Queued",
+      "PREPARING": "Preparing",
+      "RUNNING": "Running",
+      "WAITING_USER": "Waiting for reply",
+      "TESTING": "Testing",
+      "READY_FOR_REVIEW": "Ready for review",
+      "PUBLISHING": "Publishing",
+      "FAILED": "Failed",
+      "PUBLISHED": "Published",
+      "DISCARDED": "Cancelled"
+    },
+    "SHOW_ARCHIVED": "Archive ({{count}})",
+    "SHOW_ACTIVE": "Active chats",
+    "THREAD_ARCHIVE": "Archive",
+    "THREAD_RESTORE": "Restore",
+    "THREAD_DELETE": "Delete",
+    "THREAD_DELETE_CONFIRM": "Really delete?"
   },
   "OVERVIEW": {
     "TITLE": "Overview",

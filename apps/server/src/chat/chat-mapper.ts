@@ -20,6 +20,7 @@ export function toChatThreadDto(row: {
   scopeType?: ChatScopeTypeV3;
   scopeId?: string | null;
   rollingSummary?: string | null;
+  archivedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): ChatThread {
@@ -33,6 +34,7 @@ export function toChatThreadDto(row: {
     ...(row.scopeType !== undefined && { scopeType: chatScopeTypeFromV3(row.scopeType) }),
     ...(row.scopeId != null && { scopeId: row.scopeId }),
     ...(row.rollingSummary != null && { rollingSummary: row.rollingSummary }),
+    ...(row.archivedAt != null && { archivedAt: row.archivedAt.toISOString() }),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

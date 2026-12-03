@@ -202,6 +202,8 @@ export const ChatThreadSchema = z.strictObject({
   namespace: z.string().min(1).max(200).optional(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
+  /** Архивный тред: не показывается в списке по умолчанию. */
+  archivedAt: IsoDateTimeSchema.optional(),
 });
 export type ChatThread = z.infer<typeof ChatThreadSchema>;
 
@@ -269,6 +271,8 @@ export const UpdateChatThreadRequestSchema = z
   .strictObject({
     title: ChatTitleSchema.optional(),
     target: ChatTargetSchema.optional(),
+    /** true — в архив, false — вернуть из архива. */
+    archived: z.boolean().optional(),
   })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
     message: 'нужно хотя бы одно поле',

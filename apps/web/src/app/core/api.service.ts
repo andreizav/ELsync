@@ -6,6 +6,7 @@ import type {
   AgentInstructionLogResponse,
   AgentInstructionView,
   AgentJobView,
+  AgentTaskItem,
   AgentMessage,
   AgentPrompt,
   AiProvider,
@@ -359,6 +360,11 @@ export class ApiService {
 
   createAgentInstruction(body: CreateAgentInstructionRequestV3): Promise<AgentInstructionView> {
     return firstValueFrom(this.http.post<AgentInstructionView>(`${BASE}/agent-instructions`, body));
+  }
+
+  /** Текущие (незавершённые) агентские задачи для экрана «Задачи». */
+  listAgentTasks(): Promise<AgentTaskItem[]> {
+    return firstValueFrom(this.http.get<AgentTaskItem[]>(`${BASE}/agent-jobs`));
   }
 
   createAgentJob(body: AgentPrompt): Promise<AgentJobView> {

@@ -361,7 +361,7 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
             [routerLink]="item.path"
             routerLinkActive="text-[var(--el-accent)]"
             [routerLinkActiveOptions]="{ exact: item.exact }"
-            class="relative flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] text-[var(--el-text-muted)] no-underline"
+            class="relative flex min-w-0 flex-1 flex-col items-center gap-0.5 px-0 py-1.5 text-[9px] leading-tight tracking-[-0.04em] text-[var(--el-text-muted)] no-underline"
             [attr.data-testid]="'bottom-' + item.testId"
           >
             <svg
@@ -378,7 +378,9 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
                 <path [attr.d]="d" />
               }
             </svg>
-            <span class="max-w-full truncate">{{ item.labelKey | translate }}</span>
+            <span class="max-w-full whitespace-nowrap text-center">{{
+              item.labelKey | translate
+            }}</span>
             @if (item.path === '/alerts' && store.openAlertsCount() > 0) {
               <span
                 class="absolute right-1/4 top-0.5 rounded-full bg-[var(--el-danger)] px-1 text-[9px] font-semibold leading-4 text-white"
@@ -390,24 +392,24 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
         }
         <button
           type="button"
-          class="flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px]"
+          class="flex min-w-0 flex-1 flex-col items-center gap-0.5 px-0 py-1.5 text-[9px] leading-tight tracking-[-0.04em]"
           [class]="phone.open() ? 'text-[var(--el-accent)]' : 'text-[var(--el-text-muted)]'"
           [attr.aria-pressed]="phone.open()"
           data-testid="bottom-phone-toggle"
           (click)="phone.toggle()"
         >
           <span aria-hidden="true" class="text-base leading-none">💬</span>
-          <span>{{ 'PHONE.TITLE' | translate }}</span>
+          <span class="whitespace-nowrap text-center">{{ 'PHONE.TITLE' | translate }}</span>
         </button>
         <button
           type="button"
-          class="flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] text-[var(--el-text-muted)]"
+          class="flex min-w-0 flex-1 flex-col items-center gap-0.5 px-0 py-1.5 text-[9px] leading-tight tracking-[-0.04em] text-[var(--el-text-muted)]"
           [attr.aria-pressed]="treeOpen()"
           data-testid="bottom-tree-toggle"
           (click)="toggleTree()"
         >
           <span aria-hidden="true" class="text-base leading-none">☰</span>
-          <span>{{ 'NAV.TREE' | translate }}</span>
+          <span class="whitespace-nowrap text-center">{{ 'NAV.TREE' | translate }}</span>
         </button>
       </nav>
 
