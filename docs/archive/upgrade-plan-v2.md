@@ -1,3 +1,5 @@
+> **Архив (план U01–U09 V2).** Заменено V3: [docs/spec.md](../spec.md), [docs/v3-refactor-plan.md](../v3-refactor-plan.md). Нормативно только там, где V3-спека явно ссылается на этот файл.
+
 # elsync — Аудит репозитория (Gap Analysis) и План эволюции V2
 
 > Базовая ветка аудита: `feat/p2-branch-lag-experience` (`b0a6a41`, поверх `main` = `b8ae808`).

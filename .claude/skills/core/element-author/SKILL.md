@@ -5,6 +5,8 @@ description: Создание и правка элементов каталог�
 
 # Создание элементов каталога (element-author)
 
+> **Переход на V3 (2026-12-03).** Целевой словарь и контракты — `docs/spec.md` (V3: Workflow / Node / Trigger / Action / Destination, `INodeExecutionData`). До тикета V3-08 (`docs/v3-refactor-plan.md`) код и этот скилл используют имена V2; ссылки вида `§N` ведут в `docs/archive/spec-v2.md`. В V3-08 скилл переименовывается в `node-author`.
+
 Используется при разработке новых или доработке существующих элементов (`CREATE_ELEMENT`, `EDIT_NODE`, а также при нехватке элемента в `CREATE_ROUTINE`).
 
 ## 1. Структура элемента в репозитории (§10.7)
