@@ -562,7 +562,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
       tenantId,
       'agent.job.status',
       { jobId, status, ...(previewUrl !== undefined && { previewUrl }) },
-      { jobId, ...(routineId ? { routineId } : {}) },
+      { jobId, ...(routineId ? { workflowId: routineId } : {}) },
     );
   }
 }

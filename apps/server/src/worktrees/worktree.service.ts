@@ -944,7 +944,7 @@ export class WorktreeService {
         tenantId,
         'agent.job.status',
         { jobId: job.id, status: 'FAILED' },
-        { jobId: job.id, ...(routineId && { routineId }) },
+        { jobId: job.id, ...(routineId && { workflowId: routineId }) },
       );
 
       throw new ElsyncError(

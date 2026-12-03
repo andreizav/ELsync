@@ -7,27 +7,27 @@ import { ApiService } from '../core/api.service';
 import { ShellStoreService } from '../core/shell-store.service';
 import { apiErrorMessage } from '../core/api-error';
 
-export interface RenameRoutineDialogData {
+export interface RenameWorkflowDialogData {
   id: string;
   name: string;
 }
 
 @Component({
-  selector: 'els-rename-routine-dialog',
+  selector: 'els-rename-workflow-dialog',
   imports: [FormsModule, MatButtonModule, MatDialogModule, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h1 mat-dialog-title class="!text-base !font-semibold !text-[var(--el-text)]">
-      {{ 'DIALOGS.RENAME_ROUTINE_TITLE' | translate }}
+      {{ 'DIALOGS.RENAME_WORKFLOW_TITLE' | translate }}
     </h1>
     <form (ngSubmit)="submit()">
       <mat-dialog-content class="flex flex-col gap-3 !pt-1 min-w-80">
         <div class="flex flex-col gap-1">
-          <label for="rename-routine" class="text-xs font-medium text-[var(--el-text-muted)]">
-            {{ 'DIALOGS.ROUTINE_NAME_LABEL' | translate }}
+          <label for="rename-workflow" class="text-xs font-medium text-[var(--el-text-muted)]">
+            {{ 'DIALOGS.WORKFLOW_NAME_LABEL' | translate }}
           </label>
           <input
-            id="rename-routine"
+            id="rename-workflow"
             name="name"
             type="text"
             required
@@ -56,9 +56,9 @@ export interface RenameRoutineDialogData {
     </form>
   `,
 })
-export class RenameRoutineDialogComponent {
-  readonly dialogRef = inject(MatDialogRef<RenameRoutineDialogComponent>);
-  readonly data = inject<RenameRoutineDialogData>(MAT_DIALOG_DATA);
+export class RenameWorkflowDialogComponent {
+  readonly dialogRef = inject(MatDialogRef<RenameWorkflowDialogComponent>);
+  readonly data = inject<RenameWorkflowDialogData>(MAT_DIALOG_DATA);
   private readonly api = inject(ApiService);
   private readonly store = inject(ShellStoreService);
   private readonly translate = inject(TranslateService);
@@ -73,10 +73,10 @@ export class RenameRoutineDialogComponent {
     this.submitting.set(true);
     this.errorText.set('');
     try {
-      await this.api.updateRoutine(this.data.id, { name: trimmed });
+      await this.api.updateWorkflow(this.data.id, { name: trimmed });
       await this.store.refreshTree();
-      if (this.store.activeRoutineId() === this.data.id) {
-        await this.store.loadRoutine(this.data.id);
+      if (this.store.activeWorkflowId() === this.data.id) {
+        await this.store.loadWorkflow(this.data.id);
       }
       this.dialogRef.close(true);
     } catch (error) {

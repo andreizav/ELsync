@@ -16,12 +16,12 @@ import {
   RoutineExportSchema,
   RoutineImportResponseSchema,
   PayloadSnapshotViewSchema,
-  RunProgressSchema,
   RunStepViewSchema,
   RunViewSchema,
+  WorkflowRunProgressSchema,
   type NodeInput,
   type PipelineDataPayload,
-  type RunProgress,
+  type WorkflowRunProgress,
   nodeKindFromElementKind,
 } from '@elsync/shared';
 import { io, type Socket } from 'socket.io-client';
@@ -465,14 +465,14 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
   it('100 items → прогресс Socket.IO до 100/100 и итог SUCCEEDED', async () => {
     const { routineId } = await createThreeNodeRoutine({ name: 'Сто элементов', count: 100 });
     const socket = await connectSocket();
-    const progresses: RunProgress[] = [];
+    const progresses: WorkflowRunProgress[] = [];
 
     try {
       await new Promise<void>((resolve) => {
-        socket.emit('subscribe', { room: `routine:${routineId}` }, () => resolve());
+        socket.emit('subscribe', { room: `workflow:${routineId}` }, () => resolve());
       });
-      socket.on('run.progress', (env: { data: unknown }) => {
-        progresses.push(RunProgressSchema.parse(env.data));
+      socket.on('workflow.run.progress', (env: { data: unknown }) => {
+        progresses.push(WorkflowRunProgressSchema.parse(env.data));
       });
 
       const started = await api('POST', `/routines/${routineId}/runs`, {});

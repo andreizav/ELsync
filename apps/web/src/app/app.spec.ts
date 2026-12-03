@@ -17,7 +17,7 @@ describe('App', () => {
 
     expect(root.querySelector('.shell')).not.toBeNull();
     expect(root.querySelector('.shell els-top-bar')).not.toBeNull();
-    expect(root.querySelector('.shell els-routine-tree')).not.toBeNull();
+    expect(root.querySelector('.shell els-workflow-tree')).not.toBeNull();
     expect(root.querySelector('.shell router-outlet')).not.toBeNull();
   });
 });

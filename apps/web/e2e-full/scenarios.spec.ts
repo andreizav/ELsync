@@ -33,10 +33,10 @@ test('Сценарий 1: промпт → DEMO-граф → прогон 100/10
   page,
 }) => {
   const errors = collectConsoleErrors(page);
-  await page.goto('/routines');
+  await page.goto('/workflows');
 
   // Этап 1: мастер.
-  await page.getByTestId('create-routine-btn').click();
+  await page.getByTestId('create-workflow-btn').click();
   await page.getByTestId('wizard-next').click();
   await page.getByTestId('wizard-name').fill('Ч/б фото');
   await page
@@ -45,16 +45,16 @@ test('Сценарий 1: промпт → DEMO-граф → прогон 100/10
   await page.getByTestId('wizard-build').click();
 
   // Экран сборки: граф появляется на холсте, затем Этап 2 (DEMO).
-  await expect(page).toHaveURL(/\/routines\/[0-9a-f-]{36}$/);
-  const routineId = page.url().split('/').at(-1) ?? '';
+  await expect(page).toHaveURL(/\/workflows\/[0-9a-f-]{36}$/);
+  const workflowId = page.url().split('/').at(-1) ?? '';
   const nodes = page.locator('[data-node-id]');
   await expect(nodes).toHaveCount(3, { timeout: 90_000 });
   await expect(page.locator('[data-node-status="DEMO"]')).toHaveCount(3);
-  const panel = page.getByTestId('routine-job-panel');
+  const panel = page.getByTestId('workflow-job-panel');
   await expect(panel.getByTestId('job-status')).toHaveText('Готово к проверке', {
     timeout: 90_000,
   });
-  await expect(page.getByTestId('workspace-routine-status')).toHaveText('DEMO');
+  await expect(page.getByTestId('workspace-workflow-status')).toHaveText('DEMO');
 
   // Пробный прогон в превью: 100 / 100.
   await page.getByRole('button', { name: /Пробный прогон/ }).click();
@@ -62,9 +62,9 @@ test('Сценарий 1: промпт → DEMO-граф → прогон 100/10
   await expect(progress).toContainText('100 / 100', { timeout: 120_000 });
   await expect(progress).toContainText('Успешно');
 
-  // Чат манипулятора: «запускай при добавлении нового фото» → DRIVE_CHANGES-триггер.
-  const manipulator = page.locator('[data-node-id]').filter({ hasText: 'image.grayscale' });
-  await manipulator.click();
+  // Чат действия: «запускай при добавлении нового фото» → drive_changes триггер на TRIGGER-узле.
+  const actionNode = page.locator('[data-node-id]').filter({ hasText: /image\.grayscale/ });
+  await actionNode.click();
   await panel.getByTestId('job-message-input').fill('запускай при добавлении нового фото');
   await panel.getByTestId('job-message-send').click();
   await expect(panel.getByTestId('job-feed')).toContainText('Добавлен триггер DRIVE_CHANGES', {
@@ -73,10 +73,12 @@ test('Сценарий 1: промпт → DEMO-граф → прогон 100/10
   await expect(panel.getByTestId('job-status')).toHaveText('Готово к проверке', {
     timeout: 90_000,
   });
-  const detail = (await (await page.request.get(`/api/v1/routines/${routineId}`)).json()) as {
-    draftVersion: { graph: { triggers: { type: string }[] } };
+  const detail = (await (await page.request.get(`/api/v1/workflows/${workflowId}`)).json()) as {
+    draftVersion: { graph: { nodes: { activation?: { mode: string } }[] } };
   };
-  expect(detail.draftVersion.graph.triggers.map((t) => t.type)).toEqual(['DRIVE_CHANGES']);
+  expect(detail.draftVersion.graph.nodes.map((n) => n.activation?.mode).filter(Boolean)).toEqual([
+    'poll',
+  ]);
 
   // Done по всем узлам DEMO.
   const nodeIds = await nodes.evaluateAll((els) =>
@@ -98,10 +100,10 @@ test('Сценарий 1: промпт → DEMO-граф → прогон 100/10
   await expect(panel.getByTestId('gates-result')).toContainText('✓ allowlist');
   await expect(panel.getByTestId('publish-job')).toBeEnabled();
   await panel.getByTestId('publish-job').click();
-  await expect(page.getByTestId('workspace-routine-status')).toHaveText('Опубликовано', {
+  await expect(page.getByTestId('workspace-workflow-status')).toHaveText('Опубликовано', {
     timeout: 120_000,
   });
-  await expect(page.getByTestId('routine-job-panel')).toHaveCount(0);
+  await expect(page.getByTestId('workflow-job-panel')).toHaveCount(0);
 
   // Ветка и worktree удалены, SKILL.md рутины в main.
   const { repoDir, worktreesDir } = state();
@@ -162,9 +164,9 @@ test('Чат: draftPrompt → мастер рутины с тем же текс�
 
   await input.fill('Подготовь промпт для рутины ч/б фото');
   await page.getByRole('button', { name: 'Отправить' }).last().click();
-  const routineCard = page.getByTestId('draft-prompt-card').last();
-  await expect(routineCard).toContainText('Ч/б копии фото', { timeout: 60_000 });
-  await routineCard.getByTestId('draft-prompt-test-routine').click();
+  const workflowCard = page.getByTestId('draft-prompt-card').last();
+  await expect(workflowCard).toContainText('Ч/б копии фото', { timeout: 60_000 });
+  await workflowCard.getByTestId('draft-prompt-test-workflow').click();
   await expect(page.getByTestId('wizard-prompt')).toHaveValue(
     'Бери новые фото из папки Drive и сохраняй ч/б копии в соседнюю папку',
   );
@@ -177,13 +179,11 @@ test('Чат: draftPrompt → мастер рутины с тем же текс�
 
   await input.fill('Подготовь промпт для нового элемента Telegram');
   await page.getByRole('button', { name: 'Отправить' }).last().click();
-  const elementCard = page
-    .getByTestId('draft-prompt-card')
-    .filter({ hasText: 'Источник Telegram' });
-  await expect(elementCard).toBeVisible({ timeout: 60_000 });
-  await elementCard.getByTestId('draft-prompt-create-element').click();
-  await expect(page.getByTestId('element-kind')).toHaveValue('SOURCE');
-  await expect(page.getByTestId('element-prompt')).toHaveValue(
+  const nodeCard = page.getByTestId('draft-prompt-card').filter({ hasText: 'Источник Telegram' });
+  await expect(nodeCard).toBeVisible({ timeout: 60_000 });
+  await nodeCard.getByTestId('draft-prompt-create-node').click();
+  await expect(page.getByTestId('node-kind')).toHaveValue('TRIGGER');
+  await expect(page.getByTestId('node-prompt')).toHaveValue(
     'Создай источник сообщений Telegram-бота',
   );
   expect(errors).toEqual([]);

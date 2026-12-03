@@ -7,12 +7,12 @@ import {
   viewChild,
 } from '@angular/core';
 import type {
-  ElementCatalogItem,
-  ElementKind,
-  GraphEdge,
-  GraphNode,
-  RoutineGraph,
-  RunProgress,
+  GraphEdgeV3,
+  GraphNodeV3,
+  NodeCatalogItem,
+  NodeKind,
+  WorkflowGraph,
+  WorkflowRunProgress,
 } from '@elsync/shared';
 import {
   FCanvasComponent,
@@ -24,9 +24,9 @@ import {
 } from '@foblex/flow';
 import { TranslatePipe } from '@ngx-translate/core';
 
-/** Холст графа рутины на базе @foblex/flow (§14.2). */
+/** Холст графа сценария на базе @foblex/flow (§14.2). */
 @Component({
-  selector: 'els-routine-canvas',
+  selector: 'els-workflow-canvas',
   imports: [FFlowModule, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
@@ -138,7 +138,7 @@ import { TranslatePipe } from '@ngx-translate/core';
               [attr.data-node-status]="node.status"
               (click)="selectNode(node.id, $event)"
             >
-              @if (hasTargetConnector(node.id, node.elementKey)) {
+              @if (hasTargetConnector(node.id, node.nodeType)) {
                 <div
                   fConnector
                   fConnectorType="target"
@@ -148,7 +148,7 @@ import { TranslatePipe } from '@ngx-translate/core';
                 ></div>
               }
 
-              @if (hasSourceConnector(node.id, node.elementKey)) {
+              @if (hasSourceConnector(node.id, node.nodeType)) {
                 <div
                   fConnector
                   fConnectorType="source"
@@ -161,7 +161,7 @@ import { TranslatePipe } from '@ngx-translate/core';
               <div class="flex items-start justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-1.5">
                   <span aria-hidden="true" class="text-xs text-[var(--el-text-muted)]">
-                    {{ kindGlyph(resolveKind(node.elementKey)) }}
+                    {{ kindGlyph(resolveKind(node.nodeType)) }}
                   </span>
                   <span class="truncate text-xs font-semibold text-[var(--el-text)]">
                     {{ node.label }}
@@ -177,7 +177,7 @@ import { TranslatePipe } from '@ngx-translate/core';
               </div>
 
               <div class="mt-1 truncate font-mono text-[11px] text-[var(--el-text-muted)]">
-                {{ node.elementKey }}
+                {{ node.nodeType }}
               </div>
 
               <div
@@ -258,10 +258,10 @@ import { TranslatePipe } from '@ngx-translate/core';
     </div>
   `,
 })
-export class RoutineCanvasComponent {
-  readonly graph = input.required<RoutineGraph>();
-  readonly runProgress = input<RunProgress | null>(null);
-  readonly elements = input<ElementCatalogItem[]>([]);
+export class WorkflowCanvasComponent {
+  readonly graph = input.required<WorkflowGraph>();
+  readonly runProgress = input<WorkflowRunProgress | null>(null);
+  readonly nodes = input<NodeCatalogItem[]>([]);
   readonly selectedNodeId = input<string | null>(null);
 
   readonly nodeSelected = output<string | null>();
@@ -275,9 +275,9 @@ export class RoutineCanvasComponent {
 
   readonly totalItems = computed(() => this.runProgress()?.itemsTotal ?? null);
 
-  private readonly elementKindsByKey = computed(() => {
-    const map = new Map<string, ElementKind>();
-    for (const item of this.elements()) {
+  private readonly nodeKindsByKey = computed(() => {
+    const map = new Map<string, NodeKind>();
+    for (const item of this.nodes()) {
       map.set(item.manifest.key, item.manifest.kind);
     }
     return map;
@@ -307,44 +307,44 @@ export class RoutineCanvasComponent {
     return `out:${nodeId}`;
   }
 
-  edgeSourceConnectorId(edge: GraphEdge): string {
+  edgeSourceConnectorId(edge: GraphEdgeV3): string {
     return this.sourceConnectorId(edge.from);
   }
 
-  edgeTargetConnectorId(edge: GraphEdge): string {
+  edgeTargetConnectorId(edge: GraphEdgeV3): string {
     return this.targetConnectorId(edge.to);
   }
 
-  hasTargetConnector(nodeId: string, elementKey: string): boolean {
+  hasTargetConnector(nodeId: string, nodeType: string): boolean {
     if (this.incomingNodeIds().has(nodeId)) return true;
-    return this.resolveKind(elementKey) !== 'SOURCE';
+    return this.resolveKind(nodeType) !== 'TRIGGER';
   }
 
-  hasSourceConnector(nodeId: string, elementKey: string): boolean {
+  hasSourceConnector(nodeId: string, nodeType: string): boolean {
     if (this.outgoingNodeIds().has(nodeId)) return true;
-    return this.resolveKind(elementKey) !== 'RECEIVER';
+    return this.resolveKind(nodeType) !== 'DESTINATION';
   }
 
-  resolveKind(elementKey: string): ElementKind {
-    const known = this.elementKindsByKey().get(elementKey);
+  resolveKind(nodeType: string): NodeKind {
+    const known = this.nodeKindsByKey().get(nodeType);
     if (known) return known;
-    if (/\.(source|trigger)$/.test(elementKey)) return 'SOURCE';
-    if (/\.(receiver|destination|delivery)$/.test(elementKey)) return 'RECEIVER';
-    return 'MANIPULATOR';
+    if (/\.(source|trigger)$/.test(nodeType)) return 'TRIGGER';
+    if (/\.(receiver|destination|delivery)$/.test(nodeType)) return 'DESTINATION';
+    return 'ACTION';
   }
 
-  kindGlyph(kind: ElementKind): string {
+  kindGlyph(kind: NodeKind): string {
     switch (kind) {
-      case 'SOURCE':
+      case 'TRIGGER':
         return '⇢';
-      case 'MANIPULATOR':
+      case 'ACTION':
         return '⚙';
-      case 'RECEIVER':
+      case 'DESTINATION':
         return '⇥';
     }
   }
 
-  nodeBadgeClass(node: GraphNode): string {
+  nodeBadgeClass(node: GraphNodeV3): string {
     switch (node.status) {
       case 'DEMO':
         return 'border border-dashed border-[var(--el-demo)] bg-[rgba(210,153,34,0.16)] text-[var(--el-demo)]';
@@ -364,7 +364,7 @@ export class RoutineCanvasComponent {
     return this.runProgress()?.perNode[nodeId]?.failed ?? 0;
   }
 
-  isEdgeHighlighted(edge: GraphEdge): boolean {
+  isEdgeHighlighted(edge: GraphEdgeV3): boolean {
     const selected = this.selectedNodeId();
     return selected !== null && (edge.from === selected || edge.to === selected);
   }

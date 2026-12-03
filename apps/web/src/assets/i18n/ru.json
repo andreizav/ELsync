@@ -32,12 +32,12 @@
   "TOPBAR": {
     "EXPORT": "Экспорт",
     "IMPORT": "Импорт",
-    "SOURCES": "Триггеры",
-    "MANIPULATORS": "Действия",
-    "RECEIVERS": "Доставки",
-    "ADD_ELEMENT": "+ Добавить узел",
-    "SEARCH_ELEMENTS": "Поиск узлов",
-    "NO_ELEMENTS": "Узлы не найдены",
+    "TRIGGERS": "Триггеры",
+    "ACTIONS": "Действия",
+    "DESTINATIONS": "Доставки",
+    "ADD_NODE": "+ Добавить узел",
+    "SEARCH_NODES": "Поиск узлов",
+    "NO_NODES": "Узлы не найдены",
     "OPEN_CHAT_DRAWER": "Открыть чат проекта",
     "CLOSE_CHAT_DRAWER": "Закрыть чат проекта",
     "LAB": "🧪 Lab",
@@ -48,13 +48,13 @@
     "EMPTY": "Папок и сценариев пока нет",
     "ADD_FOLDER": "+ Папка",
     "CATALOG": "Каталог",
-    "CREATE_ROUTINE": "+ Создать сценарий",
+    "CREATE_WORKFLOW": "+ Создать сценарий",
     "TOGGLE_FOLDER": "Развернуть или свернуть папку {{name}}",
-    "ROUTINE_ACTIONS": "Действия для сценария {{name}}",
+    "WORKFLOW_ACTIONS": "Действия для сценария {{name}}",
     "RENAME": "Переименовать",
     "ARCHIVE": "Архивировать",
     "EXPORT_JSON": "Экспорт JSON",
-    "NO_ROUTINES_IN_FOLDER": "Пусто"
+    "NO_WORKFLOWS_IN_FOLDER": "Пусто"
   },
   "STATUS": {
     "DRAFT": "Черновик",
@@ -72,10 +72,10 @@
     "FAILED": "Ошибка",
     "ABORTED": "Прервано"
   },
-  "ELEMENT_KIND": {
-    "SOURCE": "Триггер",
-    "MANIPULATOR": "Действие",
-    "RECEIVER": "Доставка"
+  "NODE_KIND": {
+    "TRIGGER": "Триггер",
+    "ACTION": "Действие",
+    "DESTINATION": "Доставка"
   },
   "CANVAS": {
     "EMPTY_TITLE": "Выберите сценарий в дереве слева",
@@ -95,7 +95,7 @@
     "BRANCH_LABEL": "ветка {{branch}}",
     "INSPECTOR_TITLE": "Параметры узла",
     "INSPECTOR_CLOSE": "Закрыть инспектор узла",
-    "INSPECTOR_ELEMENT": "Узел",
+    "INSPECTOR_NODE": "Узел",
     "INSPECTOR_VERSION": "Версия",
     "INSPECTOR_STATUS": "Статус",
     "INSPECTOR_CONTEXT_MODE": "Контекст",
@@ -126,32 +126,32 @@
     "FOLDER_NAME_LABEL": "Название папки",
     "FOLDER_PARENT_LABEL": "Родительская папка",
     "FOLDER_ROOT": "Корень",
-    "CREATE_ROUTINE_TITLE": "Создать сценарий",
-    "ROUTINE_NAME_LABEL": "Название сценария",
-    "ROUTINE_FOLDER_LABEL": "Папка",
-    "ROUTINE_MODE_LABEL": "Режим выполнения",
-    "ROUTINE_MODE_AUTO": "Автоматический",
-    "ROUTINE_MODE_STEP_CONFIRM": "Подтверждение шагов",
-    "ROUTINE_WIZARD_STUB_HINT": "Полноценный ИИ-мастер сборки сценария по промпту будет добавлен в T10. Сейчас можно создать пустой черновой сценарий вручную.",
+    "CREATE_WORKFLOW_TITLE": "Создать сценарий",
+    "WORKFLOW_NAME_LABEL": "Название сценария",
+    "WORKFLOW_FOLDER_LABEL": "Папка",
+    "WORKFLOW_MODE_LABEL": "Режим выполнения",
+    "WORKFLOW_MODE_AUTO": "Автоматический",
+    "WORKFLOW_MODE_STEP_CONFIRM": "Подтверждение шагов",
+    "WORKFLOW_WIZARD_STUB_HINT": "Полноценный ИИ-мастер сборки сценария по промпту будет добавлен в T10. Сейчас можно создать пустой черновой сценарий вручную.",
     "INITIAL_PROMPT_PREVIEW": "Предзаполненный промпт из чата",
-    "RENAME_ROUTINE_TITLE": "Переименовать сценарий",
+    "RENAME_WORKFLOW_TITLE": "Переименовать сценарий",
     "IMPORT_TITLE": "Импорт сценария (JSON)",
     "IMPORT_FILE_LABEL": "Файл экспорта (.json)",
     "IMPORT_FOLDER_LABEL": "Целевая папка",
     "IMPORT_NAME_LABEL": "Новое название (необязательно)",
     "IMPORT_SUBMIT": "Импортировать",
     "IMPORT_INVALID_JSON": "Файл не соответствует формату экспорта сценария.",
-    "IMPORT_MISSING_ELEMENTS": "Отсутствующие узлы: {{list}}",
-    "ADD_ELEMENT_TITLE": "Добавить узел",
-    "ADD_ELEMENT_STUB": "Мастер создания узла (папка / ИИ-агент в worktree) будет полностью реализован в T10.",
-    "ADD_ELEMENT_KIND": "Тип узла",
-    "ADD_ELEMENT_PROMPT": "Описание узла",
+    "IMPORT_MISSING_NODES": "Отсутствующие узлы: {{list}}",
+    "ADD_NODE_TITLE": "Добавить узел",
+    "ADD_NODE_STUB": "Мастер создания узла (папка / ИИ-агент в worktree) будет полностью реализован в T10.",
+    "ADD_NODE_KIND": "Тип узла",
+    "ADD_NODE_PROMPT": "Описание узла",
     "CATALOG_TITLE": "Каталог узлов",
     "CATALOG_FILTER_ALL": "Все",
-    "ELEMENT_DETAIL_TITLE": "Карточка узла",
-    "ELEMENT_INPUT_KINDS": "Входы",
-    "ELEMENT_OUTPUT_KINDS": "Выходы",
-    "ELEMENT_ADD_TO_CANVAS": "Добавить на холст черновика"
+    "NODE_DETAIL_TITLE": "Карточка узла",
+    "NODE_INPUT_KINDS": "Входы",
+    "NODE_OUTPUT_KINDS": "Выходы",
+    "NODE_ADD_TO_CANVAS": "Добавить на холст черновика"
   },
   "ALERTS": {
     "TITLE": "Алерты",
@@ -161,7 +161,7 @@
     "FILTER_RESOLVING": "В работе",
     "FILTER_RESOLVED": "Решённые",
     "EMPTY": "Алертов нет",
-    "ROUTINE_ID": "Сценарий",
+    "WORKFLOW_ID": "Сценарий",
     "STEP_ID": "Шаг",
     "DEVICE_ID": "Устройство",
     "ACCOUNT_ID": "Аккаунт",
@@ -313,10 +313,10 @@
     "FILE_DIFF_OUTSIDE_ALLOWLIST": "Вне allowlist",
     "DRAFT_PROMPT": {
       "BADGE": "Черновик промпта",
-      "GOAL_ROUTINE": "Для сценария",
-      "GOAL_ELEMENT": "Для узла",
-      "TEST_ROUTINE": "Протестировать в создании сценария",
-      "CREATE_ELEMENT": "Создать узел по промпту"
+      "GOAL_WORKFLOW": "Для сценария",
+      "GOAL_NODE": "Для узла",
+      "TEST_WORKFLOW": "Протестировать в создании сценария",
+      "CREATE_NODE": "Создать узел по промпту"
     },
     "FILE_DIFF_PATCH": "Показать патч",
     "TARGET_CLI_LOCAL": "{{agent}} → {{model}}"
@@ -338,7 +338,7 @@
     "NODE_ADDED": "Узел добавлен на холст",
     "NONE": "—"
   },
-  "ADD_ELEMENT": {
+  "ADD_NODE": {
     "CHANGE": "Изменить",
     "CHECK_LINK": "Проверить папку",
     "TAB_AGENT": "Агент",
@@ -453,9 +453,9 @@
     "BACK": "Назад",
     "BUILD": "Собрать",
     "EDIT_PROMPT": "Что изменить в сценарии?",
-    "EDIT_ROUTINE": "Изменить сценарий",
+    "EDIT_WORKFLOW": "Изменить сценарий",
     "EDIT_START": "Начать правку",
-    "EMPTY_ROUTINE": "Пустой сценарий без агента (ручной режим)",
+    "EMPTY_WORKFLOW": "Пустой сценарий без агента (ручной режим)",
     "EXECUTION_MODE": "Режим выполнения",
     "FOLDER": "Папка",
     "MODEL": "Модель",
@@ -532,11 +532,11 @@
         "TITLE": "Верхняя панель",
         "DESC": "Статус ядра, каталог, навигация"
       },
-      "ROUTINE_TREE": {
+      "WORKFLOW_TREE": {
         "TITLE": "Дерево сценариев",
         "DESC": "Папки и сценарии в боковой панели"
       },
-      "ROUTINE_CANVAS": {
+      "WORKFLOW_CANVAS": {
         "TITLE": "Холст сценария",
         "DESC": "Граф узлов со счётчиками прогресса"
       },

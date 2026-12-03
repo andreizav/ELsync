@@ -133,9 +133,9 @@ export class RunsService {
 
     this.realtime.publish(
       tenantId,
-      'run.queued',
-      { runId, routineId, status: 'QUEUED', target },
-      { routineId, runId },
+      'workflow.run.queued',
+      { workflowRunId: runId, workflowId: routineId, status: 'QUEUED', target },
+      { workflowId: routineId, runId },
     );
 
     await this.queue.dispatchRoutine(tenantId, routineId, previewJobId);
@@ -340,9 +340,14 @@ export class RunsService {
 
     this.realtime.publish(
       tenantId,
-      'run.finished',
-      { runId, routineId: updated.workflowId, status: 'ABORTED', target: updated.target },
-      { routineId: updated.workflowId, runId },
+      'workflow.run.finished',
+      {
+        workflowRunId: runId,
+        workflowId: updated.workflowId,
+        status: 'ABORTED',
+        target: updated.target,
+      },
+      { workflowId: updated.workflowId, runId },
     );
     await this.queue.dispatchRoutine(tenantId, updated.workflowId, updated.previewJobId);
     return toRunView(updated);

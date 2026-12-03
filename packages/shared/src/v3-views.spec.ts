@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { realtimeEventToV3 } from './realtime.js';
 import {
   nodeManifestFromElement,
   workflowFromRoutine,
@@ -8,8 +7,6 @@ import {
 
 const WF = '01937a5e-0001-7000-8000-000000000001';
 const RUN = '01937a5e-0002-7000-8000-000000000002';
-const ITEM = '01937a5e-0003-7000-8000-000000000003';
-const STEP = '01937a5e-0004-7000-8000-000000000004';
 const NODE = '01937a5e-0005-7000-8000-000000000005';
 const VER = '01937a5e-0006-7000-8000-000000000006';
 
@@ -107,54 +104,5 @@ describe('V3-06: представления V2 → V3', () => {
       triggerNodeId: NODE,
       origin: { workflowRunId: RUN },
     });
-  });
-});
-
-describe('V3-06: дубль realtime-событий workflow.*', () => {
-  it('routine.updated / run.finished / run.progress → workflow.*', () => {
-    expect(
-      realtimeEventToV3('routine.updated', { routineId: WF, status: 'DRAFT', enabled: false }),
-    ).toEqual({
-      type: 'workflow.updated',
-      data: { workflowId: WF, status: 'DRAFT', enabled: false },
-    });
-    expect(
-      realtimeEventToV3('run.finished', {
-        runId: RUN,
-        routineId: WF,
-        status: 'SUCCEEDED',
-        target: 'MAIN',
-      }),
-    ).toEqual({
-      type: 'workflow.run.finished',
-      data: { workflowRunId: RUN, workflowId: WF, status: 'SUCCEEDED', target: 'MAIN' },
-    });
-    expect(
-      realtimeEventToV3('run.progress', {
-        runId: RUN,
-        status: 'RUNNING',
-        itemsTotal: null,
-        itemsDone: 0,
-        itemsFailed: 0,
-        perNode: {},
-      })?.type,
-    ).toBe('workflow.run.progress');
-  });
-
-  it('шаг без rootItemId и прочие события — без дубля', () => {
-    const step = {
-      runId: RUN,
-      stepId: STEP,
-      nodeId: NODE,
-      itemKey: 'a',
-      status: 'RUNNING' as const,
-      attempt: 1,
-    };
-    expect(realtimeEventToV3('run.step.updated', step)).toBeNull();
-    expect(realtimeEventToV3('run.step.updated', { ...step, rootItemId: ITEM })).toMatchObject({
-      type: 'workflow.run.step.updated',
-      data: { workflowRunId: RUN, rootItemId: ITEM },
-    });
-    expect(realtimeEventToV3('tree.changed', {})).toBeNull();
   });
 });

@@ -32,12 +32,12 @@
   "TOPBAR": {
     "EXPORT": "Export",
     "IMPORT": "Import",
-    "SOURCES": "Triggers",
-    "MANIPULATORS": "Actions",
-    "RECEIVERS": "Destinations",
-    "ADD_ELEMENT": "+ Add node",
-    "SEARCH_ELEMENTS": "Search nodes",
-    "NO_ELEMENTS": "No nodes found",
+    "TRIGGERS": "Triggers",
+    "ACTIONS": "Actions",
+    "DESTINATIONS": "Destinations",
+    "ADD_NODE": "+ Add node",
+    "SEARCH_NODES": "Search nodes",
+    "NO_NODES": "No nodes found",
     "OPEN_CHAT_DRAWER": "Open project chat",
     "CLOSE_CHAT_DRAWER": "Close project chat",
     "LAB": "🧪 Lab",
@@ -48,13 +48,13 @@
     "EMPTY": "No folders or workflows yet",
     "ADD_FOLDER": "+ Folder",
     "CATALOG": "Catalog",
-    "CREATE_ROUTINE": "+ Create workflow",
+    "CREATE_WORKFLOW": "+ Create workflow",
     "TOGGLE_FOLDER": "Expand or collapse folder {{name}}",
-    "ROUTINE_ACTIONS": "Actions for workflow {{name}}",
+    "WORKFLOW_ACTIONS": "Actions for workflow {{name}}",
     "RENAME": "Rename",
     "ARCHIVE": "Archive",
     "EXPORT_JSON": "Export JSON",
-    "NO_ROUTINES_IN_FOLDER": "Empty"
+    "NO_WORKFLOWS_IN_FOLDER": "Empty"
   },
   "STATUS": {
     "DRAFT": "Draft",
@@ -72,10 +72,10 @@
     "FAILED": "Failed",
     "ABORTED": "Aborted"
   },
-  "ELEMENT_KIND": {
-    "SOURCE": "Trigger",
-    "MANIPULATOR": "Action",
-    "RECEIVER": "Destination"
+  "NODE_KIND": {
+    "TRIGGER": "Trigger",
+    "ACTION": "Action",
+    "DESTINATION": "Destination"
   },
   "CANVAS": {
     "EMPTY_TITLE": "Select a workflow in the left tree",
@@ -95,7 +95,7 @@
     "BRANCH_LABEL": "branch {{branch}}",
     "INSPECTOR_TITLE": "Node details",
     "INSPECTOR_CLOSE": "Close node inspector",
-    "INSPECTOR_ELEMENT": "Node",
+    "INSPECTOR_NODE": "Node",
     "INSPECTOR_VERSION": "Version",
     "INSPECTOR_STATUS": "Status",
     "INSPECTOR_CONTEXT_MODE": "Context mode",
@@ -126,32 +126,32 @@
     "FOLDER_NAME_LABEL": "Folder name",
     "FOLDER_PARENT_LABEL": "Parent folder",
     "FOLDER_ROOT": "Root",
-    "CREATE_ROUTINE_TITLE": "Create workflow",
-    "ROUTINE_NAME_LABEL": "Workflow name",
-    "ROUTINE_FOLDER_LABEL": "Folder",
-    "ROUTINE_MODE_LABEL": "Execution mode",
-    "ROUTINE_MODE_AUTO": "Automatic",
-    "ROUTINE_MODE_STEP_CONFIRM": "Step confirmation",
-    "ROUTINE_WIZARD_STUB_HINT": "The full AI workflow wizard will be added in T10. For now you can create a manual draft workflow.",
+    "CREATE_WORKFLOW_TITLE": "Create workflow",
+    "WORKFLOW_NAME_LABEL": "Workflow name",
+    "WORKFLOW_FOLDER_LABEL": "Folder",
+    "WORKFLOW_MODE_LABEL": "Execution mode",
+    "WORKFLOW_MODE_AUTO": "Automatic",
+    "WORKFLOW_MODE_STEP_CONFIRM": "Step confirmation",
+    "WORKFLOW_WIZARD_STUB_HINT": "The full AI workflow wizard will be added in T10. For now you can create a manual draft workflow.",
     "INITIAL_PROMPT_PREVIEW": "Prefilled prompt from chat",
-    "RENAME_ROUTINE_TITLE": "Rename workflow",
+    "RENAME_WORKFLOW_TITLE": "Rename workflow",
     "IMPORT_TITLE": "Import workflow (JSON)",
     "IMPORT_FILE_LABEL": "Export file (.json)",
     "IMPORT_FOLDER_LABEL": "Target folder",
     "IMPORT_NAME_LABEL": "New name (optional)",
     "IMPORT_SUBMIT": "Import",
     "IMPORT_INVALID_JSON": "The file does not match the workflow export format.",
-    "IMPORT_MISSING_ELEMENTS": "Missing nodes: {{list}}",
-    "ADD_ELEMENT_TITLE": "Add node",
-    "ADD_ELEMENT_STUB": "The node creation wizard (folder / AI agent in worktree) will be implemented in T10.",
-    "ADD_ELEMENT_KIND": "Node kind",
-    "ADD_ELEMENT_PROMPT": "Node description",
+    "IMPORT_MISSING_NODES": "Missing nodes: {{list}}",
+    "ADD_NODE_TITLE": "Add node",
+    "ADD_NODE_STUB": "The node creation wizard (folder / AI agent in worktree) will be implemented in T10.",
+    "ADD_NODE_KIND": "Node kind",
+    "ADD_NODE_PROMPT": "Node description",
     "CATALOG_TITLE": "Node catalog",
     "CATALOG_FILTER_ALL": "All",
-    "ELEMENT_DETAIL_TITLE": "Node details",
-    "ELEMENT_INPUT_KINDS": "Inputs",
-    "ELEMENT_OUTPUT_KINDS": "Outputs",
-    "ELEMENT_ADD_TO_CANVAS": "Add to draft canvas"
+    "NODE_DETAIL_TITLE": "Node details",
+    "NODE_INPUT_KINDS": "Inputs",
+    "NODE_OUTPUT_KINDS": "Outputs",
+    "NODE_ADD_TO_CANVAS": "Add to draft canvas"
   },
   "ALERTS": {
     "TITLE": "Alerts",
@@ -161,7 +161,7 @@
     "FILTER_RESOLVING": "Resolving",
     "FILTER_RESOLVED": "Resolved",
     "EMPTY": "No alerts",
-    "ROUTINE_ID": "Workflow",
+    "WORKFLOW_ID": "Workflow",
     "STEP_ID": "Step",
     "DEVICE_ID": "Device",
     "ACCOUNT_ID": "Account",
@@ -313,10 +313,10 @@
     "FILE_DIFF_OUTSIDE_ALLOWLIST": "Outside allowlist",
     "DRAFT_PROMPT": {
       "BADGE": "Draft prompt",
-      "GOAL_ROUTINE": "For workflow",
-      "GOAL_ELEMENT": "For node",
-      "TEST_ROUTINE": "Test in workflow creation",
-      "CREATE_ELEMENT": "Create node from prompt"
+      "GOAL_WORKFLOW": "For workflow",
+      "GOAL_NODE": "For node",
+      "TEST_WORKFLOW": "Test in workflow creation",
+      "CREATE_NODE": "Create node from prompt"
     },
     "FILE_DIFF_PATCH": "Show patch",
     "TARGET_CLI_LOCAL": "{{agent}} → {{model}}"
@@ -338,7 +338,7 @@
     "NODE_ADDED": "Node added to canvas",
     "NONE": "—"
   },
-  "ADD_ELEMENT": {
+  "ADD_NODE": {
     "CHANGE": "Change",
     "CHECK_LINK": "Check folder",
     "TAB_AGENT": "Agent",
@@ -453,9 +453,9 @@
     "BACK": "Back",
     "BUILD": "Build",
     "EDIT_PROMPT": "What to change?",
-    "EDIT_ROUTINE": "Edit workflow",
+    "EDIT_WORKFLOW": "Edit workflow",
     "EDIT_START": "Start editing",
-    "EMPTY_ROUTINE": "Empty workflow without the agent (manual)",
+    "EMPTY_WORKFLOW": "Empty workflow without the agent (manual)",
     "EXECUTION_MODE": "Execution mode",
     "FOLDER": "Folder",
     "MODEL": "Model",
@@ -532,11 +532,11 @@
         "TITLE": "Top bar",
         "DESC": "Core status, catalog, navigation"
       },
-      "ROUTINE_TREE": {
+      "WORKFLOW_TREE": {
         "TITLE": "Workflow tree",
         "DESC": "Folders and workflows in the sidebar"
       },
-      "ROUTINE_CANVAS": {
+      "WORKFLOW_CANVAS": {
         "TITLE": "Workflow canvas",
         "DESC": "Node graph with progress counters"
       },

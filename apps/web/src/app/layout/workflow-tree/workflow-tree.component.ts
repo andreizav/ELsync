@@ -4,9 +4,9 @@ import { MatMenuModule } from '@angular/material/menu';
 import type { FolderTreeNode, LifecycleStatus } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 
-/** Левая панель: дерево папок и рутин со статусами и контекстным меню (§14.2). */
+/** Левая панель: дерево папок и сценариев со статусами и контекстным меню (§14.2). */
 @Component({
-  selector: 'els-routine-tree',
+  selector: 'els-workflow-tree',
   imports: [NgTemplateOutlet, MatMenuModule, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -48,10 +48,10 @@ import { TranslatePipe } from '@ngx-translate/core';
         <button
           type="button"
           class="w-full rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-2 text-xs font-semibold text-white hover:brightness-110"
-          data-testid="create-routine-btn"
-          (click)="createRoutine.emit()"
+          data-testid="create-workflow-btn"
+          (click)="createWorkflow.emit()"
         >
-          {{ 'TREE.CREATE_ROUTINE' | translate }}
+          {{ 'TREE.CREATE_WORKFLOW' | translate }}
         </button>
       </div>
     </div>
@@ -74,54 +74,54 @@ import { TranslatePipe } from '@ngx-translate/core';
 
         @if (!isCollapsed(folder.id)) {
           <ul class="flex flex-col gap-0.5" role="list">
-            @for (routine of folder.routines; track routine.id) {
+            @for (workflow of folder.workflows ?? folder.routines; track workflow.id) {
               <li
                 class="group flex items-center gap-1 rounded-[var(--el-radius)] pr-1"
-                [class.bg-[rgba(47,129,247,0.16)]]="selectedRoutineId() === routine.id"
+                [class.bg-[rgba(47,129,247,0.16)]]="selectedWorkflowId() === workflow.id"
                 [style.padding-inline-start.px]="20 + depth * 12"
-                [attr.data-routine-id]="routine.id"
-                [attr.data-routine-status]="routine.status"
+                [attr.data-workflow-id]="workflow.id"
+                [attr.data-workflow-status]="workflow.status"
               >
                 <button
                   type="button"
                   class="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-xs"
-                  [attr.aria-current]="selectedRoutineId() === routine.id ? 'page' : null"
-                  (click)="selectRoutine.emit(routine.id)"
-                  (contextmenu)="onRoutineContextMenu($event, routineMenuTrigger)"
+                  [attr.aria-current]="selectedWorkflowId() === workflow.id ? 'page' : null"
+                  (click)="selectWorkflow.emit(workflow.id)"
+                  (contextmenu)="onWorkflowContextMenu($event, workflowMenuTrigger)"
                 >
-                  <span aria-hidden="true" [class]="statusIconClass(routine.status)">
-                    {{ statusGlyph(routine.status) }}
+                  <span aria-hidden="true" [class]="statusIconClass(workflow.status)">
+                    {{ statusGlyph(workflow.status) }}
                   </span>
-                  <span class="min-w-0 flex-1 truncate">{{ routine.name }}</span>
+                  <span class="min-w-0 flex-1 truncate">{{ workflow.name }}</span>
                   <span
                     class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
-                    [class]="statusBadgeClass(routine.status)"
+                    [class]="statusBadgeClass(workflow.status)"
                   >
-                    {{ 'STATUS.' + routine.status | translate }}
+                    {{ 'STATUS.' + workflow.status | translate }}
                   </span>
                 </button>
 
                 <button
-                  #routineMenuTrigger="matMenuTrigger"
+                  #workflowMenuTrigger="matMenuTrigger"
                   type="button"
-                  [matMenuTriggerFor]="routineMenu"
-                  [attr.aria-label]="'TREE.ROUTINE_ACTIONS' | translate: { name: routine.name }"
+                  [matMenuTriggerFor]="workflowMenu"
+                  [attr.aria-label]="'TREE.WORKFLOW_ACTIONS' | translate: { name: workflow.name }"
                   class="rounded px-1 py-0.5 text-xs text-[var(--el-text-muted)] opacity-75 hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)] hover:opacity-100"
                 >
                   ⋮
                 </button>
-                <mat-menu #routineMenu="matMenu">
+                <mat-menu #workflowMenu="matMenu">
                   <button
                     mat-menu-item
                     type="button"
-                    (click)="renameRoutine.emit({ id: routine.id, name: routine.name })"
+                    (click)="renameWorkflow.emit({ id: workflow.id, name: workflow.name })"
                   >
                     {{ 'TREE.RENAME' | translate }}
                   </button>
-                  <button mat-menu-item type="button" (click)="exportRoutine.emit(routine.id)">
+                  <button mat-menu-item type="button" (click)="exportWorkflow.emit(workflow.id)">
                     {{ 'TREE.EXPORT_JSON' | translate }}
                   </button>
-                  <button mat-menu-item type="button" (click)="archiveRoutine.emit(routine.id)">
+                  <button mat-menu-item type="button" (click)="archiveWorkflow.emit(workflow.id)">
                     {{ 'TREE.ARCHIVE' | translate }}
                   </button>
                 </mat-menu>
@@ -140,17 +140,17 @@ import { TranslatePipe } from '@ngx-translate/core';
     </ng-template>
   `,
 })
-export class RoutineTreeComponent {
+export class WorkflowTreeComponent {
   readonly folders = input.required<FolderTreeNode[]>();
-  readonly selectedRoutineId = input<string | null>(null);
+  readonly selectedWorkflowId = input<string | null>(null);
 
-  readonly selectRoutine = output<string>();
+  readonly selectWorkflow = output<string>();
   readonly createFolder = output();
   readonly openCatalog = output();
-  readonly createRoutine = output();
-  readonly renameRoutine = output<{ id: string; name: string }>();
-  readonly archiveRoutine = output<string>();
-  readonly exportRoutine = output<string>();
+  readonly createWorkflow = output();
+  readonly renameWorkflow = output<{ id: string; name: string }>();
+  readonly archiveWorkflow = output<string>();
+  readonly exportWorkflow = output<string>();
 
   private readonly collapsedIds = signal<Set<string>>(new Set());
 
@@ -170,7 +170,7 @@ export class RoutineTreeComponent {
     });
   }
 
-  onRoutineContextMenu(event: MouseEvent, trigger: { openMenu(): void }): void {
+  onWorkflowContextMenu(event: MouseEvent, trigger: { openMenu(): void }): void {
     event.preventDefault();
     trigger.openMenu();
   }

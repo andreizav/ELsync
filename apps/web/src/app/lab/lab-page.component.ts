@@ -10,7 +10,12 @@ import {
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import type { ElementCatalogItem, JsonSchema, RoutineGraph, RunProgress } from '@elsync/shared';
+import type {
+  JsonSchema,
+  NodeCatalogItem,
+  WorkflowGraph,
+  WorkflowRunProgress,
+} from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { MOCK_HEALTH } from '../testing/mock-fixtures';
 import { MockBackend } from '../dev/mock-api/mock-backend';
@@ -18,10 +23,10 @@ import { ChatPanelComponent } from '../features/chat/chat-panel.component';
 import { AgentJobSession } from '../features/agent-job/agent-job.session';
 import { UserInputCardComponent } from '../features/agent-job/user-input-card.component';
 import { LocalProvidersBannerComponent } from '../features/settings/local-providers-banner.component';
-import { NodeConfigFormComponent } from '../features/workspace/node-config-form.component';
-import { RoutineCanvasComponent } from '../features/workspace/routine-canvas.component';
-import { RunStepLogComponent } from '../features/workspace/run-step-log.component';
-import { RoutineTreeComponent } from '../layout/routine-tree/routine-tree.component';
+import { NodeConfigFormComponent } from '../features/workflows/node-config-form.component';
+import { WorkflowCanvasComponent } from '../features/workflows/workflow-canvas.component';
+import { RunStepLogComponent } from '../features/workflows/run-step-log.component';
+import { WorkflowTreeComponent } from '../layout/workflow-tree/workflow-tree.component';
 import { TopBarComponent } from '../layout/top-bar/top-bar.component';
 import { NodeCardComponent } from '../shared/node-card/node-card.component';
 import { ApiProbeComponent } from './api-probe.component';
@@ -30,14 +35,14 @@ import { ExecutionDataViewerComponent } from '../shared/execution-data-viewer/ex
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
 import { EXECUTION_ITEMS } from '../testing/execution-data-fixtures';
 import {
-  CATALOG,
   FOLDER_TREE,
   NODE_BW,
+  NODE_CATALOG,
   NODE_RECEIVER,
   NODE_SOURCE,
-  ROUTINE_ID,
   RUN_ID,
-  SCENARIO_GRAPH,
+  WORKFLOW_GRAPH,
+  WORKFLOW_ID,
 } from '../testing/fixtures';
 import { MOCK_CHAT_THREADS, MOCK_USER_INPUT } from '../testing/mock-fixtures';
 import {
@@ -50,10 +55,10 @@ import {
   type LabState,
 } from './lab-sections';
 
-const EMPTY_GRAPH: RoutineGraph = { schemaVersion: 1, nodes: [], edges: [], triggers: [] };
+const EMPTY_GRAPH: WorkflowGraph = { schemaVersion: 2, nodes: [], edges: [] };
 
-const RUN_PROGRESS: RunProgress = {
-  runId: RUN_ID,
+const RUN_PROGRESS: WorkflowRunProgress = {
+  workflowRunId: RUN_ID,
   status: 'RUNNING',
   itemsTotal: 100,
   itemsDone: 42,
@@ -77,8 +82,8 @@ const CONFIG_SCHEMA: JsonSchema = {
   },
 };
 
-function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogItem[] {
-  return CATALOG.filter((item) => item.manifest.kind === kind);
+function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
+  return NODE_CATALOG.filter((item) => item.manifest.kind === kind);
 }
 
 /**
@@ -93,8 +98,8 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
     RouterLink,
     TranslatePipe,
     TopBarComponent,
-    RoutineTreeComponent,
-    RoutineCanvasComponent,
+    WorkflowTreeComponent,
+    WorkflowCanvasComponent,
     NodeConfigFormComponent,
     RunStepLogComponent,
     ChatPanelComponent,
@@ -254,27 +259,27 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
                     <els-top-bar
                       [coreStatus]="topBarStatus(stateFor(s))"
                       [tenantId]="filled(s) ? tenantId : null"
-                      [activeRoutineId]="stateFor(s) === 'populated' ? routineId : null"
-                      [sources]="filled(s) ? sources : []"
-                      [manipulators]="filled(s) ? manipulators : []"
-                      [receivers]="filled(s) ? receivers : []"
+                      [activeWorkflowId]="stateFor(s) === 'populated' ? workflowId : null"
+                      [triggers]="filled(s) ? triggers : []"
+                      [actions]="filled(s) ? actions : []"
+                      [destinations]="filled(s) ? destinations : []"
                       [openAlertsCount]="filled(s) ? 3 : 0"
                     />
                   }
-                  @case ('routine-tree') {
+                  @case ('workflow-tree') {
                     <div class="h-72 w-64 border border-[var(--el-border)]">
-                      <els-routine-tree
+                      <els-workflow-tree
                         [folders]="filled(s) ? folders : []"
-                        [selectedRoutineId]="filled(s) ? routineId : null"
+                        [selectedWorkflowId]="filled(s) ? workflowId : null"
                       />
                     </div>
                   }
-                  @case ('routine-canvas') {
+                  @case ('workflow-canvas') {
                     <div class="h-80 border border-[var(--el-border)]">
-                      <els-routine-canvas
+                      <els-workflow-canvas
                         [graph]="filled(s) ? graph : emptyGraph"
                         [runProgress]="filled(s) ? runProgress : null"
-                        [elements]="catalog"
+                        [nodes]="catalog"
                       />
                     </div>
                   }
@@ -405,15 +410,15 @@ export class LabPageComponent implements OnDestroy {
   );
   readonly applied = signal<string | null>(null);
 
-  readonly routineId = ROUTINE_ID;
+  readonly workflowId = WORKFLOW_ID;
   readonly runId = RUN_ID;
-  readonly graph = SCENARIO_GRAPH;
+  readonly graph = WORKFLOW_GRAPH;
   readonly emptyGraph = EMPTY_GRAPH;
   readonly runProgress = RUN_PROGRESS;
-  readonly catalog = CATALOG;
-  readonly sources = byKind('SOURCE');
-  readonly manipulators = byKind('MANIPULATOR');
-  readonly receivers = byKind('RECEIVER');
+  readonly catalog = NODE_CATALOG;
+  readonly triggers = byKind('TRIGGER');
+  readonly actions = byKind('ACTION');
+  readonly destinations = byKind('DESTINATION');
   readonly folders = FOLDER_TREE;
   readonly configSchema = CONFIG_SCHEMA;
   readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
@@ -468,7 +473,7 @@ export class LabPageComponent implements OnDestroy {
   }
 
   simulateRun(backend: MockBackend): void {
-    backend.startRun(ROUTINE_ID);
+    backend.startRun(WORKFLOW_ID);
   }
 
   setCore(backend: MockBackend, status: 'active' | 'degraded'): void {

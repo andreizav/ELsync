@@ -5,21 +5,30 @@ export const routes: Routes = [
   {
     path: '',
     pathMatch: 'full',
-    redirectTo: 'routines',
+    redirectTo: 'workflows',
+  },
+  {
+    path: 'workflows',
+    loadComponent: () =>
+      import('./features/workflows/workflow-workspace.component').then(
+        (m) => m.WorkflowWorkspaceComponent,
+      ),
+  },
+  {
+    path: 'workflows/:id',
+    loadComponent: () =>
+      import('./features/workflows/workflow-workspace.component').then(
+        (m) => m.WorkflowWorkspaceComponent,
+      ),
   },
   {
     path: 'routines',
-    loadComponent: () =>
-      import('./features/workspace/routine-workspace.component').then(
-        (m) => m.RoutineWorkspaceComponent,
-      ),
+    pathMatch: 'full',
+    redirectTo: 'workflows',
   },
   {
     path: 'routines/:id',
-    loadComponent: () =>
-      import('./features/workspace/routine-workspace.component').then(
-        (m) => m.RoutineWorkspaceComponent,
-      ),
+    redirectTo: 'workflows/:id',
   },
   {
     path: 'jobs/:id',
@@ -49,6 +58,6 @@ export const routes: Routes = [
   ...DEV_ROUTES,
   {
     path: '**',
-    redirectTo: 'routines',
+    redirectTo: 'workflows',
   },
 ];

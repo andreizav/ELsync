@@ -17,8 +17,8 @@ export interface LabSection {
 /** Реестр секций; каждый тикет V3 добавляет свои (ExecutionData viewer — V3-03, узлы V3 — V3-04…). */
 export const LAB_SECTIONS: readonly LabSection[] = [
   { id: 'top-bar', ticket: 'V3-01', source: 'inputs', states: LAB_STATES },
-  { id: 'routine-tree', ticket: 'V3-01', source: 'inputs', states: ['populated', 'empty'] },
-  { id: 'routine-canvas', ticket: 'V3-01', source: 'inputs', states: ['populated', 'empty'] },
+  { id: 'workflow-tree', ticket: 'V3-07', source: 'inputs', states: ['populated', 'empty'] },
+  { id: 'workflow-canvas', ticket: 'V3-07', source: 'inputs', states: ['populated', 'empty'] },
   { id: 'node-config-form', ticket: 'V3-01', source: 'inputs', states: ['populated', 'empty'] },
   { id: 'run-step-log', ticket: 'V3-01', source: 'api', states: LAB_STATES },
   { id: 'chat-panel', ticket: 'V3-01', source: 'api', states: LAB_STATES },

@@ -567,9 +567,9 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
 
     this.realtime.publish(
       tenantId,
-      'run.queued',
-      { runId, routineId, status: 'QUEUED', target: 'MAIN' },
-      { routineId, runId },
+      'workflow.run.queued',
+      { workflowRunId: runId, workflowId: routineId, status: 'QUEUED', target: 'MAIN' },
+      { workflowId: routineId, runId },
     );
     await this.runsQueue.dispatchRoutine(tenantId, routineId);
     return runId;

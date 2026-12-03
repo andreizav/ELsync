@@ -95,7 +95,7 @@ type AlertFilter = 'ALL' | Alert['status'];
               class="mt-3 grid grid-cols-2 gap-2 text-[11px] text-[var(--el-text-muted)] sm:grid-cols-4"
             >
               <div>
-                <dt>{{ 'ALERTS.ROUTINE_ID' | translate }}</dt>
+                <dt>{{ 'ALERTS.WORKFLOW_ID' | translate }}</dt>
                 <dd class="font-mono text-[var(--el-text)] truncate">{{ alert.routineId }}</dd>
               </div>
               <div>

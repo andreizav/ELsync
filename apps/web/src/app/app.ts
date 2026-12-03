@@ -8,21 +8,27 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
-import type { ChatThread, ElementCatalogItem } from '@elsync/shared';
+import type { ChatThread, NodeCatalogItem } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from './core/api.service';
 import { RealtimeService } from './core/realtime.service';
 import { ShellStoreService } from './core/shell-store.service';
 import { DialogsService } from './dialogs/dialogs.service';
 import { ChatPanelComponent } from './features/chat/chat-panel.component';
-import { RoutineTreeComponent } from './layout/routine-tree/routine-tree.component';
+import { WorkflowTreeComponent } from './layout/workflow-tree/workflow-tree.component';
 import { TopBarComponent } from './layout/top-bar/top-bar.component';
 import { apiErrorMessage } from './core/api-error';
 
-/** Корневая оболочка elsync: верхняя панель, дерево рутин, рабочая область и выдвижной Чат проекта (§14.2). */
+/** Корневая оболочка elsync: верхняя панель, дерево сценариев, рабочая область и выдвижной Чат проекта (§14.2). */
 @Component({
   selector: 'els-root',
-  imports: [RouterOutlet, TranslatePipe, TopBarComponent, RoutineTreeComponent, ChatPanelComponent],
+  imports: [
+    RouterOutlet,
+    TranslatePipe,
+    TopBarComponent,
+    WorkflowTreeComponent,
+    ChatPanelComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div
@@ -44,16 +50,16 @@ import { apiErrorMessage } from './core/api-error';
       <els-top-bar
         [coreStatus]="store.coreStatus()"
         [tenantId]="store.tenantId()"
-        [activeRoutineId]="store.activeRoutineId()"
-        [sources]="store.sources()"
-        [manipulators]="store.manipulators()"
-        [receivers]="store.receivers()"
+        [activeWorkflowId]="store.activeWorkflowId()"
+        [triggers]="store.triggers()"
+        [actions]="store.actions()"
+        [destinations]="store.destinations()"
         [openAlertsCount]="store.openAlertsCount()"
         [chatDrawerOpen]="store.chatDrawerOpen()"
         (exportCurrent)="onExportCurrent()"
-        (importRoutine)="dialogs.openImportRoutine()"
-        (selectElement)="onElementSelected($event)"
-        (addElement)="dialogs.openAddElement()"
+        (importWorkflow)="dialogs.openImportWorkflow()"
+        (selectNode)="onNodeSelected($event)"
+        (addNode)="dialogs.openAddNode()"
         (toggleChatDrawer)="store.toggleChatDrawer()"
       />
 
@@ -62,16 +68,16 @@ import { apiErrorMessage } from './core/api-error';
           [attr.aria-label]="'TREE.SIDEBAR_LABEL' | translate"
           class="w-64 shrink-0 border-r border-[var(--el-border)] bg-[var(--el-bg-surface)]"
         >
-          <els-routine-tree
+          <els-workflow-tree
             [folders]="store.folders()"
-            [selectedRoutineId]="store.activeRoutineId()"
-            (selectRoutine)="onSelectRoutine($event)"
+            [selectedWorkflowId]="store.activeWorkflowId()"
+            (selectWorkflow)="onSelectWorkflow($event)"
             (createFolder)="dialogs.openCreateFolder()"
             (openCatalog)="dialogs.openCatalog()"
-            (createRoutine)="dialogs.openCreateRoutine()"
-            (renameRoutine)="dialogs.openRenameRoutine($event.id, $event.name)"
-            (archiveRoutine)="onArchiveRoutine($event)"
-            (exportRoutine)="exportRoutineById($event)"
+            (createWorkflow)="dialogs.openCreateWorkflow()"
+            (renameWorkflow)="dialogs.openRenameWorkflow($event.id, $event.name)"
+            (archiveWorkflow)="onArchiveWorkflow($event)"
+            (exportWorkflow)="exportWorkflowById($event)"
           />
         </aside>
 
@@ -147,35 +153,35 @@ export class App {
 
     if (event.key === 'n' || event.key === 'N') {
       event.preventDefault();
-      this.dialogs.openCreateRoutine();
+      this.dialogs.openCreateWorkflow();
     } else if (event.key === '/') {
       event.preventDefault();
-      this.topBar()?.focusElementSearch();
+      this.topBar()?.focusNodeSearch();
     }
   }
 
-  onSelectRoutine(routineId: string): void {
-    void this.router.navigate(['/routines', routineId]);
+  onSelectWorkflow(workflowId: string): void {
+    void this.router.navigate(['/workflows', workflowId]);
   }
 
-  onElementSelected(item: ElementCatalogItem): void {
-    void this.dialogs.addElementToDraftOrInspect(item);
+  onNodeSelected(item: NodeCatalogItem): void {
+    void this.dialogs.addNodeToDraftOrInspect(item);
   }
 
   async onExportCurrent(): Promise<void> {
-    const id = this.store.activeRoutineId();
+    const id = this.store.activeWorkflowId();
     if (!id) return;
-    await this.exportRoutineById(id);
+    await this.exportWorkflowById(id);
   }
 
-  async exportRoutineById(routineId: string): Promise<void> {
+  async exportWorkflowById(workflowId: string): Promise<void> {
     try {
-      const bundle = await this.store.exportRoutineBundle(routineId);
+      const bundle = await this.store.exportWorkflowBundle(workflowId);
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const anchor = this.doc.createElement('a');
       anchor.href = url;
-      anchor.download = `${bundle.routine.slug}.elsync.json`;
+      anchor.download = `${bundle.workflow.slug}.elsync.json`;
       anchor.click();
       URL.revokeObjectURL(url);
       this.store.notify(this.translate.instant('COMMON.EXPORT_SUCCESS'));
@@ -187,12 +193,12 @@ export class App {
     }
   }
 
-  async onArchiveRoutine(routineId: string): Promise<void> {
+  async onArchiveWorkflow(workflowId: string): Promise<void> {
     try {
-      await this.api.archiveRoutine(routineId);
+      await this.api.archiveWorkflow(workflowId);
       await this.store.refreshTree();
-      if (this.store.activeRoutineId() === routineId) {
-        await this.store.loadRoutine(routineId);
+      if (this.store.activeWorkflowId() === workflowId) {
+        await this.store.loadWorkflow(workflowId);
       }
     } catch (error) {
       this.store.notify(

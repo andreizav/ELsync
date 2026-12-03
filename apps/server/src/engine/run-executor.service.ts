@@ -4,14 +4,14 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   OriginContextSchema,
   PipelineDataPayloadSchema,
-  RunProgressSchema,
+  WorkflowRunProgressSchema,
   type ErrorBody,
   type NodeInput,
   type OriginContext,
   type PayloadKind,
   type PipelineDataPayload,
-  type RunProgress,
   type RunStatus,
+  type WorkflowRunProgress,
 } from '@elsync/shared';
 import { AuditService } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -167,9 +167,14 @@ export class RunExecutorService {
         });
         this.realtime.publish(
           run.tenantId,
-          'run.started',
-          { runId, routineId: run.workflowId, status: 'RUNNING', target: run.target },
-          { routineId: run.workflowId, runId },
+          'workflow.run.started',
+          {
+            workflowRunId: runId,
+            workflowId: run.workflowId,
+            status: 'RUNNING',
+            target: run.target,
+          },
+          { workflowId: run.workflowId, runId },
         );
       }
 
@@ -225,8 +230,8 @@ export class RunExecutorService {
         if (!force && now - lastProgressAt < PROGRESS_THROTTLE_MS) return;
         lastProgressAt = now;
         const progress = await this.computeAndSyncProgress(run.tenantId, runId);
-        this.realtime.publish(run.tenantId, 'run.progress', progress, {
-          routineId: run.workflowId,
+        this.realtime.publish(run.tenantId, 'workflow.run.progress', progress, {
+          workflowId: run.workflowId,
           runId,
         });
       };
@@ -262,9 +267,9 @@ export class RunExecutorService {
       });
       this.realtime.publish(
         run.tenantId,
-        'run.finished',
-        { runId, routineId: run.workflowId, status: 'FAILED', target: run.target },
-        { routineId: run.workflowId, runId },
+        'workflow.run.finished',
+        { workflowRunId: runId, workflowId: run.workflowId, status: 'FAILED', target: run.target },
+        { workflowId: run.workflowId, runId },
       );
     } finally {
       clearInterval(abortWatch);
@@ -329,7 +334,10 @@ export class RunExecutorService {
         data: { itemsTotal: totalHint },
       });
       const initialProgress = await this.computeAndSyncProgress(tenantId, runId);
-      this.realtime.publish(tenantId, 'run.progress', initialProgress, { routineId, runId });
+      this.realtime.publish(tenantId, 'workflow.run.progress', initialProgress, {
+        workflowId: routineId,
+        runId,
+      });
     }
 
     for (const src of sourceNodes) {
@@ -447,7 +455,10 @@ export class RunExecutorService {
       data: { itemsTotal: existingItems.size, enumeratedAt: new Date() },
     });
     const progress = await this.computeAndSyncProgress(tenantId, runId);
-    this.realtime.publish(tenantId, 'run.progress', progress, { routineId, runId });
+    this.realtime.publish(tenantId, 'workflow.run.progress', progress, {
+      workflowId: routineId,
+      runId,
+    });
   }
 
   private async executeItem(params: {
@@ -611,9 +622,9 @@ export class RunExecutorService {
           });
           this.realtime.publish(
             tenantId,
-            'run.step.updated',
+            'workflow.run.step.updated',
             {
-              runId,
+              workflowRunId: runId,
               stepId: step.id,
               nodeId: nodeKey,
               itemKey: item.itemKey,
@@ -625,9 +636,9 @@ export class RunExecutorService {
           );
           this.realtime.publish(
             tenantId,
-            'run.step.awaiting_confirm',
+            'workflow.run.step.awaiting_confirm',
             {
-              runId,
+              workflowRunId: runId,
               stepId: step.id,
               nodeId: nodeKey,
               itemLabel: item.label,
@@ -772,9 +783,9 @@ export class RunExecutorService {
       });
       this.realtime.publish(
         tenantId,
-        'run.step.updated',
+        'workflow.run.step.updated',
         {
-          runId,
+          workflowRunId: runId,
           stepId,
           nodeId: node.nodeKey,
           itemKey: item.itemKey,
@@ -874,9 +885,9 @@ export class RunExecutorService {
         });
         this.realtime.publish(
           tenantId,
-          'run.step.updated',
+          'workflow.run.step.updated',
           {
-            runId,
+            workflowRunId: runId,
             stepId,
             nodeId: node.nodeKey,
             itemKey: item.itemKey,
@@ -952,9 +963,9 @@ export class RunExecutorService {
     await this.computeAndSyncProgress(tenantId, runId);
     this.realtime.publish(
       tenantId,
-      'run.step.updated',
+      'workflow.run.step.updated',
       {
-        runId,
+        workflowRunId: runId,
         stepId,
         nodeId: node.nodeKey,
         itemKey: item.itemKey,
@@ -1033,7 +1044,10 @@ export class RunExecutorService {
     aborted: boolean,
   ): Promise<void> {
     const progress = await this.computeAndSyncProgress(tenantId, runId);
-    this.realtime.publish(tenantId, 'run.progress', progress, { routineId, runId });
+    this.realtime.publish(tenantId, 'workflow.run.progress', progress, {
+      workflowId: routineId,
+      runId,
+    });
 
     const [openAlerts, awaitingSteps, skippedCount, runRow] = await Promise.all([
       this.prisma.alert.count({ where: { tenantId, workflowRunId: runId, status: 'OPEN' } }),
@@ -1058,9 +1072,9 @@ export class RunExecutorService {
       });
       this.realtime.publish(
         tenantId,
-        'run.finished',
-        { runId, routineId, status: 'ABORTED', target },
-        { routineId, runId },
+        'workflow.run.finished',
+        { workflowRunId: runId, workflowId: routineId, status: 'ABORTED', target },
+        { workflowId: routineId, runId },
       );
       return;
     }
@@ -1093,16 +1107,19 @@ export class RunExecutorService {
     });
     if (finalized === 0) return;
     const finalProgress = await this.computeAndSyncProgress(tenantId, runId);
-    this.realtime.publish(tenantId, 'run.progress', finalProgress, { routineId, runId });
+    this.realtime.publish(tenantId, 'workflow.run.progress', finalProgress, {
+      workflowId: routineId,
+      runId,
+    });
     this.realtime.publish(
       tenantId,
-      'run.finished',
-      { runId, routineId, status: finalStatus, target },
-      { routineId, runId },
+      'workflow.run.finished',
+      { workflowRunId: runId, workflowId: routineId, status: finalStatus, target },
+      { workflowId: routineId, runId },
     );
   }
 
-  async computeAndSyncProgress(tenantId: string, runId: string): Promise<RunProgress> {
+  async computeAndSyncProgress(tenantId: string, runId: string): Promise<WorkflowRunProgress> {
     const [run, items, steps] = await Promise.all([
       this.prisma.workflowRun.findFirstOrThrow({ where: { id: runId, tenantId } }),
       this.prisma.workflowRunItem.findMany({
@@ -1136,8 +1153,8 @@ export class RunExecutorService {
       data: { itemsDone, itemsFailed, itemsSkipped },
     });
 
-    return RunProgressSchema.parse({
-      runId,
+    return WorkflowRunProgressSchema.parse({
+      workflowRunId: runId,
       status: run.status,
       itemsTotal: run.itemsTotal,
       itemsDone,
@@ -1163,9 +1180,9 @@ export class RunExecutorService {
     });
     this.realtime.publish(
       tenantId,
-      'run.finished',
-      { runId, routineId, status: 'FAILED', target },
-      { routineId, runId },
+      'workflow.run.finished',
+      { workflowRunId: runId, workflowId: routineId, status: 'FAILED', target },
+      { workflowId: routineId, runId },
     );
   }
 

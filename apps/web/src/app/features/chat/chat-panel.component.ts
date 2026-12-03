@@ -12,15 +12,16 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatSelectModule } from '@angular/material/select';
-import type {
-  ChatMessage,
-  ChatMode,
-  ChatTarget,
-  ChatThread,
-  CliAgentType,
-  DraftPrompt,
-  ProviderModelInfo,
-  RealtimeRoom,
+import {
+  nodeKindFromElementKind,
+  type ChatMessage,
+  type ChatMode,
+  type ChatTarget,
+  type ChatThread,
+  type CliAgentType,
+  type DraftPrompt,
+  type ProviderModelInfo,
+  type RealtimeRoom,
 } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
@@ -179,8 +180,8 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
                     >
                       {{
                         (draft.goal === 'ROUTINE'
-                          ? 'CHAT.DRAFT_PROMPT.GOAL_ROUTINE'
-                          : 'CHAT.DRAFT_PROMPT.GOAL_ELEMENT'
+                          ? 'CHAT.DRAFT_PROMPT.GOAL_WORKFLOW'
+                          : 'CHAT.DRAFT_PROMPT.GOAL_NODE'
                         ) | translate
                       }}
                     </span>
@@ -194,19 +195,19 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
                   <div class="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      data-testid="draft-prompt-test-routine"
+                      data-testid="draft-prompt-test-workflow"
                       class="rounded-[var(--el-radius)] bg-[var(--el-accent)] px-2.5 py-1.5 text-xs font-medium text-white hover:brightness-110"
-                      (click)="testDraftAsRoutine(draft)"
+                      (click)="testDraftAsWorkflow(draft)"
                     >
-                      {{ 'CHAT.DRAFT_PROMPT.TEST_ROUTINE' | translate }}
+                      {{ 'CHAT.DRAFT_PROMPT.TEST_WORKFLOW' | translate }}
                     </button>
                     <button
                       type="button"
-                      data-testid="draft-prompt-create-element"
+                      data-testid="draft-prompt-create-node"
                       class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--el-text)] hover:border-[var(--el-accent)]"
-                      (click)="createElementFromDraft(draft)"
+                      (click)="createNodeFromDraft(draft)"
                     >
-                      {{ 'CHAT.DRAFT_PROMPT.CREATE_ELEMENT' | translate }}
+                      {{ 'CHAT.DRAFT_PROMPT.CREATE_NODE' | translate }}
                     </button>
                   </div>
                 </div>
@@ -547,8 +548,8 @@ export class ChatPanelComponent {
         currentThread = await this.api.createChatThread({
           mode: this.mode(),
           target,
-          ...(this.store.activeRoutineId()
-            ? { routineId: this.store.activeRoutineId() ?? undefined }
+          ...(this.store.activeWorkflowId()
+            ? { routineId: this.store.activeWorkflowId() ?? undefined }
             : {}),
         });
         this.threadCreated.emit(currentThread);
@@ -577,8 +578,8 @@ export class ChatPanelComponent {
     }
   }
 
-  testDraftAsRoutine(draft: DraftPrompt): void {
-    this.dialogs.openCreateRoutine({
+  testDraftAsWorkflow(draft: DraftPrompt): void {
+    this.dialogs.openCreateWorkflow({
       title: draft.title,
       promptText: draft.text,
       folderId: draft.folderId,
@@ -586,9 +587,9 @@ export class ChatPanelComponent {
     });
   }
 
-  createElementFromDraft(draft: DraftPrompt): void {
-    this.dialogs.openAddElement({
-      kind: draft.elementKind,
+  createNodeFromDraft(draft: DraftPrompt): void {
+    this.dialogs.openAddNode({
+      kind: draft.elementKind ? nodeKindFromElementKind(draft.elementKind) : undefined,
       promptText: draft.text,
     });
   }

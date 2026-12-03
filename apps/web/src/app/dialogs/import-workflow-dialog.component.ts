@@ -3,13 +3,13 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { Router } from '@angular/router';
-import { type FolderTreeNode, type RoutineExport, RoutineExportSchema } from '@elsync/shared';
+import { parseWorkflowImport, type FolderTreeNode, type WorkflowExport } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ShellStoreService } from '../core/shell-store.service';
 import { apiErrorMessage } from '../core/api-error';
 
 @Component({
-  selector: 'els-import-routine-dialog',
+  selector: 'els-import-workflow-dialog',
   imports: [FormsModule, MatButtonModule, MatDialogModule, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -83,8 +83,8 @@ import { apiErrorMessage } from '../core/api-error';
     </form>
   `,
 })
-export class ImportRoutineDialogComponent {
-  readonly dialogRef = inject(MatDialogRef<ImportRoutineDialogComponent>);
+export class ImportWorkflowDialogComponent {
+  readonly dialogRef = inject(MatDialogRef<ImportWorkflowDialogComponent>);
   private readonly preselectedFolderId = inject<string | undefined>(MAT_DIALOG_DATA, {
     optional: true,
   });
@@ -94,7 +94,7 @@ export class ImportRoutineDialogComponent {
 
   folderId = this.preselectedFolderId ?? this.store.folders()[0]?.id ?? '';
   customName = '';
-  readonly bundle = signal<RoutineExport | null>(null);
+  readonly bundle = signal<WorkflowExport | null>(null);
   readonly submitting = signal(false);
   readonly errorText = signal('');
 
@@ -120,14 +120,10 @@ export class ImportRoutineDialogComponent {
     try {
       const text = await file.text();
       const raw: unknown = JSON.parse(text);
-      const parsed = RoutineExportSchema.safeParse(raw);
-      if (!parsed.success) {
-        this.errorText.set(this.translate.instant('DIALOGS.IMPORT_INVALID_JSON'));
-        return;
-      }
-      this.bundle.set(parsed.data);
+      const parsed = parseWorkflowImport(raw);
+      this.bundle.set(parsed);
       if (!this.customName.trim()) {
-        this.customName = parsed.data.routine.name;
+        this.customName = parsed.workflow.name;
       }
     } catch {
       this.errorText.set(this.translate.instant('DIALOGS.IMPORT_INVALID_JSON'));
@@ -140,19 +136,19 @@ export class ImportRoutineDialogComponent {
     this.submitting.set(true);
     this.errorText.set('');
     try {
-      const res = await this.store.importRoutineBundle({
+      const res = await this.store.importWorkflowBundle({
         folderId: this.folderId,
         bundle,
         ...(this.customName.trim() ? { name: this.customName.trim() } : {}),
       });
-      if (res.missingElements.length > 0) {
-        const list = res.missingElements.map((e) => `${e.key}@${e.version}`).join(', ');
-        this.store.notify(this.translate.instant('DIALOGS.IMPORT_MISSING_ELEMENTS', { list }));
+      if (res.missingNodes.length > 0) {
+        const list = res.missingNodes.map((n) => `${n.key}@${n.version}`).join(', ');
+        this.store.notify(this.translate.instant('DIALOGS.IMPORT_MISSING_NODES', { list }));
       } else {
         this.store.notify(this.translate.instant('COMMON.IMPORT_SUCCESS'));
       }
-      this.dialogRef.close(res.routine.id);
-      await this.router.navigate(['/routines', res.routine.id]);
+      this.dialogRef.close(res.workflow.id);
+      await this.router.navigate(['/workflows', res.workflow.id]);
     } catch (error) {
       this.errorText.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
     } finally {

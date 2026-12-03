@@ -14,12 +14,12 @@ import { ActivatedRoute, Router } from '@angular/router';
 import type {
   ConfirmStepDecision,
   FolderTreeNode,
-  GraphNode,
+  GraphNodeV3,
   JsonSchema,
   RealtimeRoom,
-  RoutineGraph,
-  RunProgress,
   RunStatus,
+  WorkflowGraph,
+  WorkflowRunProgress,
 } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { map } from 'rxjs';
@@ -27,16 +27,16 @@ import { ApiService } from '../../core/api.service';
 import { RealtimeService } from '../../core/realtime.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { NodeConfigFormComponent } from './node-config-form.component';
-import { RoutineCanvasComponent } from './routine-canvas.component';
-import { RoutineJobPanelComponent } from './routine-job-panel.component';
+import { WorkflowCanvasComponent } from './workflow-canvas.component';
+import { WorkflowJobPanelComponent } from './workflow-job-panel.component';
 import { RunStepLogComponent } from './run-step-log.component';
 import { apiErrorMessage } from '../../core/api-error';
 
-function findFirstRoutineId(nodes: FolderTreeNode[]): string | null {
+function findFirstWorkflowId(nodes: FolderTreeNode[]): string | null {
   for (const folder of nodes) {
-    const first = folder.routines[0];
+    const first = (folder.workflows ?? folder.routines)[0];
     if (first) return first.id;
-    const nested = findFirstRoutineId(folder.children);
+    const nested = findFirstWorkflowId(folder.children);
     if (nested) return nested;
   }
   return null;
@@ -56,16 +56,16 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   'PAUSED_ALERT',
 ]);
 
-/** Экран рабочей области рутины: заголовок, запуск, холст графа и инспектор узла (§14.2). */
+/** Экран рабочей области сценария: заголовок, запуск, холст графа и инспектор узла (§14.2). */
 @Component({
-  selector: 'els-routine-workspace',
+  selector: 'els-workflow-workspace',
   imports: [
     JsonPipe,
     FormsModule,
     TranslatePipe,
     NodeConfigFormComponent,
-    RoutineCanvasComponent,
-    RoutineJobPanelComponent,
+    WorkflowCanvasComponent,
+    WorkflowJobPanelComponent,
     RunStepLogComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -77,21 +77,21 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
         >
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <h1 class="truncate text-sm font-semibold text-[var(--el-text)]">
-              {{ current.routine.name }}
+              {{ current.workflow.name }}
             </h1>
             <span
               class="rounded px-2 py-0.5 text-[11px] font-semibold"
-              [class]="routineStatusClass(current.routine.status)"
-              data-testid="workspace-routine-status"
+              [class]="workflowStatusClass(current.workflow.status)"
+              data-testid="workspace-workflow-status"
             >
-              {{ 'STATUS.' + current.routine.status | translate }}
+              {{ 'STATUS.' + current.workflow.status | translate }}
             </span>
             @if (activeVersion()?.gitBranch; as branch) {
               <span class="font-mono text-xs text-[var(--el-text-muted)]">
                 {{ 'CANVAS.BRANCH_LABEL' | translate: { branch } }}
               </span>
             }
-            @if (current.routine.status === 'PUBLISHED') {
+            @if (current.workflow.status === 'PUBLISHED') {
               <span class="text-xs text-[var(--el-text-muted)]">
                 {{ 'CANVAS.READONLY_NOTICE' | translate }}
               </span>
@@ -110,12 +110,12 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                 ■ {{ 'CANVAS.RUN_CANCEL' | translate }}
               </button>
             }
-            @if (current.routine.status === 'PUBLISHED' && !current.routine.worktreeJobId) {
+            @if (current.workflow.status === 'PUBLISHED' && !current.workflow.worktreeJobId) {
               @if (editing()) {
                 <form class="flex items-center gap-1" (ngSubmit)="startEdit()">
                   <input
                     name="editPrompt"
-                    data-testid="edit-routine-prompt"
+                    data-testid="edit-workflow-prompt"
                     class="els-input w-64"
                     [placeholder]="'WIZARD.EDIT_PROMPT' | translate"
                     [(ngModel)]="editPrompt"
@@ -128,23 +128,25 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                 <button
                   type="button"
                   class="els-btn"
-                  data-testid="edit-routine"
+                  data-testid="edit-workflow"
                   (click)="editing.set(true)"
                 >
-                  {{ 'WIZARD.EDIT_ROUTINE' | translate }}
+                  {{ 'WIZARD.EDIT_WORKFLOW' | translate }}
                 </button>
               }
             }
             <button
               type="button"
               class="rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
-              [disabled]="startingRun() || current.routine.status === 'ARCHIVED'"
+              [disabled]="startingRun() || current.workflow.status === 'ARCHIVED'"
               (click)="startRun()"
             >
               ▶
               {{
-                (current.routine.status === 'DEMO' ? 'CANVAS.RUN_DEMO_BUTTON' : 'CANVAS.RUN_BUTTON')
-                  | translate
+                (current.workflow.status === 'DEMO'
+                  ? 'CANVAS.RUN_DEMO_BUTTON'
+                  : 'CANVAS.RUN_BUTTON'
+                ) | translate
               }}
             </button>
           </div>
@@ -152,10 +154,10 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
 
         <div class="relative flex flex-1 min-h-0 overflow-hidden">
           <div class="relative flex-1 min-w-0">
-            <els-routine-canvas
+            <els-workflow-canvas
               [graph]="activeGraph()"
               [runProgress]="runProgress()"
-              [elements]="store.elements()"
+              [nodes]="store.nodes()"
               [selectedNodeId]="selectedNodeId()"
               (nodeSelected)="selectedNodeId.set($event)"
               (nodesMoved)="onNodesMoved($event)"
@@ -187,15 +189,15 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
               <dl class="mt-3 flex flex-col gap-2">
                 <div>
                   <dt class="text-[var(--el-text-muted)]">
-                    {{ 'CANVAS.INSPECTOR_ELEMENT' | translate }}
+                    {{ 'CANVAS.INSPECTOR_NODE' | translate }}
                   </dt>
-                  <dd class="font-mono text-[var(--el-text)]">{{ node.elementKey }}</dd>
+                  <dd class="font-mono text-[var(--el-text)]">{{ node.nodeType }}</dd>
                 </div>
                 <div>
                   <dt class="text-[var(--el-text-muted)]">
                     {{ 'CANVAS.INSPECTOR_VERSION' | translate }}
                   </dt>
-                  <dd class="font-mono text-[var(--el-text)]">{{ node.elementVersion }}</dd>
+                  <dd class="font-mono text-[var(--el-text)]">{{ node.nodeVersion }}</dd>
                 </div>
                 <div>
                   <dt class="text-[var(--el-text-muted)]">
@@ -217,12 +219,12 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                     <els-node-config-form
                       [schema]="selectedNodeSchema()"
                       [config]="node.config"
-                      [editable]="current.routine.status === 'DRAFT'"
+                      [editable]="current.workflow.status === 'DRAFT'"
                       (save)="saveNodeConfig(node.id, $event)"
                     />
                   </dd>
                 </div>
-                @if (current.routine.status === 'DRAFT') {
+                @if (current.workflow.status === 'DRAFT') {
                   <div>
                     <dt class="text-[var(--el-text-muted)]">
                       {{ 'CANVAS.INSPECTOR_EDGES' | translate }}
@@ -266,12 +268,12 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
             </aside>
           }
 
-          @if (current.routine.worktreeJobId; as jobId) {
-            <els-routine-job-panel
+          @if (current.workflow.worktreeJobId; as jobId) {
+            <els-workflow-job-panel
               [jobId]="jobId"
-              [routineId]="current.routine.id"
+              [workflowId]="current.workflow.id"
               [graph]="activeGraph()"
-              [routineStatus]="current.routine.status"
+              [workflowStatus]="current.workflow.status"
               [selectedNode]="selectedNode()"
             />
           }
@@ -370,7 +372,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
           </div>
           @if (showStepLog()) {
             <els-run-step-log
-              [runId]="progress.runId"
+              [runId]="progress.workflowRunId"
               [graph]="activeGraph()"
               [runStatus]="progress.status"
             />
@@ -389,7 +391,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
     </section>
   `,
 })
-export class RoutineWorkspaceComponent {
+export class WorkflowWorkspaceComponent {
   readonly store = inject(ShellStoreService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -398,13 +400,13 @@ export class RoutineWorkspaceComponent {
   private readonly translate = inject(TranslateService);
   private readonly destroyRef = inject(DestroyRef);
 
-  private readonly routeRoutineId = toSignal(
+  private readonly routeWorkflowId = toSignal(
     this.route.paramMap.pipe(map((params) => params.get('id'))),
     { initialValue: null },
   );
 
   readonly selectedNodeId = signal<string | null>(null);
-  readonly runProgress = signal<RunProgress | null>(null);
+  readonly runProgress = signal<WorkflowRunProgress | null>(null);
   readonly startingRun = signal(false);
   readonly cancellingRun = signal(false);
   readonly confirmingStepId = signal<string | null>(null);
@@ -417,27 +419,26 @@ export class RoutineWorkspaceComponent {
     return status !== undefined && ACTIVE_RUN_STATUSES.has(status);
   });
 
-  readonly detail = this.store.activeRoutineDetail;
+  readonly detail = this.store.activeWorkflowDetail;
   readonly activeVersion = computed(() => {
     const d = this.detail();
     if (!d) return null;
-    if (d.routine.status === 'PUBLISHED' && d.publishedVersion) {
+    if (d.workflow.status === 'PUBLISHED' && d.publishedVersion) {
       return d.publishedVersion;
     }
     return d.draftVersion ?? d.publishedVersion;
   });
 
-  readonly activeGraph = computed<RoutineGraph>(
+  readonly activeGraph = computed<WorkflowGraph>(
     () =>
       this.activeVersion()?.graph ?? {
-        schemaVersion: 1,
+        schemaVersion: 2,
         nodes: [],
         edges: [],
-        triggers: [],
       },
   );
 
-  readonly selectedNode = computed<GraphNode | null>(() => {
+  readonly selectedNode = computed<GraphNodeV3 | null>(() => {
     const id = this.selectedNodeId();
     if (!id) return null;
     return this.activeGraph().nodes.find((n) => n.id === id) ?? null;
@@ -446,12 +447,10 @@ export class RoutineWorkspaceComponent {
   readonly selectedNodeSchema = computed<JsonSchema | null>(() => {
     const node = this.selectedNode();
     if (!node) return null;
-    const element = this.store
-      .elements()
-      .find(
-        (e) => e.manifest.key === node.elementKey && e.manifest.version === node.elementVersion,
-      );
-    return element?.manifest.configSchema ?? null;
+    const item = this.store
+      .nodes()
+      .find((e) => e.manifest.key === node.nodeType && e.manifest.version === node.nodeVersion);
+    return item?.manifest.configSchema ?? null;
   });
 
   private activeRunId: string | null = null;
@@ -459,19 +458,19 @@ export class RoutineWorkspaceComponent {
 
   constructor() {
     effect(() => {
-      const id = this.routeRoutineId();
+      const id = this.routeWorkflowId();
       if (id) return;
-      const firstId = findFirstRoutineId(this.store.folders());
+      const firstId = findFirstWorkflowId(this.store.folders());
       if (firstId) {
-        void this.router.navigate(['/routines', firstId], { replaceUrl: true });
+        void this.router.navigate(['/workflows', firstId], { replaceUrl: true });
       } else {
-        this.store.activeRoutineId.set(null);
-        this.store.activeRoutineDetail.set(null);
+        this.store.activeWorkflowId.set(null);
+        this.store.activeWorkflowDetail.set(null);
       }
     });
 
     effect((onCleanup) => {
-      const id = this.routeRoutineId();
+      const id = this.routeWorkflowId();
       this.selectedNodeId.set(null);
       this.runProgress.set(null);
       this.pendingConfirms.set([]);
@@ -481,76 +480,80 @@ export class RoutineWorkspaceComponent {
 
       if (!id) return;
 
-      void this.loadRoutineAndRun(id);
-      const releaseRoutine = this.realtime.joinRoom(`routine:${id}` as RealtimeRoom);
+      void this.loadWorkflowAndRun(id);
+      const releaseWorkflow = this.realtime.joinRoom(`workflow:${id}` as RealtimeRoom);
       onCleanup(() => {
-        releaseRoutine();
+        releaseWorkflow();
         this.releaseRunRoom?.();
         this.releaseRunRoom = null;
       });
     });
 
     this.realtime
-      .on('run.progress')
+      .on('workflow.run.progress')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((progress) => {
         const currentGraph = this.activeGraph();
         const matchesNode = currentGraph.nodes.some((n) => progress.perNode[n.id] !== undefined);
-        if (this.activeRunId === null || this.activeRunId === progress.runId || matchesNode) {
-          this.activeRunId = progress.runId;
+        if (
+          this.activeRunId === null ||
+          this.activeRunId === progress.workflowRunId ||
+          matchesNode
+        ) {
+          this.activeRunId = progress.workflowRunId;
           this.runProgress.set(progress);
         }
       });
 
     this.realtime
-      .on('run.started')
+      .on('workflow.run.started')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
-        if (ev.routineId !== this.routeRoutineId()) return;
-        this.subscribeRunRoom(ev.runId);
+        if (ev.workflowId !== this.routeWorkflowId()) return;
+        this.subscribeRunRoom(ev.workflowRunId);
       });
 
     this.realtime
-      .on('run.finished')
+      .on('workflow.run.finished')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
-        if (ev.runId !== this.activeRunId) return;
+        if (ev.workflowRunId !== this.activeRunId) return;
         this.runProgress.update((p) =>
-          p && p.runId === ev.runId ? { ...p, status: ev.status } : p,
+          p && p.workflowRunId === ev.workflowRunId ? { ...p, status: ev.status } : p,
         );
         this.pendingConfirms.set([]);
       });
 
     this.realtime
-      .on('run.step.awaiting_confirm')
+      .on('workflow.run.step.awaiting_confirm')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
-        if (ev.runId !== this.activeRunId) return;
+        if (ev.workflowRunId !== this.activeRunId) return;
         this.pendingConfirms.update((list) => [
           ...list.filter((c) => c.stepId !== ev.stepId),
           {
             stepId: ev.stepId,
             nodeId: ev.nodeId,
-            itemLabel: ev.itemLabel,
+            itemLabel: ev.itemLabel ?? ev.stepId,
             inputPreview: ev.inputPreview ?? null,
           },
         ]);
       });
 
     this.realtime
-      .on('run.step.updated')
+      .on('workflow.run.step.updated')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
-        if (ev.runId !== this.activeRunId || ev.status === 'AWAITING_CONFIRM') return;
+        if (ev.workflowRunId !== this.activeRunId || ev.status === 'AWAITING_CONFIRM') return;
         this.pendingConfirms.update((list) => list.filter((c) => c.stepId !== ev.stepId));
       });
 
     this.realtime
-      .on('routine.graph.updated')
+      .on('workflow.graph.updated')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
-        if (ev.routineId === this.routeRoutineId()) {
-          void this.store.loadRoutine(ev.routineId);
+        if (ev.workflowId === this.routeWorkflowId()) {
+          void this.store.loadWorkflow(ev.workflowId);
         }
       });
   }
@@ -558,7 +561,7 @@ export class RoutineWorkspaceComponent {
   readonly editing = signal(false);
   editPrompt = '';
 
-  /** Правка опубликованной рутины: новый worktree и `EDIT_ROUTINE`, мастер сразу на Этапе 2. */
+  /** Правка опубликованного сценария: новый worktree и `EDIT_ROUTINE`, мастер сразу на Этапе 2. */
   async startEdit(): Promise<void> {
     const current = this.detail();
     const text = this.editPrompt.trim();
@@ -568,12 +571,12 @@ export class RoutineWorkspaceComponent {
         kind: 'EDIT_ROUTINE',
         text,
         inputMode: 'text',
-        routineId: current.routine.id,
+        routineId: current.workflow.id,
         model: { agent: 'claude_cli' },
       });
       this.editing.set(false);
       this.editPrompt = '';
-      await this.store.loadRoutine(current.routine.id);
+      await this.store.loadWorkflow(current.workflow.id);
     } catch (error) {
       this.notifyError(error);
     }
@@ -584,10 +587,10 @@ export class RoutineWorkspaceComponent {
     if (!current || this.startingRun()) return;
     this.startingRun.set(true);
     try {
-      const run = await this.api.startRun(current.routine.id);
+      const run = await this.api.startWorkflowRun(current.workflow.id);
       this.subscribeRunRoom(run.id);
       this.runProgress.set({
-        runId: run.id,
+        workflowRunId: run.id,
         status: run.status,
         itemsTotal: run.itemsTotal,
         itemsDone: run.itemsDone,
@@ -607,7 +610,9 @@ export class RoutineWorkspaceComponent {
     this.cancellingRun.set(true);
     try {
       const run = await this.api.cancelRun(runId);
-      this.runProgress.update((p) => (p && p.runId === run.id ? { ...p, status: run.status } : p));
+      this.runProgress.update((p) =>
+        p && p.workflowRunId === run.id ? { ...p, status: run.status } : p,
+      );
       this.pendingConfirms.set([]);
     } catch (error) {
       this.notifyError(error);
@@ -623,7 +628,9 @@ export class RoutineWorkspaceComponent {
     try {
       const run = await this.api.confirmRunStep(runId, stepId, decision);
       this.pendingConfirms.update((list) => list.filter((c) => c.stepId !== stepId));
-      this.runProgress.update((p) => (p && p.runId === run.id ? { ...p, status: run.status } : p));
+      this.runProgress.update((p) =>
+        p && p.workflowRunId === run.id ? { ...p, status: run.status } : p,
+      );
     } catch (error) {
       this.notifyError(error);
     } finally {
@@ -633,15 +640,16 @@ export class RoutineWorkspaceComponent {
 
   async saveNodeConfig(nodeId: string, config: Record<string, unknown>): Promise<void> {
     const current = this.detail();
-    if (!current || current.routine.status !== 'DRAFT') return;
+    if (!current || current.workflow.status !== 'DRAFT') return;
     const graph = this.activeGraph();
-    const updatedGraph: RoutineGraph = {
+    const updatedGraph: WorkflowGraph = {
       ...graph,
+      schemaVersion: 2,
       nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, config } : node)),
     };
     try {
-      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
-      await this.store.loadRoutine(current.routine.id);
+      await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
+      await this.store.loadWorkflow(current.workflow.id);
       this.store.notify(this.translate.instant('CANVAS.CONFIG_SAVED'));
     } catch (error) {
       this.notifyError(error);
@@ -660,17 +668,27 @@ export class RoutineWorkspaceComponent {
 
   async onEdgeCreated(edge: { from: string; to: string }): Promise<void> {
     const current = this.detail();
-    if (!current || current.routine.status !== 'DRAFT') return;
+    if (!current || current.workflow.status !== 'DRAFT') return;
     const graph = this.activeGraph();
     if (graph.edges.some((e) => e.from === edge.from && e.to === edge.to)) return;
 
-    const updatedGraph: RoutineGraph = {
+    const updatedGraph: WorkflowGraph = {
       ...graph,
-      edges: [...graph.edges, { id: crypto.randomUUID(), from: edge.from, to: edge.to }],
+      schemaVersion: 2,
+      edges: [
+        ...graph.edges,
+        {
+          id: crypto.randomUUID(),
+          from: edge.from,
+          fromPort: 'main',
+          to: edge.to,
+          toPort: 'main',
+        },
+      ],
     };
     try {
-      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
-      await this.store.loadRoutine(current.routine.id);
+      await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
+      await this.store.loadWorkflow(current.workflow.id);
     } catch (error) {
       this.notifyError(error);
     }
@@ -678,15 +696,16 @@ export class RoutineWorkspaceComponent {
 
   async removeEdge(edgeId: string): Promise<void> {
     const current = this.detail();
-    if (!current || current.routine.status !== 'DRAFT') return;
+    if (!current || current.workflow.status !== 'DRAFT') return;
     const graph = this.activeGraph();
-    const updatedGraph: RoutineGraph = {
+    const updatedGraph: WorkflowGraph = {
       ...graph,
+      schemaVersion: 2,
       edges: graph.edges.filter((edge) => edge.id !== edgeId),
     };
     try {
-      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
-      await this.store.loadRoutine(current.routine.id);
+      await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
+      await this.store.loadWorkflow(current.workflow.id);
     } catch (error) {
       this.notifyError(error);
     }
@@ -694,18 +713,18 @@ export class RoutineWorkspaceComponent {
 
   async removeNode(nodeId: string): Promise<void> {
     const current = this.detail();
-    if (!current || current.routine.status !== 'DRAFT') return;
+    if (!current || current.workflow.status !== 'DRAFT') return;
     const graph = this.activeGraph();
-    const updatedGraph: RoutineGraph = {
+    const updatedGraph: WorkflowGraph = {
       ...graph,
+      schemaVersion: 2,
       nodes: graph.nodes.filter((node) => node.id !== nodeId),
       edges: graph.edges.filter((edge) => edge.from !== nodeId && edge.to !== nodeId),
-      triggers: graph.triggers.filter((trigger) => trigger.sourceNodeId !== nodeId),
     };
     try {
-      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
+      await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
       this.selectedNodeId.set(null);
-      await this.store.loadRoutine(current.routine.id);
+      await this.store.loadWorkflow(current.workflow.id);
     } catch (error) {
       this.notifyError(error);
     }
@@ -715,12 +734,13 @@ export class RoutineWorkspaceComponent {
     moves: Array<{ id: string; position: { x: number; y: number } }>,
   ): Promise<void> {
     const current = this.detail();
-    if (!current || current.routine.status !== 'DRAFT') return;
+    if (!current || current.workflow.status !== 'DRAFT') return;
 
     const moveMap = new Map(moves.map((m) => [m.id, m.position]));
     const graph = this.activeGraph();
-    const updatedGraph: RoutineGraph = {
+    const updatedGraph: WorkflowGraph = {
       ...graph,
+      schemaVersion: 2,
       nodes: graph.nodes.map((node) => {
         const nextPos = moveMap.get(node.id);
         return nextPos ? { ...node, position: nextPos } : node;
@@ -728,16 +748,16 @@ export class RoutineWorkspaceComponent {
     };
 
     try {
-      await this.api.saveDraftGraph(current.routine.id, updatedGraph);
-      await this.store.loadRoutine(current.routine.id);
+      await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
+      await this.store.loadWorkflow(current.workflow.id);
     } catch (error) {
       // Позиции не сохранились (например, черновик не проходит валидацию) — холст вернётся к сохранённому
       this.notifyError(error);
-      await this.store.loadRoutine(current.routine.id).catch(() => null);
+      await this.store.loadWorkflow(current.workflow.id).catch(() => null);
     }
   }
 
-  routineStatusClass(status: string): string {
+  workflowStatusClass(status: string): string {
     switch (status) {
       case 'DEMO':
         return 'border border-dashed border-[var(--el-demo)] bg-[rgba(210,153,34,0.16)] text-[var(--el-demo)]';
@@ -748,15 +768,15 @@ export class RoutineWorkspaceComponent {
     }
   }
 
-  private async loadRoutineAndRun(routineId: string): Promise<void> {
+  private async loadWorkflowAndRun(workflowId: string): Promise<void> {
     try {
-      await this.store.loadRoutine(routineId);
-      const runs = await this.api.listRuns({ routineId, limit: 1 });
+      await this.store.loadWorkflow(workflowId);
+      const runs = await this.api.listWorkflowRuns(workflowId, { limit: 1 });
       const latest = runs[0];
-      if (latest && this.routeRoutineId() === routineId) {
+      if (latest && this.routeWorkflowId() === workflowId) {
         this.subscribeRunRoom(latest.id);
         this.runProgress.set({
-          runId: latest.id,
+          workflowRunId: latest.id,
           status: latest.status,
           itemsTotal: latest.itemsTotal,
           itemsDone: latest.itemsDone,

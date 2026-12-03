@@ -429,7 +429,7 @@ export class PreviewInstanceManager implements OnModuleInit, OnModuleDestroy {
         tenantId,
         'agent.job.status',
         { jobId, status: currentStatus, previewUrl, previewStatus: 'running' },
-        { jobId, ...(routineId ? { routineId } : {}) },
+        { jobId, ...(routineId ? { workflowId: routineId } : {}) },
       );
 
       return toPreviewStatusDto(entry);
@@ -703,7 +703,7 @@ export class PreviewInstanceManager implements OnModuleInit, OnModuleDestroy {
         previewStatus: 'failed',
         error: cleanReason,
       },
-      { jobId: entry.jobId, ...(entry.routineId ? { routineId: entry.routineId } : {}) },
+      { jobId: entry.jobId, ...(entry.routineId ? { workflowId: entry.routineId } : {}) },
     );
   }
 

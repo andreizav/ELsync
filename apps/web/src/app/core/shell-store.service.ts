@@ -1,21 +1,21 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type {
-  ElementCatalogItem,
-  ElementKind,
   FolderTreeNode,
   HealthResponse,
-  RoutineDetail,
-  RoutineExport,
-  RoutineImportRequest,
-  RoutineImportResponse,
+  NodeCatalogItem,
+  NodeKind,
+  WorkflowDetail,
+  WorkflowExport,
+  WorkflowImportRequest,
+  WorkflowImportResponse,
 } from '@elsync/shared';
 import { ApiService } from './api.service';
 import { RealtimeService } from './realtime.service';
 
 export type CoreUiStatus = 'active' | 'degraded' | 'restarting' | 'offline';
 
-/** Состояние оболочки: статус ядра, дерево папок/рутин, каталог элементов и счётчик алертов. */
+/** Состояние оболочки: статус ядра, дерево папок/сценариев, каталог узлов и счётчик алертов. */
 @Injectable({ providedIn: 'root' })
 export class ShellStoreService {
   private readonly api = inject(ApiService);
@@ -29,16 +29,17 @@ export class ShellStoreService {
   readonly tenantId = signal<string | null>(null);
   readonly health = signal<HealthResponse | null>(null);
   readonly folders = signal<FolderTreeNode[]>([]);
-  readonly elements = signal<ElementCatalogItem[]>([]);
+  readonly nodes = signal<NodeCatalogItem[]>([]);
   readonly openAlertsCount = signal(0);
-  readonly activeRoutineId = signal<string | null>(null);
-  readonly activeRoutineDetail = signal<RoutineDetail | null>(null);
+  readonly devicesCount = signal(0);
+  readonly activeWorkflowId = signal<string | null>(null);
+  readonly activeWorkflowDetail = signal<WorkflowDetail | null>(null);
   readonly chatDrawerOpen = signal(false);
   readonly toastMessage = signal<{ text: string; kind: 'info' | 'error' } | null>(null);
 
-  readonly sources = computed(() => this.elementsByKind('SOURCE'));
-  readonly manipulators = computed(() => this.elementsByKind('MANIPULATOR'));
-  readonly receivers = computed(() => this.elementsByKind('RECEIVER'));
+  readonly triggers = computed(() => this.nodesByKind('TRIGGER'));
+  readonly actions = computed(() => this.nodesByKind('ACTION'));
+  readonly destinations = computed(() => this.nodesByKind('DESTINATION'));
 
   init(): void {
     if (this.initialized) return;
@@ -81,12 +82,12 @@ export class ShellStoreService {
       });
 
     this.realtime
-      .on('routine.updated')
+      .on('workflow.updated')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
         void this.refreshTree();
-        if (this.activeRoutineId() === ev.routineId) {
-          void this.loadRoutine(ev.routineId);
+        if (this.activeWorkflowId() === ev.workflowId) {
+          void this.loadWorkflow(ev.workflowId);
         }
       });
 
@@ -98,8 +99,9 @@ export class ShellStoreService {
       this.refreshHealth(),
       this.refreshMe(),
       this.refreshTree(),
-      this.refreshElements(),
+      this.refreshNodes(),
       this.refreshOpenAlerts(),
+      this.refreshDevices(),
     ]);
   }
 
@@ -132,10 +134,10 @@ export class ShellStoreService {
     }
   }
 
-  async refreshElements(): Promise<void> {
+  async refreshNodes(): Promise<void> {
     try {
-      const list = await this.api.listElements();
-      this.elements.set(list);
+      const list = await this.api.listNodes();
+      this.nodes.set(list);
     } catch {
       // игнорируем при недоступности сервера
     }
@@ -150,50 +152,59 @@ export class ShellStoreService {
     }
   }
 
-  async loadRoutine(routineId: string | null): Promise<RoutineDetail | null> {
-    this.activeRoutineId.set(routineId);
-    if (!routineId) {
-      this.activeRoutineDetail.set(null);
+  async refreshDevices(): Promise<void> {
+    try {
+      const devices = await this.api.listDevices();
+      this.devicesCount.set(devices.length);
+    } catch {
+      // игнорируем при недоступности сервера
+    }
+  }
+
+  async loadWorkflow(workflowId: string | null): Promise<WorkflowDetail | null> {
+    this.activeWorkflowId.set(workflowId);
+    if (!workflowId) {
+      this.activeWorkflowDetail.set(null);
       return null;
     }
-    const detail = await this.api.getRoutine(routineId);
-    if (this.activeRoutineId() === routineId) {
-      this.activeRoutineDetail.set(detail);
+    const detail = await this.api.getWorkflow(workflowId);
+    if (this.activeWorkflowId() === workflowId) {
+      this.activeWorkflowDetail.set(detail);
     }
     return detail;
   }
 
-  async exportRoutineBundle(routineId: string): Promise<RoutineExport> {
+  async exportWorkflowBundle(workflowId: string): Promise<WorkflowExport> {
     try {
-      return await this.api.exportRoutine(routineId);
+      return await this.api.exportWorkflow(workflowId);
     } catch (error) {
-      const detail = this.activeRoutineDetail();
-      if (detail && detail.routine.id === routineId) {
+      const detail = this.activeWorkflowDetail();
+      if (detail && detail.workflow.id === workflowId) {
         const version = detail.draftVersion ?? detail.publishedVersion;
         if (version) {
           const seen = new Map<string, { key: string; version: string }>();
           for (const node of version.graph.nodes) {
-            seen.set(`${node.elementKey}@${node.elementVersion}`, {
-              key: node.elementKey,
-              version: node.elementVersion,
+            seen.set(`${node.nodeType}@${node.nodeVersion}`, {
+              key: node.nodeType,
+              version: node.nodeVersion,
             });
           }
           return {
-            format: 'elsync.routine',
-            formatVersion: 1,
+            format: 'elsync.workflow',
+            formatVersion: 2,
             exportedAt: new Date().toISOString(),
-            routine: {
-              name: detail.routine.name,
-              slug: detail.routine.slug,
-              ...(detail.routine.description !== undefined && {
-                description: detail.routine.description,
+            workflow: {
+              name: detail.workflow.name,
+              slug: detail.workflow.slug,
+              ...(detail.workflow.description !== undefined && {
+                description: detail.workflow.description,
               }),
-              executionMode: detail.routine.executionMode,
-              concurrency: detail.routine.concurrency,
-              priority: detail.routine.priority,
+              executionMode: detail.workflow.executionMode,
+              concurrency: detail.workflow.concurrency,
+              priority: detail.workflow.priority,
             },
             graph: version.graph,
-            elements: [...seen.values()],
+            nodes: [...seen.values()],
           };
         }
       }
@@ -201,8 +212,8 @@ export class ShellStoreService {
     }
   }
 
-  async importRoutineBundle(req: RoutineImportRequest): Promise<RoutineImportResponse> {
-    const res = await this.api.importRoutine(req);
+  async importWorkflowBundle(req: WorkflowImportRequest): Promise<WorkflowImportResponse> {
+    const res = await this.api.importWorkflow(req);
     await this.refreshTree();
     return res;
   }
@@ -220,7 +231,7 @@ export class ShellStoreService {
     this.chatDrawerOpen.set(open ?? !this.chatDrawerOpen());
   }
 
-  private elementsByKind(kind: ElementKind): ElementCatalogItem[] {
-    return this.elements().filter((item) => item.manifest.kind === kind);
+  private nodesByKind(kind: NodeKind): NodeCatalogItem[] {
+    return this.nodes().filter((item) => item.manifest.kind === kind);
   }
 }

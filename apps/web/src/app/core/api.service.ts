@@ -16,15 +16,14 @@ import type {
   ChatThread,
   CliAgentCheckResult,
   CliAgentView,
+  CloneWorkflowRequest,
   ConfirmStepDecision,
   CreateAiProviderRequest,
   CreateChatThreadRequest,
   CreateFolderRequest,
-  CreateRoutineRequest,
   CreateRunRequest,
+  CreateWorkflowRequest,
   Device,
-  ElementCatalogItem,
-  ElementsQuery,
   ExperienceSearchQuery,
   ExperienceSearchResponse,
   Folder,
@@ -37,6 +36,8 @@ import type {
   ModelPriceView,
   ModelProfile,
   ModelPurpose,
+  NodeCatalogItem,
+  NodeKind,
   PatchCliAgentRequest,
   PostAgentMessageRequest,
   PostChatMessageRequest,
@@ -49,13 +50,6 @@ import type {
   PutModelPriceRequest,
   PutModelProfileRequest,
   RebaseAgentJobResponse,
-  Routine,
-  RoutineDetail,
-  RoutineExport,
-  RoutineGraph,
-  RoutineImportRequest,
-  RoutineImportResponse,
-  RoutineVersionView,
   PayloadSnapshotView,
   RunStepView,
   RunStepsQuery,
@@ -69,12 +63,20 @@ import type {
   TestProviderRequest,
   UpdateAiProviderRequest,
   UpdateChatThreadRequest,
-  UpdateRoutineRequest,
+  UpdateWorkflowRequest,
   UsageSummaryQuery,
   UsageSummaryResponse,
   UserInputAnswer,
   UserInputRequest,
   UserInputRequestsQuery,
+  Workflow,
+  WorkflowDetail,
+  WorkflowExport,
+  WorkflowGraph,
+  WorkflowImportRequest,
+  WorkflowImportResponse,
+  WorkflowRun,
+  WorkflowVersion,
   WorktreeDiff,
 } from '@elsync/shared';
 import { API_PREFIX } from '@elsync/shared/constants';
@@ -104,38 +106,62 @@ export class ApiService {
     return firstValueFrom(this.http.post<Folder>(`${BASE}/folders`, body));
   }
 
-  getRoutine(id: string): Promise<RoutineDetail> {
-    return firstValueFrom(this.http.get<RoutineDetail>(`${BASE}/routines/${id}`));
+  listWorkflows(): Promise<Workflow[]> {
+    return firstValueFrom(this.http.get<Workflow[]>(`${BASE}/workflows`));
   }
 
-  createRoutine(body: CreateRoutineRequest): Promise<RoutineDetail> {
-    return firstValueFrom(this.http.post<RoutineDetail>(`${BASE}/routines`, body));
+  getWorkflow(id: string): Promise<WorkflowDetail> {
+    return firstValueFrom(this.http.get<WorkflowDetail>(`${BASE}/workflows/${id}`));
   }
 
-  updateRoutine(id: string, body: UpdateRoutineRequest): Promise<Routine> {
-    return firstValueFrom(this.http.patch<Routine>(`${BASE}/routines/${id}`, body));
+  createWorkflow(body: CreateWorkflowRequest): Promise<WorkflowDetail> {
+    return firstValueFrom(this.http.post<WorkflowDetail>(`${BASE}/workflows`, body));
   }
 
-  saveDraftGraph(id: string, graph: RoutineGraph): Promise<RoutineVersionView> {
+  updateWorkflow(id: string, body: UpdateWorkflowRequest): Promise<Workflow> {
+    return firstValueFrom(this.http.patch<Workflow>(`${BASE}/workflows/${id}`, body));
+  }
+
+  saveDraftGraph(id: string, graph: WorkflowGraph): Promise<WorkflowVersion> {
     return firstValueFrom(
-      this.http.put<RoutineVersionView>(`${BASE}/routines/${id}/draft-graph`, graph),
+      this.http.put<WorkflowVersion>(`${BASE}/workflows/${id}/draft-graph`, graph),
     );
   }
 
-  exportRoutine(id: string): Promise<RoutineExport> {
-    return firstValueFrom(this.http.get<RoutineExport>(`${BASE}/routines/${id}/export`));
+  exportWorkflow(id: string): Promise<WorkflowExport> {
+    return firstValueFrom(this.http.get<WorkflowExport>(`${BASE}/workflows/${id}/export`));
   }
 
-  importRoutine(body: RoutineImportRequest): Promise<RoutineImportResponse> {
-    return firstValueFrom(this.http.post<RoutineImportResponse>(`${BASE}/routines/import`, body));
+  importWorkflow(body: WorkflowImportRequest): Promise<WorkflowImportResponse> {
+    return firstValueFrom(this.http.post<WorkflowImportResponse>(`${BASE}/workflows/import`, body));
   }
 
-  archiveRoutine(id: string): Promise<Routine> {
-    return firstValueFrom(this.http.post<Routine>(`${BASE}/routines/${id}/archive`, {}));
+  cloneWorkflow(id: string, body: CloneWorkflowRequest = {}): Promise<WorkflowImportResponse> {
+    return firstValueFrom(
+      this.http.post<WorkflowImportResponse>(`${BASE}/workflows/${id}/clone`, body),
+    );
   }
 
-  startRun(routineId: string, body: Partial<CreateRunRequest> = {}): Promise<RunView> {
-    return firstValueFrom(this.http.post<RunView>(`${BASE}/routines/${routineId}/runs`, body));
+  archiveWorkflow(id: string): Promise<Workflow> {
+    return firstValueFrom(this.http.post<Workflow>(`${BASE}/workflows/${id}/archive`, {}));
+  }
+
+  startWorkflowRun(workflowId: string, body: Partial<CreateRunRequest> = {}): Promise<WorkflowRun> {
+    return firstValueFrom(
+      this.http.post<WorkflowRun>(`${BASE}/workflows/${workflowId}/runs`, body),
+    );
+  }
+
+  listWorkflowRuns(
+    workflowId: string,
+    query: Omit<Partial<RunsQuery>, 'routineId'> = {},
+  ): Promise<WorkflowRun[]> {
+    let params = new HttpParams();
+    if (query.status) params = params.set('status', query.status);
+    if (query.limit !== undefined) params = params.set('limit', String(query.limit));
+    return firstValueFrom(
+      this.http.get<WorkflowRun[]>(`${BASE}/workflows/${workflowId}/runs`, { params }),
+    );
   }
 
   listRuns(query: Partial<RunsQuery> = {}): Promise<RunView[]> {
@@ -171,11 +197,13 @@ export class ApiService {
     );
   }
 
-  listElements(query: Partial<ElementsQuery> = {}): Promise<ElementCatalogItem[]> {
+  listNodes(
+    query: { kind?: NodeKind; status?: NodeCatalogItem['status'] } = {},
+  ): Promise<NodeCatalogItem[]> {
     let params = new HttpParams();
     if (query.kind) params = params.set('kind', query.kind);
     if (query.status) params = params.set('status', query.status);
-    return firstValueFrom(this.http.get<ElementCatalogItem[]>(`${BASE}/elements`, { params }));
+    return firstValueFrom(this.http.get<NodeCatalogItem[]>(`${BASE}/nodes`, { params }));
   }
 
   listAlerts(status?: Alert['status']): Promise<Alert[]> {
