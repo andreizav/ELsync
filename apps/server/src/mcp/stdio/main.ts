@@ -2,9 +2,9 @@
 import { normalizeApiBaseUrl, parseMcpCliArgs, runMcpStdioServer } from './mcp-stdio.js';
 
 async function main(): Promise<void> {
-  const { elementKey } = parseMcpCliArgs(process.argv.slice(2));
+  const { nodeKey } = parseMcpCliArgs(process.argv.slice(2));
   const apiUrl = normalizeApiBaseUrl(process.env['ELSYNC_API_URL']);
-  const token = elementKey
+  const token = nodeKey
     ? (process.env['ELSYNC_MCP_TOKEN']?.trim() ?? '')
     : process.env['ELSYNC_JOB_TOKEN']?.trim() || process.env['ELSYNC_MCP_TOKEN']?.trim() || '';
 
@@ -14,7 +14,7 @@ async function main(): Promise<void> {
     stderr: process.stderr,
     apiUrl,
     token,
-    elementKey,
+    nodeKey,
   });
 }
 

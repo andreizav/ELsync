@@ -405,7 +405,9 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     if (!published.skillPath) throw new Error('missing skillPath');
     const skillContent = await readFile(path.join(repoDir, published.skillPath), 'utf8');
     expect(skillContent).toContain('# Demo Publish Routine');
-    expect(skillContent).toContain('local.folder.source → image.grayscale → local.folder.receiver');
+    expect(skillContent).toContain(
+      'local.folder.trigger → image.grayscale.action → local.folder.destination',
+    );
     expect(existsSync(wt.path)).toBe(false);
 
     // Точки индексированы в Qdrant (ищем по тексту и namespace рутины)

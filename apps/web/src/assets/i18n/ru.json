@@ -575,6 +575,10 @@
       "TENANT_STATUS": {
         "TITLE": "Tenant и схема БД V3",
         "DESC": "Tenant owner, namespace и переименования миграции v3_domain_rename"
+      },
+      "API_V3_PROBE": {
+        "TITLE": "API V3 Probe",
+        "DESC": "Живые ответы /workflows, /nodes, /workflows/:id/runs и алиасов V2 (Deprecation)"
       }
     },
     "TENANT": {
@@ -582,6 +586,15 @@
       "NAMESPACE": "Namespace по умолчанию",
       "SCHEMA": "Таблицы (V2 → V3)",
       "EMPTY": "Нет данных о схеме"
+    },
+    "API_PROBE": {
+      "RUN": "↻ Повторить",
+      "LOADING": "Запросы…",
+      "ENDPOINT": "Эндпоинт",
+      "CONTRACT": "Контракт",
+      "SUMMARY": "Сводка",
+      "ALIAS": "алиас V2",
+      "EMPTY": "Нет ответов"
     }
   },
   "EXEC_DATA": {

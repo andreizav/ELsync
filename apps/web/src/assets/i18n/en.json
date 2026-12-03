@@ -575,6 +575,10 @@
       "TENANT_STATUS": {
         "TITLE": "Tenant and V3 DB schema",
         "DESC": "Tenant owner, namespace and v3_domain_rename migration renames"
+      },
+      "API_V3_PROBE": {
+        "TITLE": "API V3 Probe",
+        "DESC": "Live responses of /workflows, /nodes, /workflows/:id/runs and V2 aliases (Deprecation)"
       }
     },
     "TENANT": {
@@ -582,6 +586,15 @@
       "NAMESPACE": "Default namespace",
       "SCHEMA": "Tables (V2 → V3)",
       "EMPTY": "No schema data"
+    },
+    "API_PROBE": {
+      "RUN": "↻ Retry",
+      "LOADING": "Requesting…",
+      "ENDPOINT": "Endpoint",
+      "CONTRACT": "Contract",
+      "SUMMARY": "Summary",
+      "ALIAS": "V2 alias",
+      "EMPTY": "No responses"
     }
   },
   "EXEC_DATA": {

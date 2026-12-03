@@ -22,7 +22,7 @@ import type {
   LlmCompleteResult,
   LlmGateway,
   LlmMessage,
-} from '../elements/element-handler.js';
+} from '../nodes/node-handler.js';
 
 import { LLM_HTTP_FETCH, type HttpFetchLike } from './llm-http.js';
 

@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
-import { ElementsModule } from '../elements/elements.module.js';
+import { NodesModule } from '../nodes/nodes.module.js';
 import { MemoryModule } from '../memory/memory.module.js';
 import { PreviewModule } from '../preview/preview.module.js';
 import { PreviewRunnerService } from '../preview/preview-runner.service.js';
-import { RoutinesModule } from '../routines/routines.module.js';
+import { WorkflowsModule } from '../workflows/workflows.module.js';
 import { SettingsModule } from '../settings/settings.module.js';
 import { McpBearerGuard } from './mcp-bearer.guard.js';
 import { McpTokenService } from './mcp-token.service.js';
@@ -15,7 +15,7 @@ import { UserInputRequestsController } from './user-input-requests.controller.js
 import { UserInputRequestsService } from './user-input-requests.service.js';
 
 @Module({
-  imports: [ElementsModule, RoutinesModule, MemoryModule, SettingsModule, PreviewModule],
+  imports: [NodesModule, WorkflowsModule, MemoryModule, SettingsModule, PreviewModule],
   controllers: [McpController, McpTokensController, UserInputRequestsController],
   providers: [
     McpTokenService,

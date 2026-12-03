@@ -31,7 +31,7 @@ import { Prisma, type WorktreeKind, type WorktreeStatus } from '../generated/pri
 import { MemoryService } from '../memory/memory.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { RedisService } from '../redis/redis.service.js';
-import { RoutinesService } from '../routines/routines.service.js';
+import { WorkflowsService } from '../workflows/workflows.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { settingSecretName } from '../settings/settings.service.js';
 import {
@@ -194,7 +194,7 @@ export class WorktreeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
-    private readonly routines: RoutinesService,
+    private readonly routines: WorkflowsService,
     private readonly audit: AuditService,
     private readonly memory: MemoryService,
     private readonly realtime: RealtimeService,

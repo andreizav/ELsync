@@ -5,7 +5,7 @@ import { MemoryModule } from '../memory/memory.module.js';
 import { PreviewModule } from '../preview/preview.module.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { RedisModule } from '../redis/redis.module.js';
-import { RoutinesModule } from '../routines/routines.module.js';
+import { WorkflowsModule } from '../workflows/workflows.module.js';
 import { SecretsModule } from '../secrets/secrets.module.js';
 import { UsageModule } from '../usage/usage.module.js';
 import { WorktreesModule } from '../worktrees/worktrees.module.js';
@@ -24,7 +24,7 @@ import { CliAgentsController } from './cli-agents.controller.js';
     UsageModule,
     RealtimeModule,
     MemoryModule,
-    RoutinesModule,
+    WorkflowsModule,
     WorktreesModule,
     PreviewModule,
     McpModule,

@@ -12,7 +12,7 @@ import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
-import { RoutinesService } from '../routines/routines.service.js';
+import { WorkflowsService } from '../workflows/workflows.service.js';
 import { WorktreeService } from '../worktrees/worktree.service.js';
 import { AgentJobsQueueService } from './agent-jobs-queue.service.js';
 import { CliAgentsService } from './cli-agents.service.js';
@@ -31,7 +31,7 @@ export class AgentJobsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly worktrees: WorktreeService,
-    private readonly routines: RoutinesService,
+    private readonly routines: WorkflowsService,
     private readonly cliAgents: CliAgentsService,
     private readonly queue: AgentJobsQueueService,
     private readonly audit: AuditService,

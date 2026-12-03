@@ -17,9 +17,9 @@ import { effectiveActions } from '../auth/access-policy.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
-import type { LlmGateway } from '../elements/element-handler.js';
-import { LLM_GATEWAY } from '../elements/element-invoker.service.js';
-import { ElementRegistry } from '../elements/element-registry.service.js';
+import type { LlmGateway } from '../nodes/node-handler.js';
+import { LLM_GATEWAY } from '../nodes/node-invoker.service.js';
+import { NodeRegistry } from '../nodes/node-registry.service.js';
 import { toPayloadSnapshotView } from '../engine/payload-snapshot-view.js';
 import { RunExecutorService } from '../engine/run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from '../engine/runs-queue.service.js';
@@ -45,7 +45,7 @@ export class AlertsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly registry: ElementRegistry,
+    private readonly registry: NodeRegistry,
     private readonly queue: RunsQueueService,
     private readonly executor: RunExecutorService,
     private readonly runs: RunsService,

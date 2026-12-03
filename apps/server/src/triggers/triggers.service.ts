@@ -19,21 +19,21 @@ import type { Redis } from 'ioredis';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_SERVER_DEVICE_ID } from '../database/seed-database.js';
-import { ArtifactsService } from '../elements/artifacts.service.js';
-import type { ElementContext, SourceHandler } from '../elements/element-handler.js';
+import { ArtifactsService } from '../nodes/artifacts.service.js';
+import type { ElementContext, SourceHandler } from '../nodes/node-handler.js';
 import {
   LLM_GATEWAY,
   createScopedLlmGateway,
   createScopedLogger,
-} from '../elements/element-invoker.service.js';
-import type { LlmGateway } from '../elements/element-handler.js';
-import { ElementRegistry } from '../elements/element-registry.service.js';
+} from '../nodes/node-invoker.service.js';
+import type { LlmGateway } from '../nodes/node-handler.js';
+import { NodeRegistry } from '../nodes/node-registry.service.js';
 import { RunsQueueService, computeRunPriority } from '../engine/runs-queue.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { RedisService } from '../redis/redis.service.js';
-import { RoutinesService } from '../routines/routines.service.js';
-import { routineDisabledError } from '../routines/routine-errors.js';
+import { WorkflowsService } from '../workflows/workflows.service.js';
+import { routineDisabledError } from '../workflows/workflow-errors.js';
 import { SecretsService } from '../secrets/secrets.service.js';
 import { DedupService } from './dedup.service.js';
 import { TriggerBatchService } from './trigger-batch.service.js';
@@ -103,8 +103,8 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
-    private readonly registry: ElementRegistry,
-    private readonly routines: RoutinesService,
+    private readonly registry: NodeRegistry,
+    private readonly routines: WorkflowsService,
     private readonly runsQueue: RunsQueueService,
     private readonly dedup: DedupService,
     private readonly writeLedger: WriteLedgerService,

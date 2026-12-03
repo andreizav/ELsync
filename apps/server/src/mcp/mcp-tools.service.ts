@@ -13,7 +13,9 @@ import {
   SearchExperienceInputSchema,
   SettingDefinitionSchema,
   UpdateRoutineGraphInputSchema,
-  elementMcpToolName,
+  canonicalNodeKey,
+  nodeMcpToolName,
+  nodeMcpToolNames,
   type AgentMessage,
   type ElementCatalogItem,
   type ElementManifest,
@@ -31,12 +33,12 @@ import { describeError } from '../common/timeout.js';
 import { zodIssues } from '../common/zod-validation.pipe.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_OWNER_USER_ID } from '../database/seed-database.js';
-import { ElementInvoker } from '../elements/element-invoker.service.js';
-import { ElementRegistry } from '../elements/element-registry.service.js';
+import { NodeInvoker } from '../nodes/node-invoker.service.js';
+import { NodeRegistry } from '../nodes/node-registry.service.js';
 import type { NodeDefinition as ElementDefinition, Prisma } from '../generated/prisma/client.js';
 import { MemoryService } from '../memory/memory.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
-import { RoutinesService } from '../routines/routines.service.js';
+import { WorkflowsService } from '../workflows/workflows.service.js';
 import { wrapExternalData } from '../security/external-data.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { SETTING_DEFINITIONS_DIR } from '../settings/setting-definitions.js';
@@ -251,9 +253,14 @@ function buildDefaultElementInputSchema(manifest: ElementManifest): JsonSchema {
   };
 }
 
+/** Инструмент узла: `node__<key>` (V3) или переходный `element__<key>` (до V3-28). */
+function isNodeToolName(name: string): boolean {
+  return name.startsWith('node__') || name.startsWith('element__');
+}
+
 function toElementToolDescriptor(manifest: ElementManifest): McpToolDescriptor {
   return {
-    name: elementMcpToolName(manifest.key),
+    name: nodeMcpToolName(manifest.key),
     description: `${manifest.name.ru} (${manifest.key}@${manifest.version}): ${manifest.description.en}`,
     inputSchema: {
       type: 'object',
@@ -291,7 +298,7 @@ function isExecutableFile(candidate: string): boolean {
 /**
  * Серверная реализация инструментов MCP-шлюза (§3.2.1, §10.3, T08b):
  * - JOB-токен: 9 инструментов оркестрации + опубликованные манипуляторы (`exposure.mcp = true`);
- * - ELEMENT-токен: только `element__<key>` из `token.elementKeys`;
+ * - ELEMENT-токен (NODE в БД): только `node__<key>` (переходный алиас `element__<key>`) из `token.elementKeys`;
  * - аудит каждого вызова в `AuditLog` с корректной атрибуцией актора.
  */
 @Injectable()
@@ -301,9 +308,9 @@ export class McpToolsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly elements: ElementRegistry,
-    private readonly invoker: ElementInvoker,
-    private readonly routines: RoutinesService,
+    private readonly elements: NodeRegistry,
+    private readonly invoker: NodeInvoker,
+    private readonly routines: WorkflowsService,
     private readonly memory: MemoryService,
     private readonly settings: SettingsService,
     private readonly realtime: RealtimeService,
@@ -321,11 +328,13 @@ export class McpToolsService {
     let ok = false;
     let errorCode: string | undefined;
 
+    const requestedKey =
+      request.elementKey !== undefined ? canonicalNodeKey(request.elementKey) : undefined;
     try {
       if (
         token.kind === 'ELEMENT' &&
-        request.elementKey !== undefined &&
-        !token.elementKeys.includes(request.elementKey)
+        requestedKey !== undefined &&
+        !token.elementKeys.includes(requestedKey)
       ) {
         throw new ElsyncError(
           'MCP_ELEMENT_FORBIDDEN',
@@ -337,11 +346,11 @@ export class McpToolsService {
 
       const filterKeys =
         token.kind === 'ELEMENT'
-          ? request.elementKey
-            ? [request.elementKey]
+          ? requestedKey
+            ? [requestedKey]
             : token.elementKeys
-          : request.elementKey
-            ? [request.elementKey]
+          : requestedKey
+            ? [requestedKey]
             : undefined;
 
       const manipulators = await this.findMcpManipulators(token.tenantId, filterKeys);
@@ -381,7 +390,7 @@ export class McpToolsService {
 
     try {
       if (token.kind === 'ELEMENT') {
-        if (!request.name.startsWith('element__')) {
+        if (!isNodeToolName(request.name)) {
           throw new ElsyncError(
             'MCP_TOOL_FORBIDDEN',
             `Токен ELEMENT не имеет доступа к инструменту ${request.name}`,
@@ -404,7 +413,7 @@ export class McpToolsService {
         });
       }
 
-      if (request.name.startsWith('element__')) {
+      if (isNodeToolName(request.name)) {
         const res = await this.callElementTool(token, request.name, request.arguments, (key) => {
           elementKeyForAudit = key;
         });
@@ -884,7 +893,7 @@ export class McpToolsService {
   ): Promise<McpToolCallResponse> {
     const filterKeys = token.kind === 'ELEMENT' ? token.elementKeys : undefined;
     const manipulators = await this.findMcpManipulators(token.tenantId, filterKeys);
-    const matched = manipulators.find((m) => elementMcpToolName(m.manifest.key) === toolName);
+    const matched = manipulators.find((m) => nodeMcpToolNames(m.manifest.key).includes(toolName));
 
     if (!matched) {
       if (token.kind === 'ELEMENT') {

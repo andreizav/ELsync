@@ -328,8 +328,8 @@ export class RoutineCanvasComponent {
   resolveKind(elementKey: string): ElementKind {
     const known = this.elementKindsByKey().get(elementKey);
     if (known) return known;
-    if (elementKey.endsWith('.source')) return 'SOURCE';
-    if (elementKey.endsWith('.receiver')) return 'RECEIVER';
+    if (/\.(source|trigger)$/.test(elementKey)) return 'SOURCE';
+    if (/\.(receiver|destination|delivery)$/.test(elementKey)) return 'RECEIVER';
     return 'MANIPULATOR';
   }
 

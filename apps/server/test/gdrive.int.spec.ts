@@ -40,14 +40,14 @@ import {
   type GoogleOAuthTransport,
 } from '../src/integrations/google/google-oauth.service.js';
 import { MemoryService, QDRANT_CLIENT } from '../src/memory/memory.service.js';
-import { RoutinesService } from '../src/routines/routines.service.js';
+import { WorkflowsService } from '../src/workflows/workflows.service.js';
 import { sha256Hex } from '../src/triggers/dedup.service.js';
 
 describe('Google Drive OAuth, scope-upgrade и Сценарий 1 ч/б (T06)', () => {
   let app: INestApplication;
   let baseApi: string;
   let prisma: PrismaService;
-  let routines: RoutinesService;
+  let routines: WorkflowsService;
   let driveClient: GoogleDriveClientService;
   let artifactsRoot: string;
 
@@ -172,7 +172,7 @@ describe('Google Drive OAuth, scope-upgrade и Сценарий 1 ч/б (T06)', 
     baseApi = `${await app.getUrl()}/api/v1`;
 
     prisma = app.get(PrismaService);
-    routines = app.get(RoutinesService);
+    routines = app.get(WorkflowsService);
     driveClient = app.get(GoogleDriveClientService);
 
     await api('PUT', '/settings/values/google.oauth.clientId', {

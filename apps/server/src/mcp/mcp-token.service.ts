@@ -7,6 +7,7 @@ import {
   type McpTokenKind,
   mcpTokenKindFromV3,
   mcpTokenKindToV3,
+  canonicalNodeKey,
 } from '@elsync/shared';
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -42,7 +43,7 @@ export function toMcpAccessTokenView(row: McpAccessTokenRow): McpAccessTokenView
     label: row.label,
     last4: row.last4,
     jobId: row.jobId,
-    elementKeys: row.nodeKeys,
+    elementKeys: row.nodeKeys.map(canonicalNodeKey),
     namespace: row.namespace,
     scopes: row.scopes,
     createdAt: row.createdAt.toISOString(),
@@ -99,7 +100,9 @@ export class McpTokenService {
     },
     actor: AuditActor,
   ): Promise<CreateMcpAccessTokenResponse> {
-    const uniqueKeys = [...new Set(input.elementKeys.map((k) => ElementKeySchema.parse(k)))];
+    const uniqueKeys = [
+      ...new Set(input.elementKeys.map((k) => canonicalNodeKey(ElementKeySchema.parse(k)))),
+    ];
     if (uniqueKeys.length === 0) {
       throw new ElsyncError(
         'MCP_TOKEN_INVALID_INPUT',
@@ -182,7 +185,7 @@ export class McpTokenService {
       tenantId: row.tenantId,
       kind: mcpTokenKindFromV3(row.kind),
       jobId: row.jobId,
-      elementKeys: row.nodeKeys,
+      elementKeys: row.nodeKeys.map(canonicalNodeKey),
       label: row.label,
       last4: row.last4,
       createdByUserId: row.createdByUserId,

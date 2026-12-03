@@ -1,6 +1,7 @@
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Readable, Writable } from 'node:stream';
+import { canonicalNodeKey, nodeMcpToolName, nodeMcpToolNames } from '@elsync/shared';
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
@@ -29,36 +30,41 @@ export interface JsonRpcResponse {
 }
 
 export interface ParsedMcpCliArgs {
-  elementKey: string | null;
+  /** `--node <key>` (V3); `--element <key>` — переходный алиас до V3-28. */
+  nodeKey: string | null;
 }
 
+const NODE_FLAGS = ['--node', '--element'] as const;
+
 export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
-  let elementKey: string | null = null;
+  let nodeKey: string | null = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === undefined) continue;
-    if (arg === '--element') {
+    const flag = NODE_FLAGS.find((f) => arg === f);
+    if (flag) {
       const next = argv[i + 1]?.trim();
       if (!next || next.startsWith('-')) {
-        throw new Error('Флаг --element требует ключ элемента, например --element image.grayscale');
+        throw new Error(`Флаг ${flag} требует ключ узла, например ${flag} image.grayscale.action`);
       }
-      elementKey = next;
+      nodeKey = next;
       i++;
       continue;
     }
-    if (arg.startsWith('--element=')) {
-      const val = arg.slice('--element='.length).trim();
+    const inline = NODE_FLAGS.find((f) => arg.startsWith(`${f}=`));
+    if (inline) {
+      const val = arg.slice(inline.length + 1).trim();
       if (!val) {
-        throw new Error('Флаг --element= требует непустой ключ элемента');
+        throw new Error(`Флаг ${inline}= требует непустой ключ узла`);
       }
-      elementKey = val;
+      nodeKey = val;
       continue;
     }
     throw new Error(`Неизвестный аргумент CLI: ${arg}`);
   }
 
-  return { elementKey };
+  return { nodeKey };
 }
 
 export function normalizeApiBaseUrl(rawUrl: string | undefined): string {
@@ -70,8 +76,9 @@ export function normalizeApiBaseUrl(rawUrl: string | undefined): string {
   return base.endsWith('/api/v1') ? base.slice(0, -'/api/v1'.length) : base;
 }
 
-export function elementKeyToToolName(key: string): string {
-  return `element__${key.replaceAll('.', '_')}`;
+/** Основное имя MCP-инструмента узла: `node__<key V3>` (§10.3). */
+export function nodeKeyToToolName(key: string): string {
+  return nodeMcpToolName(canonicalNodeKey(key));
 }
 
 /**
@@ -159,7 +166,7 @@ function mapHttpError(status: number, text: string): JsonRpcErrorObject {
 export interface McpStdioConfig {
   apiUrl: string;
   token: string;
-  elementKey: string | null;
+  nodeKey: string | null;
   httpPost?: McpHttpPostFn;
   stderr?: Writable;
 }
@@ -172,7 +179,7 @@ export function createMcpJsonRpcHandler(config: McpStdioConfig): McpMessageHandl
   const baseUrl = normalizeApiBaseUrl(config.apiUrl);
   const httpPost = config.httpPost ?? nodeHttpPost;
   const token = config.token.trim();
-  const elementKey = config.elementKey;
+  const nodeKey = config.nodeKey;
 
   const postGateway = async (endpoint: '/tools/list' | '/tools/call', body: unknown) => {
     const headers: Record<string, string> = {
@@ -258,7 +265,7 @@ export function createMcpJsonRpcHandler(config: McpStdioConfig): McpMessageHandl
 
     if (method === 'tools/list') {
       try {
-        const payload = elementKey ? { elementKey } : {};
+        const payload = nodeKey ? { elementKey: canonicalNodeKey(nodeKey) } : {};
         const res = await postGateway('/tools/list', payload);
         if (res.status < 200 || res.status >= 300) {
           return { jsonrpc: '2.0', id, error: mapHttpError(res.status, res.text) };
@@ -303,13 +310,13 @@ export function createMcpJsonRpcHandler(config: McpStdioConfig): McpMessageHandl
       const toolName = params['name'];
       const toolArgs = rawArgs ?? {};
 
-      if (elementKey && token && toolName !== elementKeyToToolName(elementKey)) {
+      if (nodeKey && token && !nodeMcpToolNames(nodeKey).includes(toolName)) {
         return {
           jsonrpc: '2.0',
           id,
           error: {
             code: -32003,
-            message: `Инструмент ${toolName} недоступен в режиме --element ${elementKey}`,
+            message: `Инструмент ${toolName} недоступен в режиме --node ${nodeKey}`,
           },
         };
       }

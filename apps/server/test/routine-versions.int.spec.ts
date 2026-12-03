@@ -23,12 +23,12 @@ describe('версии рутины с одинаковыми nodeKey (§6.1)', 
   beforeAll(async () => {
     prisma = createPrisma(inject('databaseUrl'));
     const elements = await prisma.nodeDefinition.findMany({
-      where: { tenantId, key: { in: ['gdrive.folder.source', 'image.grayscale'] } },
+      where: { tenantId, key: { in: ['gdrive.folder.trigger', 'image.grayscale.action'] } },
     });
     const byKey = new Map(elements.map((e) => [e.key, e.id]));
     elementIds = {
-      source: byKey.get('gdrive.folder.source') ?? '',
-      gray: byKey.get('image.grayscale') ?? '',
+      source: byKey.get('gdrive.folder.trigger') ?? '',
+      gray: byKey.get('image.grayscale.action') ?? '',
     };
 
     const routine = await prisma.workflow.create({

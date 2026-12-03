@@ -9,7 +9,7 @@ import { ChatModule } from '../chat/chat.module.js';
 import { ElsyncExceptionFilter } from '../common/exception.filter.js';
 import { DatabaseModule } from '../database/database.module.js';
 import { DevicesModule } from '../devices/devices.module.js';
-import { ElementsModule } from '../elements/elements.module.js';
+import { NodesModule } from '../nodes/nodes.module.js';
 import { EngineModule } from '../engine/engine.module.js';
 import { GoogleIntegrationModule } from '../integrations/google/google.module.js';
 import { McpModule } from '../mcp/mcp.module.js';
@@ -18,7 +18,7 @@ import { PreviewModule } from '../preview/preview.module.js';
 import { ProvidersModule } from '../providers/providers.module.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { RedisModule } from '../redis/redis.module.js';
-import { RoutinesModule } from '../routines/routines.module.js';
+import { WorkflowsModule } from '../workflows/workflows.module.js';
 import { SecretsModule } from '../secrets/secrets.module.js';
 import { SettingsModule } from '../settings/settings.module.js';
 import { DedupModule } from '../triggers/dedup.module.js';
@@ -44,8 +44,8 @@ import { HealthModule } from './health.module.js';
     UsageModule,
     ProvidersModule,
     ChatModule,
-    ElementsModule,
-    RoutinesModule,
+    NodesModule,
+    WorkflowsModule,
     EngineModule,
     AlertsModule,
     GoogleIntegrationModule,

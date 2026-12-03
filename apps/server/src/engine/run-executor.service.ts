@@ -18,24 +18,24 @@ import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_OWNER_USER_ID } from '../database/seed-database.js';
-import { ArtifactsService } from '../elements/artifacts.service.js';
+import { ArtifactsService } from '../nodes/artifacts.service.js';
 import type {
   ElementContext,
   LlmGateway,
   ReceiverHandler,
   TransferReceipt,
   SourceHandler,
-} from '../elements/element-handler.js';
+} from '../nodes/node-handler.js';
 import {
   LLM_GATEWAY,
   createScopedLlmGateway,
   createScopedLogger,
-} from '../elements/element-invoker.service.js';
+} from '../nodes/node-invoker.service.js';
 import {
-  PipelineManipulatorAdapter,
+  WorkflowActionAdapter,
   type UnifiedManipulatorHandler,
-} from '../elements/pipeline-manipulator.adapter.js';
-import { ElementRegistry } from '../elements/element-registry.service.js';
+} from '../nodes/workflow-action.adapter.js';
+import { NodeRegistry } from '../nodes/node-registry.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { SecretsService } from '../secrets/secrets.service.js';
@@ -97,7 +97,7 @@ export class RunExecutorService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly registry: ElementRegistry,
+    private readonly registry: NodeRegistry,
     private readonly secrets: SecretsService,
     private readonly artifacts: ArtifactsService,
     private readonly realtime: RealtimeService,
@@ -617,6 +617,7 @@ export class RunExecutorService {
               stepId: step.id,
               nodeId: nodeKey,
               itemKey: item.itemKey,
+              rootItemId: item.id,
               status: 'AWAITING_CONFIRM',
               attempt: step.attempt,
             },
@@ -630,6 +631,7 @@ export class RunExecutorService {
               stepId: step.id,
               nodeId: nodeKey,
               itemLabel: item.label,
+              rootItemId: item.id,
               inputPreview: {
                 kind: inputPayload.kind,
                 data: inputPayload.data,
@@ -771,7 +773,15 @@ export class RunExecutorService {
       this.realtime.publish(
         tenantId,
         'run.step.updated',
-        { runId, stepId, nodeId: node.nodeKey, itemKey: item.itemKey, status: 'RUNNING', attempt },
+        {
+          runId,
+          stepId,
+          nodeId: node.nodeKey,
+          itemKey: item.itemKey,
+          rootItemId: item.id,
+          status: 'RUNNING',
+          attempt,
+        },
         { runId },
       );
 
@@ -792,7 +802,7 @@ export class RunExecutorService {
         let receipt: TransferReceipt | undefined;
 
         if (node.nodeDefinition.kind === 'ACTION') {
-          const adapter = PipelineManipulatorAdapter.wrap(
+          const adapter = WorkflowActionAdapter.wrap(
             {
               key: node.nodeDefinition.key,
               version: node.nodeDefinition.version,
@@ -870,6 +880,7 @@ export class RunExecutorService {
             stepId,
             nodeId: node.nodeKey,
             itemKey: item.itemKey,
+            rootItemId: item.id,
             status: 'SUCCEEDED',
             attempt,
           },
@@ -947,6 +958,7 @@ export class RunExecutorService {
         stepId,
         nodeId: node.nodeKey,
         itemKey: item.itemKey,
+        rootItemId: item.id,
         status: 'FAILED',
         attempt: maxAttempts,
         error: errorBody,

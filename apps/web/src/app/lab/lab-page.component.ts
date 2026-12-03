@@ -24,6 +24,7 @@ import { RunStepLogComponent } from '../features/workspace/run-step-log.componen
 import { RoutineTreeComponent } from '../layout/routine-tree/routine-tree.component';
 import { TopBarComponent } from '../layout/top-bar/top-bar.component';
 import { NodeCardComponent } from '../shared/node-card/node-card.component';
+import { ApiProbeComponent } from './api-probe.component';
 import { NODE_CARDS } from '../testing/node-v3-fixtures';
 import { ExecutionDataViewerComponent } from '../shared/execution-data-viewer/execution-data-viewer.component';
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
@@ -100,6 +101,7 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
     LocalProvidersBannerComponent,
     SimilarExperienceComponent,
     UserInputCardComponent,
+    ApiProbeComponent,
     ExecutionDataViewerComponent,
     NodeCardComponent,
   ],
@@ -354,6 +356,9 @@ function byKind(kind: ElementCatalogItem['manifest']['kind']): ElementCatalogIte
                         }
                       </dd>
                     </dl>
+                  }
+                  @case ('api-v3-probe') {
+                    <els-api-probe />
                   }
                   @case ('user-input-card') {
                     <div class="max-w-md">

@@ -32,3 +32,4 @@ export * from './settings.js';
 export * from './stt.js';
 export * from './tenant.js';
 export * from './workflow.js';
+export * from './v3-views.js';

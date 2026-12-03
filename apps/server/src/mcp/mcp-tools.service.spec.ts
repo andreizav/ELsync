@@ -6,11 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service.js';
 import type { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_OWNER_USER_ID } from '../database/seed-database.js';
-import type { ElementInvoker } from '../elements/element-invoker.service.js';
-import type { ElementRegistry } from '../elements/element-registry.service.js';
+import type { NodeInvoker } from '../nodes/node-invoker.service.js';
+import type { NodeRegistry } from '../nodes/node-registry.service.js';
 import type { MemoryService } from '../memory/memory.service.js';
 import type { RealtimeService } from '../realtime/realtime.service.js';
-import type { RoutinesService } from '../routines/routines.service.js';
+import type { WorkflowsService } from '../workflows/workflows.service.js';
 import type { SettingsService } from '../settings/settings.service.js';
 import type { VerifiedMcpToken } from './mcp-token.service.js';
 import { McpToolsService } from './mcp-tools.service.js';
@@ -20,7 +20,7 @@ import type { UserInputRequestsService } from './user-input-requests.service.js'
 function makeGrayscaleCatalogItem() {
   return {
     manifest: {
-      key: 'image.grayscale',
+      key: 'image.grayscale.action',
       version: '1.0.0',
       kind: 'MANIPULATOR' as const,
       name: { ru: 'Ч/б изображение', en: 'Grayscale image' },
@@ -48,7 +48,7 @@ function createDeps(overrides: { previewRunner?: McpPreviewRunner | null } = {})
         {
           id: 'ed-1',
           tenantId: 'owner',
-          key: 'image.grayscale',
+          key: 'image.grayscale.action',
           version: '1.0.0',
           kind: 'ACTION',
           origin: 'BUILTIN',
@@ -63,7 +63,7 @@ function createDeps(overrides: { previewRunner?: McpPreviewRunner | null } = {})
           outputSchema: null,
           exposeApi: true,
           exposeMcp: true,
-          implementationPath: 'apps/server/src/elements/manipulator/image.grayscale/',
+          implementationPath: 'apps/server/src/nodes/actions/image.grayscale.action/',
           gitBranch: null,
           gitCommit: null,
           createdAt: new Date(),
@@ -121,21 +121,21 @@ function createDeps(overrides: { previewRunner?: McpPreviewRunner | null } = {})
   const elements = {
     toCatalogItem: vi.fn(() => makeGrayscaleCatalogItem()),
     listCatalog: vi.fn(async () => [makeGrayscaleCatalogItem()]),
-  } as unknown as ElementRegistry;
+  } as unknown as NodeRegistry;
 
   const invoker = {
     invoke: vi.fn(async () => ({
       invocationId: '01937a5e-0010-7000-8000-000000000010',
-      element: { key: 'image.grayscale', version: '1.0.0' },
+      element: { key: 'image.grayscale.action', version: '1.0.0' },
       outputs: [],
       durationMs: 4,
     })),
-  } as unknown as ElementInvoker;
+  } as unknown as NodeInvoker;
 
   const routines = {
     getDetail: vi.fn(),
     saveDraftGraph: vi.fn(),
-  } as unknown as RoutinesService;
+  } as unknown as WorkflowsService;
 
   const memory = {
     searchByText: vi.fn(async () => [
@@ -211,7 +211,7 @@ const ELEMENT_TOKEN: VerifiedMcpToken = {
   tenantId: 'owner',
   kind: 'ELEMENT',
   jobId: null,
-  elementKeys: ['image.grayscale'],
+  elementKeys: ['image.grayscale.action'],
   label: 'Desktop',
   last4: 'abcd',
   createdByUserId: LOCAL_OWNER_USER_ID,
@@ -230,8 +230,11 @@ describe('McpToolsService', () => {
   it('ограничивает видимость и вызов инструментов для ELEMENT-токена и пишет AuditLog', async () => {
     const { svc, auditEntries } = createDeps();
 
-    const listRes = await svc.listTools(ELEMENT_TOKEN, { elementKey: 'image.grayscale' });
-    expect(listRes.tools.map((t) => t.name)).toEqual(['element__image_grayscale']);
+    const listRes = await svc.listTools(ELEMENT_TOKEN, { elementKey: 'image.grayscale.action' });
+    expect(listRes.tools.map((t) => t.name)).toEqual(['node__image_grayscale_action']);
+    // Ключ V2 разрешается через NODE_KEY_ALIASES (до V3-28).
+    const legacyList = await svc.listTools(ELEMENT_TOKEN, { elementKey: 'image.grayscale' });
+    expect(legacyList.tools.map((t) => t.name)).toEqual(['node__image_grayscale_action']);
 
     await expect(
       svc.listTools(ELEMENT_TOKEN, { elementKey: 'llm.transform' }),

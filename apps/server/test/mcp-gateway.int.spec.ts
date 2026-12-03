@@ -33,7 +33,7 @@ import {
   LOCAL_OWNER_USER_ID,
   LOCAL_TENANT_ID,
 } from '../src/database/seed-database.js';
-import { ArtifactsService } from '../src/elements/artifacts.service.js';
+import { ArtifactsService } from '../src/nodes/artifacts.service.js';
 import { McpTokenService } from '../src/mcp/mcp-token.service.js';
 import { MemoryService, QDRANT_CLIENT } from '../src/memory/memory.service.js';
 import { SecretsService } from '../src/secrets/secrets.service.js';
@@ -392,7 +392,7 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
           'run_preview',
           'report_progress',
           'delegate',
-          'element__image_grayscale',
+          'node__image_grayscale_action',
         ]),
       );
       expect(resultFile.askUserResult.structuredContent).toEqual({
@@ -417,7 +417,7 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
     }
   });
 
-  it('(b) elsync-mcp --element image.grayscale: токен из /mcp-tokens, вызов элемента с изображением, отказ без/с неверным/отозванным токеном', async () => {
+  it('(b) elsync-mcp --node image.grayscale.action (алиас --element): токен из /mcp-tokens, вызов элемента с изображением, отказ без/с неверным/отозванным токеном', async () => {
     // 1. Создаём токен элемента через POST /mcp-tokens
     const tokenRes = await api('POST', '/mcp-tokens', {
       label: 'Integration grayscale',
@@ -426,7 +426,8 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
     });
     expect(tokenRes.status).toBe(201);
     const createdToken = CreateMcpAccessTokenResponseSchema.parse(tokenRes.json);
-    expect(createdToken.meta.elementKeys).toEqual(['image.grayscale']);
+    // V2-ключ при выпуске нормализуется в V3 (NODE_KEY_ALIASES).
+    expect(createdToken.meta.elementKeys).toEqual(['image.grayscale.action']);
     expect(createdToken.meta.last4).toBe(createdToken.token.slice(-4));
 
     // GET /mcp-tokens отдаёт только last4, без plaintext
@@ -452,8 +453,8 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
       'image/png',
     );
 
-    // 3. Запускаем собранный бинарь elsync-mcp --element image.grayscale
-    const client = spawnStdioMcpClient(['--element', 'image.grayscale'], {
+    // 3. Запускаем собранный бинарь elsync-mcp --node image.grayscale.action
+    const client = spawnStdioMcpClient(['--node', 'image.grayscale.action'], {
       ELSYNC_API_URL: baseHttp,
       ELSYNC_MCP_TOKEN: createdToken.token,
     });
@@ -476,11 +477,11 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
       const toolsList = await client.request('tools/list', {});
       const tools = (toolsList['result'] as { tools: Array<{ name: string }> }).tools;
       expect(tools).toHaveLength(1);
-      expect(tools[0]?.name).toBe('element__image_grayscale');
+      expect(tools[0]?.name).toBe('node__image_grayscale_action');
 
       // Вызов манипулятора с тестовым изображением
       const callRes = await client.request('tools/call', {
-        name: 'element__image_grayscale',
+        name: 'node__image_grayscale_action',
         arguments: {
           config: { provider: 'local', nameTemplate: '{name}_bw{ext}' },
           input: { kind: 'image', files: [srcRef] },
@@ -495,7 +496,7 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
       const invokeResp = ElementInvokeResponseSchema.parse(
         JSON.parse(toolResult.content[0]?.text ?? '{}'),
       );
-      expect(invokeResp.element).toEqual({ key: 'image.grayscale', version: '1.0.0' });
+      expect(invokeResp.element).toEqual({ key: 'image.grayscale.action', version: '1.0.0' });
       expect(invokeResp.outputs[0]?.origin.sourceType).toBe('mcp');
       const outFile = invokeResp.outputs[0]?.files?.[0];
       expect(outFile?.name).toBe('color_bw.png');
@@ -517,7 +518,7 @@ describe('MCP gateway, elsync-mcp stdio, UserInputRequests SECRET flow (T08b Pha
 
     // Проверяем AuditLog для ELEMENT-токена
     const elemAudits = await prisma.auditLog.findMany({
-      where: { tenantId: LOCAL_TENANT_ID, target: 'mcp_tool:element__image_grayscale' },
+      where: { tenantId: LOCAL_TENANT_ID, target: 'mcp_tool:node__image_grayscale_action' },
     });
     expect(elemAudits.length).toBeGreaterThanOrEqual(1);
     expect(elemAudits.every((e) => e.actorUserId === LOCAL_OWNER_USER_ID)).toBe(true);

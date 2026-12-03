@@ -11,7 +11,11 @@ import { MAIN_PORT, NodeKeySchema, nodeKindOfKey, resolveNodeKey, type NodeKind 
 import { ContextModeSchema } from './payload.js';
 import {
   ExecutionModeSchema,
+  CloneRoutineRequestSchema,
+  CreateRoutineRequestSchema,
   RoutineExportSchema,
+  RoutineGraphSchema,
+  UpdateRoutineRequestSchema,
   RoutineSlugSchema,
   type RoutineExport,
   type RoutineGraph,
@@ -278,6 +282,24 @@ export const WorkflowDetailSchema = z.strictObject({
 });
 export type WorkflowDetail = z.infer<typeof WorkflowDetailSchema>;
 
+// ── REST V3 `/api/v1/workflows/*` (V3-06): тела запросов совпадают с V2 по полям ──
+
+export const CreateWorkflowRequestSchema = CreateRoutineRequestSchema;
+export type CreateWorkflowRequest = z.infer<typeof CreateWorkflowRequestSchema>;
+export const UpdateWorkflowRequestSchema = UpdateRoutineRequestSchema;
+export type UpdateWorkflowRequest = z.infer<typeof UpdateWorkflowRequestSchema>;
+export const CloneWorkflowRequestSchema = CloneRoutineRequestSchema;
+export type CloneWorkflowRequest = z.infer<typeof CloneWorkflowRequestSchema>;
+
+/** `POST /workflows/import`: `bundle` — `elsync.workflow` v2 или `elsync.routine` v1. */
+export const WorkflowImportRequestSchema = z.strictObject({
+  folderId: IdSchema,
+  bundle: z.unknown(),
+  slug: RoutineSlugSchema.optional(),
+  name: z.string().trim().min(1).max(200).optional(),
+});
+export type WorkflowImportRequest = z.infer<typeof WorkflowImportRequestSchema>;
+
 /** Экспорт сценария (без секретов). */
 export const WorkflowExportSchema = z.strictObject({
   format: z.literal('elsync.workflow'),
@@ -295,6 +317,14 @@ export const WorkflowExportSchema = z.strictObject({
   nodes: z.array(z.strictObject({ key: NodeKeySchema, version: SemverSchema })),
 });
 export type WorkflowExport = z.infer<typeof WorkflowExportSchema>;
+
+/** Ответ импорта и клона: новый DRAFT-сценарий и узлы, которых нет в каталоге. */
+export const WorkflowImportResponseSchema = z.strictObject({
+  workflow: WorkflowSchema,
+  draftVersion: WorkflowVersionSchema,
+  missingNodes: z.array(z.strictObject({ key: z.string().min(1), version: SemverSchema })),
+});
+export type WorkflowImportResponse = z.infer<typeof WorkflowImportResponseSchema>;
 
 // ── Миграция графа v1 → v2 и импорт `elsync.routine` v1 ────────────
 
@@ -419,4 +449,134 @@ export function parseWorkflowImport(
     return migrateRoutineExport(RoutineExportSchema.parse(input), options);
   }
   return WorkflowExportSchema.parse(input);
+}
+
+// ── Обратный мост v2 → v1 (запись через REST V3, пока движок V2 хранит граф v1 — до V3-13) ──
+
+/** `activation` TRIGGER-узла, которую не умеет движок V2 (вебхук, чат-команда) — до V3-13. */
+export class GraphDowngradeError extends Error {
+  constructor(
+    message: string,
+    readonly nodeId: string,
+  ) {
+    super(message);
+    this.name = 'GraphDowngradeError';
+  }
+}
+
+function triggerOf(
+  nodeId: string,
+  activation: TriggerActivation,
+  enabled: boolean,
+  previous: TriggerSpec | undefined,
+): TriggerSpec | null {
+  const reuseId = (type: TriggerSpec['type']): string =>
+    previous && previous.type === type ? previous.id : nodeId;
+  switch (activation.mode) {
+    case 'manual':
+      return null;
+    case 'schedule':
+      return {
+        id: reuseId('CRON'),
+        type: 'CRON',
+        enabled,
+        sourceNodeId: nodeId,
+        config: { expr: activation.cron, tz: activation.tz },
+      };
+    case 'watch':
+      return {
+        id: reuseId('FILE_WATCH'),
+        type: 'FILE_WATCH',
+        enabled,
+        sourceNodeId: nodeId,
+        config: {
+          ...(activation.debounceMs !== undefined && { debounceMs: activation.debounceMs }),
+        },
+      };
+    case 'poll':
+      return {
+        id: reuseId('DRIVE_CHANGES'),
+        type: 'DRIVE_CHANGES',
+        enabled,
+        sourceNodeId: nodeId,
+        config: { pollSec: activation.pollSec },
+      };
+    case 'event': {
+      const type = activation.channel === 'calendar' ? 'CALENDAR' : 'EVENT';
+      return {
+        id: reuseId(type),
+        type,
+        enabled,
+        sourceNodeId: nodeId,
+        config: previous && previous.type === type ? previous.config : {},
+      };
+    }
+    case 'webhook':
+    case 'chat_command':
+      throw new GraphDowngradeError(
+        `активация ${activation.mode} узла ${nodeId} появится с DAG-раннером V3 (V3-13)`,
+        nodeId,
+      );
+  }
+}
+
+/**
+ * Граф v2 (V3) → v1 (V2) для записи `PUT /workflows/:id/draft-graph`, пока движок хранит v1.
+ * `nodeType` пишется в `elementKey` как есть (реестр и каталог понимают ключи V3);
+ * `activation` → `TriggerSpec` (id сохраняется из `previous`, иначе = id узла); ручные триггеры
+ * `previous` сохраняются (в V3 ручной запуск неявный). Порты `main` опускаются.
+ */
+export function migrateGraphV2toV1(
+  graph: WorkflowGraph,
+  previous?: RoutineGraph | null,
+  /** `nodeType` → ключ строки каталога (сгенерированные V2-узлы вне `NODE_KEY_ALIASES`). */
+  elementKeyOf: (nodeType: string) => string = (nodeType) => nodeType,
+): RoutineGraph {
+  const parsed = WorkflowGraphSchema.parse(graph);
+  const nodeIds = new Set(parsed.nodes.map((n) => n.id));
+  const previousTriggers = previous?.triggers ?? [];
+  const triggers: TriggerSpec[] = previousTriggers.filter(
+    (t) => t.type === 'MANUAL' && (t.sourceNodeId === undefined || nodeIds.has(t.sourceNodeId)),
+  );
+  for (const node of parsed.nodes) {
+    if (!node.activation) continue;
+    const prev = previousTriggers.find((t) => t.type !== 'MANUAL' && t.sourceNodeId === node.id);
+    const trigger = triggerOf(node.id, node.activation, node.disabled !== true, prev);
+    if (trigger) triggers.push(trigger);
+  }
+  return RoutineGraphSchema.parse({
+    schemaVersion: 1,
+    nodes: parsed.nodes.map((n) => ({
+      id: n.id,
+      elementKey: elementKeyOf(n.nodeType),
+      elementVersion: n.nodeVersion,
+      label: n.label,
+      config: n.config,
+      contextMode: n.contextMode,
+      ...(n.preserveIncomingKind !== undefined && { preserveIncomingKind: n.preserveIncomingKind }),
+      status: n.status,
+      approved: n.approved,
+      position: n.position,
+    })),
+    edges: parsed.edges.map((e) => ({
+      id: e.id,
+      from: e.from,
+      to: e.to,
+      ...(e.fromPort !== MAIN_PORT && { fromPort: e.fromPort }),
+      ...(e.toPort !== MAIN_PORT && { toPort: e.toPort }),
+    })),
+    triggers,
+  });
+}
+
+/** Экспорт v2 (`elsync.workflow`) → v1 (`elsync.routine`) для импорта движком V2 (до V3-13). */
+export function workflowExportToRoutineExport(bundle: WorkflowExport): RoutineExport {
+  return RoutineExportSchema.parse({
+    format: 'elsync.routine',
+    formatVersion: 1,
+    exportedAt: bundle.exportedAt,
+    routine: bundle.workflow,
+    graph: migrateGraphV2toV1(bundle.graph),
+    elements: bundle.nodes,
+  });
 }
