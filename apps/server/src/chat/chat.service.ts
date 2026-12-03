@@ -129,6 +129,9 @@ export class ChatService {
         ...(body.target !== undefined && {
           target: body.target as unknown as Prisma.InputJsonValue,
         }),
+        ...(body.archived !== undefined && {
+          archivedAt: body.archived ? new Date() : null,
+        }),
       },
     });
     return toChatThreadDto(updated);

@@ -1,6 +1,11 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import type { ChatThread, ConsoleRemoteCommand, ConsoleScreen } from '@elsync/shared';
+import type {
+  AgentTaskItem,
+  ChatThread,
+  ConsoleRemoteCommand,
+  ConsoleScreen,
+} from '@elsync/shared';
 import { consoleContextKey, consoleScreenId } from '@elsync/shared/console-core';
 import { ApiService } from './api.service';
 import { ShellStoreService } from './shell-store.service';
@@ -41,6 +46,12 @@ export class PhoneConsoleService {
   readonly threadsError = signal(false);
   /** Подэкран чата: список сохранённых диалогов. */
   readonly showThreads = signal(false);
+  /** В списке диалогов — архивные (по умолчанию скрыты). */
+  readonly showArchived = signal(false);
+  /** Подэкран чата: список текущих агентских задач. */
+  readonly showTasks = signal(false);
+  readonly tasks = signal<AgentTaskItem[]>([]);
+  readonly tasksError = signal(false);
   private readonly threadByContext = signal<Record<string, string>>(this.readStored());
 
   readonly context = this.store.consoleContext;
@@ -71,13 +82,52 @@ export class PhoneConsoleService {
   /** Диалоги текущего контекста первыми, затем остальные. */
   readonly sortedThreads = computed(() => {
     const workflowId = this.contextWorkflowId();
-    const list = this.threads();
+    const archived = this.showArchived();
+    const list = this.threads().filter((t) => (t.archivedAt !== undefined) === archived);
     if (!workflowId) return list;
     return [
       ...list.filter((t) => t.routineId === workflowId),
       ...list.filter((t) => t.routineId !== workflowId),
     ];
   });
+
+  /** Количество архивных диалогов (для подписи переключателя). */
+  readonly archivedCount = computed(
+    () => this.threads().filter((t) => t.archivedAt !== undefined).length,
+  );
+
+  async loadTasks(): Promise<void> {
+    try {
+      this.tasks.set(await this.api.listAgentTasks());
+      this.tasksError.set(false);
+    } catch {
+      this.tasksError.set(true);
+    }
+  }
+
+  /** Отмена/удаление задачи: отбрасывает worktree и ветку, задача уходит из списка. */
+  async discardTask(jobId: string): Promise<void> {
+    await this.api.discardJob(jobId);
+    this.tasks.update((prev) => prev.filter((t) => t.id !== jobId));
+  }
+
+  /** Архивирует диалог или возвращает его из архива. */
+  async setThreadArchived(thread: ChatThread, archived: boolean): Promise<void> {
+    const updated = await this.api.updateChatThread(thread.id, { archived });
+    this.onThreadUpdated(updated);
+  }
+
+  /** Удаляет диалог; если он был открыт в этом контексте — переходим к новому диалогу. */
+  async deleteThread(thread: ChatThread): Promise<void> {
+    await this.api.deleteChatThread(thread.id);
+    this.threads.update((prev) => prev.filter((t) => t.id !== thread.id));
+    if (
+      this.activeThread()?.id === thread.id ||
+      this.threadByContext()[this.contextKey()] === thread.id
+    ) {
+      this.remember(NEW_THREAD);
+    }
+  }
 
   async loadThreads(): Promise<void> {
     try {

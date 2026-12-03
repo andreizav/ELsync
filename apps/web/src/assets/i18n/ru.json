@@ -995,7 +995,32 @@
       "SETTINGS_1": "Какие модели сейчас подключены?",
       "SETTINGS_2": "Помоги подключить провайдера",
       "JOB_1": "Что сейчас делает агент?"
-    }
+    },
+    "TASKS": "Задачи",
+    "TASKS_COUNT": "Задач: {{count}}",
+    "TASKS_REFRESH": "Обновить",
+    "TASKS_ERROR": "Не удалось загрузить задачи",
+    "TASKS_EMPTY": "Незавершённых задач нет",
+    "TASK_DISCARD": "Отменить задачу",
+    "TASK_DISCARD_CONFIRM": "Точно отменить? Удалится ветка",
+    "TASK_STATUS": {
+      "QUEUED": "В очереди",
+      "PREPARING": "Подготовка",
+      "RUNNING": "Выполняется",
+      "WAITING_USER": "Ждёт ответа",
+      "TESTING": "Проверка",
+      "READY_FOR_REVIEW": "Готово к просмотру",
+      "PUBLISHING": "Публикация",
+      "FAILED": "Ошибка",
+      "PUBLISHED": "Опубликовано",
+      "DISCARDED": "Отменена"
+    },
+    "SHOW_ARCHIVED": "Архив ({{count}})",
+    "SHOW_ACTIVE": "Активные диалоги",
+    "THREAD_ARCHIVE": "В архив",
+    "THREAD_RESTORE": "Вернуть",
+    "THREAD_DELETE": "Удалить",
+    "THREAD_DELETE_CONFIRM": "Точно удалить?"
   },
   "OVERVIEW": {
     "TITLE": "Обзор",

@@ -1,6 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import type { ConsoleSurface } from '@elsync/shared';
+import type { ChatThread, ConsoleSurface } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ConnectedModelsService } from '../../core/connected-models.service';
 import { PhoneConsoleService, type PhoneTab } from '../../core/phone-console.service';
@@ -127,6 +127,15 @@ const HINTS: Record<ConsoleSurface, readonly string[]> = {
               >
                 {{ (phone.showThreads() ? 'PHONE.BACK_TO_CHAT' : 'PHONE.THREADS') | translate }}
               </button>
+              <button
+                type="button"
+                class="rounded-full px-2 py-1 text-[var(--el-text-muted)] hover:text-[var(--el-text)]"
+                [attr.aria-pressed]="phone.showTasks()"
+                data-testid="phone-tasks-toggle"
+                (click)="toggleTasks()"
+              >
+                {{ (phone.showTasks() ? 'PHONE.BACK_TO_CHAT' : 'PHONE.TASKS') | translate }}
+              </button>
               <span
                 class="truncate px-2 text-[var(--el-text-muted)]"
                 data-testid="phone-thread-title"
@@ -152,17 +161,101 @@ const HINTS: Record<ConsoleSurface, readonly string[]> = {
                 {{ 'CONSOLE.THREADS_ERROR' | translate }}
               </p>
             }
-            @if (phone.showThreads()) {
+            @if (phone.showTasks()) {
+              <div class="flex shrink-0 items-center justify-between px-4 pb-1 text-[11px]">
+                <span class="text-[var(--el-text-muted)]" data-testid="phone-tasks-count">
+                  {{ 'PHONE.TASKS_COUNT' | translate: { count: phone.tasks().length } }}
+                </span>
+                <button
+                  type="button"
+                  class="rounded-full px-2 py-0.5 text-[var(--el-accent)] hover:brightness-125"
+                  data-testid="phone-tasks-refresh"
+                  (click)="phone.loadTasks()"
+                >
+                  {{ 'PHONE.TASKS_REFRESH' | translate }}
+                </button>
+              </div>
+              @if (phone.tasksError()) {
+                <p class="px-4 pb-1 text-[11px] text-[var(--el-danger)]" role="alert">
+                  {{ 'PHONE.TASKS_ERROR' | translate }}
+                </p>
+              }
+              <ul
+                class="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+                role="list"
+                data-testid="phone-tasks"
+              >
+                @for (task of phone.tasks(); track task.id) {
+                  <li
+                    class="mb-2 flex flex-col gap-1.5 rounded-xl border border-[var(--el-border)] bg-[var(--el-bg-canvas)] p-2.5"
+                    data-testid="phone-task"
+                    [attr.data-status]="task.status"
+                  >
+                    <div class="flex items-center justify-between gap-2 text-[10px]">
+                      <span
+                        class="rounded-full border border-[var(--el-border)] px-1.5 py-0.5 font-mono text-[var(--el-text-muted)]"
+                        >{{ 'PHONE.TASK_STATUS.' + task.status | translate }}</span
+                      >
+                      <span class="truncate font-mono text-[var(--el-text-muted)]">{{
+                        task.branch ?? ''
+                      }}</span>
+                    </div>
+                    <p class="line-clamp-3 break-words text-xs leading-snug text-[var(--el-text)]">
+                      {{ taskText(task.prompt) }}
+                    </p>
+                    <div class="flex justify-end">
+                      @if (confirmTaskId() === task.id) {
+                        <button
+                          type="button"
+                          class="rounded-[var(--el-radius)] bg-[var(--el-danger)] px-2.5 py-1 text-[11px] font-medium text-white hover:brightness-110"
+                          data-testid="phone-task-discard-confirm"
+                          (click)="discardTask(task.id)"
+                        >
+                          {{ 'PHONE.TASK_DISCARD_CONFIRM' | translate }}
+                        </button>
+                      } @else {
+                        <button
+                          type="button"
+                          class="rounded-[var(--el-radius)] border border-[var(--el-border)] px-2.5 py-1 text-[11px] text-[var(--el-text)] hover:border-[var(--el-danger)] hover:text-[var(--el-danger)]"
+                          data-testid="phone-task-discard"
+                          (click)="askDiscardTask(task.id)"
+                        >
+                          {{ 'PHONE.TASK_DISCARD' | translate }}
+                        </button>
+                      }
+                    </div>
+                  </li>
+                } @empty {
+                  <li class="px-3 py-6 text-center text-[11px] text-[var(--el-text-muted)]">
+                    {{ 'PHONE.TASKS_EMPTY' | translate }}
+                  </li>
+                }
+              </ul>
+            } @else if (phone.showThreads()) {
+              <div class="flex shrink-0 justify-end px-3 pb-1 text-[11px]">
+                <button
+                  type="button"
+                  class="rounded-full px-2 py-0.5 text-[var(--el-accent)] hover:brightness-125"
+                  [attr.aria-pressed]="phone.showArchived()"
+                  data-testid="phone-archive-toggle"
+                  (click)="phone.showArchived.update((v) => !v)"
+                >
+                  {{
+                    (phone.showArchived() ? 'PHONE.SHOW_ACTIVE' : 'PHONE.SHOW_ARCHIVED')
+                      | translate: { count: phone.archivedCount() }
+                  }}
+                </button>
+              </div>
               <ul
                 class="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
                 role="list"
                 data-testid="phone-threads"
               >
                 @for (t of phone.sortedThreads(); track t.id) {
-                  <li>
+                  <li class="flex items-center gap-1">
                     <button
                       type="button"
-                      class="flex w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left hover:bg-[var(--el-bg-overlay)]"
+                      class="flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left hover:bg-[var(--el-bg-overlay)]"
                       [class.bg-[var(--el-bg-overlay)]]="t.id === phone.activeThread()?.id"
                       data-testid="phone-thread"
                       (click)="phone.selectThread(t.id)"
@@ -174,6 +267,35 @@ const HINTS: Record<ConsoleSurface, readonly string[]> = {
                         threadScope(t.routineId)
                       }}</span>
                     </button>
+                    <button
+                      type="button"
+                      class="shrink-0 rounded-full px-2 py-1 text-[10px] text-[var(--el-text-muted)] hover:text-[var(--el-text)]"
+                      data-testid="phone-thread-archive"
+                      (click)="archiveThread(t)"
+                    >
+                      {{
+                        (t.archivedAt ? 'PHONE.THREAD_RESTORE' : 'PHONE.THREAD_ARCHIVE') | translate
+                      }}
+                    </button>
+                    @if (confirmDeleteId() === t.id) {
+                      <button
+                        type="button"
+                        class="shrink-0 rounded-full bg-[var(--el-danger)] px-2 py-1 text-[10px] font-medium text-white hover:brightness-110"
+                        data-testid="phone-thread-delete-confirm"
+                        (click)="deleteThread(t)"
+                      >
+                        {{ 'PHONE.THREAD_DELETE_CONFIRM' | translate }}
+                      </button>
+                    } @else {
+                      <button
+                        type="button"
+                        class="shrink-0 rounded-full px-2 py-1 text-[10px] text-[var(--el-text-muted)] hover:text-[var(--el-danger)]"
+                        data-testid="phone-thread-delete"
+                        (click)="askDeleteThread(t.id)"
+                      >
+                        {{ 'PHONE.THREAD_DELETE' | translate }}
+                      </button>
+                    }
                   </li>
                 } @empty {
                   <li class="px-3 py-6 text-center text-[11px] text-[var(--el-text-muted)]">
@@ -236,6 +358,9 @@ export class PhoneConsoleComponent {
 
   /** Без корпуса — на настоящем телефоне (≤ 640 px). */
   readonly bare = input(false);
+  /** Двойное подтверждение: id диалога/задачи, ожидающих второго клика. */
+  readonly confirmDeleteId = signal<string | null>(null);
+  readonly confirmTaskId = signal<string | null>(null);
   /** Панель можно скрыть (выезжающий режим); закреплённая колонка — тоже. */
   readonly closable = input(true);
 
@@ -289,7 +414,55 @@ export class PhoneConsoleComponent {
   }
 
   toggleThreads(): void {
+    this.phone.showTasks.set(false);
     this.phone.showThreads.update((v) => !v);
+  }
+
+  toggleTasks(): void {
+    const open = !this.phone.showTasks();
+    this.phone.showThreads.set(false);
+    this.phone.showTasks.set(open);
+    this.confirmTaskId.set(null);
+    if (open) void this.phone.loadTasks();
+  }
+
+  /** Первый клик просит подтверждение, второй — отбрасывает задачу. */
+  askDiscardTask(id: string): void {
+    this.confirmTaskId.set(id);
+  }
+
+  async discardTask(id: string): Promise<void> {
+    this.confirmTaskId.set(null);
+    try {
+      await this.phone.discardTask(id);
+    } catch {
+      this.store.notify(this.translate.instant('COMMON.ERROR_GENERIC'), 'error');
+    }
+  }
+
+  taskText(prompt: { text?: string }): string {
+    return prompt.text ?? '';
+  }
+
+  askDeleteThread(id: string): void {
+    this.confirmDeleteId.set(id);
+  }
+
+  async archiveThread(thread: ChatThread): Promise<void> {
+    try {
+      await this.phone.setThreadArchived(thread, thread.archivedAt === undefined);
+    } catch {
+      this.store.notify(this.translate.instant('COMMON.ERROR_GENERIC'), 'error');
+    }
+  }
+
+  async deleteThread(thread: ChatThread): Promise<void> {
+    this.confirmDeleteId.set(null);
+    try {
+      await this.phone.deleteThread(thread);
+    } catch {
+      this.store.notify(this.translate.instant('COMMON.ERROR_GENERIC'), 'error');
+    }
   }
 
   openWorkflow(workflowId: string): void {

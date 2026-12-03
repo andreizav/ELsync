@@ -388,6 +388,12 @@ export const AgentJobViewSchema = z.strictObject({
 });
 export type AgentJobView = z.infer<typeof AgentJobViewSchema>;
 
+/** Строка списка «Текущие задачи»: задача + ветка её worktree (если он ещё есть). */
+export const AgentTaskItemSchema = AgentJobViewSchema.extend({
+  branch: z.string().nullable(),
+});
+export type AgentTaskItem = z.infer<typeof AgentTaskItemSchema>;
+
 export const PublishAgentJobResponseSchema = z.strictObject({
   jobId: IdSchema,
   status: z.literal('PUBLISHED'),
