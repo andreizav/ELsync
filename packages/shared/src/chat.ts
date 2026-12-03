@@ -279,8 +279,10 @@ export const PostChatMessageRequestSchema = z.strictObject({
 export type PostChatMessageRequest = z.infer<typeof PostChatMessageRequestSchema>;
 
 /**
- * CHAT_ONLY отвечает синхронно (`reply`). FILE_WRITE ставит/продолжает задачу `CHAT_FILE_WRITE`
- * (`jobId`), ответ и `fileDiff` приходят событием `chat.message`.
+ * CHAT_ONLY (V3-18, DB-First): `reply` — реплика ассистента в статусе `QUEUED` с пустым текстом;
+ * текст печатается дельтами `chat.stream.delta` (только RAM), итог (`COMPLETED | FAILED`) приходит
+ * одним `chat.message`. `/команда` отвечает сразу (`COMPLETED`). FILE_WRITE ставит/продолжает
+ * задачу `CHAT_FILE_WRITE` (`jobId`), ответ и `fileDiff` приходят событием `chat.message`.
  */
 export const PostChatMessageResponseSchema = z.strictObject({
   message: ChatMessageSchema,

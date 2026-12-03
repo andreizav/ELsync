@@ -33,6 +33,10 @@ import {
 import {
   MOCK_ALERTS,
   MOCK_CHAT_MESSAGES,
+  MOCK_STREAM_MESSAGES,
+  MOCK_STREAM_PARTIAL,
+  MOCK_STREAM_REPLY_ID,
+  MOCK_STREAM_THREAD_ID,
   MOCK_CHAT_THREADS,
   MOCK_CLI_AGENTS,
   MOCK_DEVICES,
@@ -159,7 +163,7 @@ export class MockBackend {
   private seq = 0;
   private readonly runs: RunView[] = [...MOCK_RUNS];
   private readonly alerts: Alert[] = MOCK_ALERTS.map((a) => ({ ...a }));
-  private readonly messages: ChatMessage[] = [...MOCK_CHAT_MESSAGES];
+  private readonly messages: ChatMessage[] = [...MOCK_CHAT_MESSAGES, ...MOCK_STREAM_MESSAGES];
   private readonly threads: ChatThread[] = MOCK_CHAT_THREADS.map((t) => ({ ...t }));
   private readonly inputRequests: UserInputRequest[] = [{ ...MOCK_USER_INPUT }];
   private readonly budgets: TokenBudgetStatus[] = MOCK_TOKEN_BUDGETS.map((b) => ({ ...b }));
@@ -558,7 +562,19 @@ export class MockBackend {
       {
         method: 'GET',
         pattern: /^\/chat\/threads\/([^/]+)\/messages$/,
-        populated: (m) => this.messages.filter((msg) => msg.threadId === m[1]),
+        populated: (m) => {
+          // V3-18: ответ в работе — воркер уже «напечатал» часть (дельта только в RAM).
+          if (m[1] === MOCK_STREAM_THREAD_ID) {
+            setTimeout(() => {
+              this.emit('chat.stream.delta', {
+                messageId: MOCK_STREAM_REPLY_ID,
+                seq: 0,
+                delta: MOCK_STREAM_PARTIAL,
+              });
+            }, 50);
+          }
+          return this.messages.filter((msg) => msg.threadId === m[1]);
+        },
       },
       {
         method: 'POST',
@@ -753,7 +769,46 @@ export class MockBackend {
       outputTokens: 24,
       createdAt: now,
     };
-    this.messages.push(message, reply);
-    return { message, reply };
+    this.messages.push(message);
+    if (cmdRun) {
+      // /команда отвечает сразу (без модели), как сервер.
+      this.messages.push(reply);
+      return { message, reply };
+    }
+    // V3-18 DB-First: реплика `QUEUED` → дельты `chat.stream.delta` → один финальный `chat.message`.
+    const queued: ChatMessage = {
+      id: reply.id,
+      tenantId: TENANT,
+      threadId,
+      role: 'assistant',
+      content: '',
+      status: 'QUEUED',
+      modelUsed: 'mock-model',
+      createdAt: now,
+    };
+    this.messages.push(queued);
+    this.streamReply(queued, reply);
+    return { message, reply: queued };
+  }
+
+  /** Печать ответа по словам (как воркер `chat_realtime`), затем финальная реплика. */
+  private streamReply(queued: ChatMessage, final: ChatMessage): void {
+    const words = final.content.match(/\S+\s*/g) ?? [final.content];
+    const step = 60;
+    const start = this.config.latencyMs + 100;
+    words.forEach((delta, seq) => {
+      setTimeout(
+        () => this.emit('chat.stream.delta', { messageId: queued.id, seq, delta }),
+        start + seq * step,
+      );
+    });
+    setTimeout(
+      () => {
+        const index = this.messages.findIndex((m) => m.id === queued.id);
+        if (index >= 0) this.messages[index] = final;
+        this.emit('chat.message', final);
+      },
+      start + words.length * step + 50,
+    );
   }
 }

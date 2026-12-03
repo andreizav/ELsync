@@ -12,6 +12,7 @@ import {
   AgentJobViewSchema,
   AiProviderSchema,
   ChatMessageSchema,
+  type ChatMessage,
   ChatThreadSchema,
   ExperienceSearchResponseSchema,
   ModelPriceViewSchema,
@@ -182,6 +183,20 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
       if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
     }
   });
+
+  /** V3-18: дождаться финальной реплики ассистента (COMPLETED | FAILED) после chat_realtime. */
+  async function waitChatReply(threadId: string, replyId: string): Promise<ChatMessage> {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const list = z
+        .array(ChatMessageSchema)
+        .parse((await api('GET', `/chat/threads/${threadId}/messages`)).json);
+      const found = list.find((m) => m.id === replyId);
+      if (found && found.status !== 'QUEUED') return found;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`ответ ${replyId} не завершился`);
+  }
 
   async function api(method: string, route: string, body?: unknown) {
     const res = await fetch(`${baseApi}${route}`, {
@@ -668,28 +683,55 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
     );
     expect(priceView.inputPerMTok).toBe(3);
 
-    llmResponder = async (url) => {
+    // V3-18: чат зовёт модели потоком (`stream: true`) — Anthropic отвечает SSE, Ollama — NDJSON.
+    const anthropicChatText = JSON.stringify({
+      reply: 'Вот черновик промпта для рутины.',
+      draftPrompt: {
+        goal: 'ROUTINE',
+        title: 'Ч/б фото',
+        text: 'Возьми фото из папки и сделай ч/б',
+        folderId: INBOX_FOLDER_ID,
+        executionMode: 'auto',
+      },
+    });
+    llmResponder = async (url, init) => {
+      const streamed =
+        (JSON.parse(String(init?.body ?? '{}')) as { stream?: unknown }).stream === true;
       if (url.endsWith('/v1/messages')) {
+        if (streamed) {
+          const sse = [
+            { type: 'message_start', message: { usage: { input_tokens: 2000, output_tokens: 1 } } },
+            ...[anthropicChatText.slice(0, 40), anthropicChatText.slice(40)].map((text) => ({
+              type: 'content_block_delta',
+              delta: { type: 'text_delta', text },
+            })),
+            {
+              type: 'message_delta',
+              delta: { stop_reason: 'end_turn' },
+              usage: { output_tokens: 1000 },
+            },
+          ]
+            .map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
+            .join('');
+          return new Response(sse, { status: 200 });
+        }
         return new Response(
           JSON.stringify({
             stop_reason: 'end_turn',
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  reply: 'Вот черновик промпта для рутины.',
-                  draftPrompt: {
-                    goal: 'ROUTINE',
-                    title: 'Ч/б фото',
-                    text: 'Возьми фото из папки и сделай ч/б',
-                    folderId: INBOX_FOLDER_ID,
-                    executionMode: 'auto',
-                  },
-                }),
-              },
-            ],
+            content: [{ type: 'text', text: anthropicChatText }],
             usage: { input_tokens: 2000, output_tokens: 1000 },
           }),
+          { status: 200 },
+        );
+      }
+      if (streamed) {
+        return new Response(
+          [
+            { message: { content: 'Ответ от локальной Ollama' }, done: false },
+            { message: { content: '' }, done: true, prompt_eval_count: 150, eval_count: 50 },
+          ]
+            .map((c) => `${JSON.stringify(c)}\n`)
+            .join(''),
           { status: 200 },
         );
       }
@@ -740,9 +782,13 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
         })
       ).json,
     );
-    expect(chatRes.reply?.tokenUsageId).toBeDefined();
-    expect(chatRes.reply?.draftPrompt?.goal).toBe('ROUTINE');
-    expect(chatRes.reply?.draftPrompt?.title).toBe('Ч/б фото');
+    // V3-18: POST отдаёт реплику QUEUED, итог — после воркера chat_realtime.
+    expect(chatRes.reply?.status).toBe('QUEUED');
+    const chatReply = await waitChatReply(thread.id, chatRes.reply?.id ?? '');
+    expect(chatReply.status).toBe('COMPLETED');
+    expect(chatReply.tokenUsageId).toBeDefined();
+    expect(chatReply.draftPrompt?.goal).toBe('ROUTINE');
+    expect(chatReply.draftPrompt?.title).toBe('Ч/б фото');
 
     // Проверяем wrapExternalData в отправленном к LLM запросе (репозиторий не тронут)
     const lastLlmReq = JSON.stringify(capturedLlmCalls.at(-1)?.body);
@@ -771,7 +817,9 @@ describe('Worktree, гейты, публикация, LlmGateway, модели/�
         })
       ).json,
     );
-    expect(ollamaMsg.reply?.content).toBe('Ответ от локальной Ollama');
+    const ollamaReply = await waitChatReply(thread.id, ollamaMsg.reply?.id ?? '');
+    expect(ollamaReply.content).toBe('Ответ от локальной Ollama');
+    expect(ollamaReply.modelUsed).toBe('qwen2.5:7b-instruct');
 
     const msgs = z
       .array(ChatMessageSchema)

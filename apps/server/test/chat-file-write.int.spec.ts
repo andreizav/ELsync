@@ -464,6 +464,13 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
         if (parsed.threadId === thread.id) chatEvents.push(parsed);
       });
 
+      const finalReply = async (id: string): Promise<ChatMessage> => {
+        await waitUntil(async () => chatEvents.some((m) => m.id === id && m.status !== 'QUEUED'));
+        const found = chatEvents.find((m) => m.id === id && m.status !== 'QUEUED');
+        if (!found) throw new Error(`нет финальной реплики ${id}`);
+        return found;
+      };
+
       const res1 = PostChatMessageResponseSchema.parse(
         (
           await api('POST', `/chat/threads/${thread.id}/messages`, {
@@ -473,17 +480,18 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
         ).json,
       );
       expect(res1.jobId).toBeUndefined();
-      expect(res1.reply).toBeDefined();
+      // V3-18 DB-First: POST отдаёт реплику QUEUED, итог приходит `chat.message` от chat_realtime.
       expect(res1.reply?.role).toBe('assistant');
-      expect(res1.reply?.content).toContain('Read-only CLI answer');
-      expect(res1.reply?.tokenUsageId).toBeTruthy();
-
-      await waitUntil(async () => chatEvents.length >= 1);
+      expect(res1.reply?.status).toBe('QUEUED');
+      const reply1 = await finalReply(res1.reply?.id ?? '');
+      expect(reply1.status).toBe('COMPLETED');
+      expect(reply1.content).toContain('Read-only CLI answer');
+      expect(reply1.tokenUsageId).toBeTruthy();
       expect(chatEvents[0]?.id).toBe(res1.reply?.id);
 
       // Проверяем TokenUsage (costSource = 'reported', agentJobId = null)
       const usageRow = await prisma.tokenUsage.findUniqueOrThrow({
-        where: { id: res1.reply?.tokenUsageId ?? '' },
+        where: { id: reply1.tokenUsageId ?? '' },
       });
       expect(usageRow).toMatchObject({
         tenantId: LOCAL_TENANT_ID,
@@ -533,7 +541,9 @@ describe('Чат проекта с CLI-целью: FILE_WRITE, allowlist-гей�
           })
         ).json,
       );
-      expect(res2.reply?.content).toContain('model=claude-sonnet-chat');
+      expect((await finalReply(res2.reply?.id ?? '')).content).toContain(
+        'model=claude-sonnet-chat',
+      );
 
       // Репозиторий main и нерелевантные таблицы БД полностью нетронуты
       expect(await git(repoDir, 'rev-parse', 'HEAD')).toBe(headBefore);

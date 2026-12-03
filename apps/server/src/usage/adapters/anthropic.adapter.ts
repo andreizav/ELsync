@@ -8,10 +8,23 @@ import {
   type AdapterCompleteParams,
   type AdapterCompleteResult,
 } from './llm-adapter.js';
+import {
+  LLM_STREAM_TIMEOUT_MS,
+  parseStreamJson,
+  readSseEvents,
+  type LlmDeltaSink,
+} from './llm-stream.js';
 
 export const ANTHROPIC_BASE = 'https://api.anthropic.com';
 export const ANTHROPIC_VERSION = '2023-06-01';
 const MAX_TOKENS = 4096;
+
+interface AnthropicUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
 
 interface AnthropicTextBlock {
   type: 'text';
@@ -80,6 +93,84 @@ export class AnthropicAdapter {
         cacheWriteTokens: json.usage?.cache_creation_input_tokens ?? 0,
       },
     };
+  }
+
+  /**
+   * V3-18: SSE `stream: true` — `message_start` (входные токены и кэш), `content_block_delta`
+   * (`text_delta`), `message_delta` (`stop_reason`, выходные токены), `error`.
+   */
+  async completeStream(
+    params: AdapterCompleteParams,
+    onDelta: LlmDeltaSink,
+  ): Promise<AdapterCompleteResult> {
+    const res = await llmFetch(
+      this.fetchImpl,
+      `${trimBase(params.baseUrl, ANTHROPIC_BASE)}/v1/messages`,
+      {
+        method: 'POST',
+        headers: this.headers(params.apiKey),
+        body: JSON.stringify({
+          model: params.modelId,
+          max_tokens: MAX_TOKENS,
+          stream: true,
+          ...this.promptBody(params),
+          ...(params.schema && {
+            output_config: { format: { type: 'json_schema', schema: params.schema } },
+          }),
+        }),
+      },
+      LLM_STREAM_TIMEOUT_MS,
+    );
+    await assertAdapterHttpResponse(res);
+
+    let text = '';
+    const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    for await (const evt of readSseEvents(res, 'ANTHROPIC')) {
+      const chunk = parseStreamJson(evt.data, 'ANTHROPIC') as {
+        type?: string;
+        message?: { usage?: AnthropicUsage };
+        delta?: { type?: string; text?: string; stop_reason?: string };
+        usage?: AnthropicUsage;
+        error?: { type?: string; message?: string };
+      };
+      switch (chunk.type) {
+        case 'message_start': {
+          const u = chunk.message?.usage;
+          usage.inputTokens = u?.input_tokens ?? 0;
+          usage.cacheReadTokens = u?.cache_read_input_tokens ?? 0;
+          usage.cacheWriteTokens = u?.cache_creation_input_tokens ?? 0;
+          usage.outputTokens = u?.output_tokens ?? 0;
+          break;
+        }
+        case 'content_block_delta':
+          if (chunk.delta?.type === 'text_delta' && chunk.delta.text) {
+            text += chunk.delta.text;
+            onDelta(chunk.delta.text);
+          }
+          break;
+        case 'message_delta':
+          if (chunk.delta?.stop_reason === 'refusal') {
+            throw new FallbackableLlmError(
+              'LLM_REFUSAL',
+              `Anthropic вернул stop_reason=refusal для ${params.modelId}`,
+            );
+          }
+          usage.outputTokens = chunk.usage?.output_tokens ?? usage.outputTokens;
+          break;
+        case 'error': {
+          const kind = chunk.error?.type ?? 'error';
+          const message = `Anthropic stream: ${kind}: ${chunk.error?.message ?? ''}`.slice(0, 300);
+          if (kind === 'overloaded_error' || kind === 'api_error' || kind === 'rate_limit_error') {
+            throw new FallbackableLlmError('LLM_UPSTREAM_5XX', message);
+          }
+          throw new FallbackableLlmError('LLM_STREAM_ERROR', message);
+        }
+        default:
+          break;
+      }
+    }
+    const data = structuredData(text, params.schema);
+    return { text, ...(data !== undefined && { data }), usage };
   }
 
   /** Точный прогноз входных токенов (`/v1/messages/count_tokens`), без вызова модели. */

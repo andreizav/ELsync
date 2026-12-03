@@ -248,7 +248,8 @@
         "alert_resolver": "Разбор алертов",
         "element_runtime": "Узлы сценариев",
         "routine_build": "Сборка сценариев",
-        "stt_postprocess": "Постобработка голоса"
+        "stt_postprocess": "Постобработка голоса",
+        "subagent_tier1": "Субагент Tier 1 (сводки, локально)"
       }
     },
     "PRICES": {
@@ -328,7 +329,9 @@
     },
     "FILE_DIFF_PATCH": "Показать патч",
     "TARGET_CLI_LOCAL": "{{agent}} → {{model}}",
-    "TARGET_UNAVAILABLE": "{{name}} — недоступна"
+    "TARGET_UNAVAILABLE": "{{name}} — недоступна",
+    "STREAMING": "печатает…",
+    "REPLY_FAILED": "Ответ не получен"
   },
   "VOICE": {
     "START": "Голосовой ввод",
@@ -636,6 +639,10 @@
       "PHONE_SCREENS": {
         "TITLE": "Экраны пульта",
         "DESC": "Подключение узла (QR WhatsApp), раздел настроек и просмотр данных шага."
+      },
+      "CHAT_STREAMING": {
+        "TITLE": "Потоковый ответ чата",
+        "DESC": "DB-First: реплика QUEUED печатается дельтами, бейдж модели у каждой реплики, FAILED"
       }
     },
     "WORKTREE_V3": {

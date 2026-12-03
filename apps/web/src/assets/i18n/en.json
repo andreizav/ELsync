@@ -248,7 +248,8 @@
         "alert_resolver": "Alert resolver",
         "element_runtime": "Node runtime",
         "routine_build": "Workflow build",
-        "stt_postprocess": "STT post-processing"
+        "stt_postprocess": "STT post-processing",
+        "subagent_tier1": "Tier 1 sub-agent (summaries, local)"
       }
     },
     "PRICES": {
@@ -328,7 +329,9 @@
     },
     "FILE_DIFF_PATCH": "Show patch",
     "TARGET_CLI_LOCAL": "{{agent}} → {{model}}",
-    "TARGET_UNAVAILABLE": "{{name}} — unavailable"
+    "TARGET_UNAVAILABLE": "{{name}} — unavailable",
+    "STREAMING": "typing…",
+    "REPLY_FAILED": "Reply failed"
   },
   "VOICE": {
     "START": "Voice input",
@@ -636,6 +639,10 @@
       "PHONE_SCREENS": {
         "TITLE": "Console screens",
         "DESC": "Node connection (WhatsApp QR), a settings section and step data viewer."
+      },
+      "CHAT_STREAMING": {
+        "TITLE": "Streaming chat reply",
+        "DESC": "DB-First: QUEUED reply printed by deltas, per-reply model badge, FAILED"
       }
     },
     "WORKTREE_V3": {

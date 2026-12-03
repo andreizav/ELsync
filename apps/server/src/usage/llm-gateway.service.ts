@@ -38,12 +38,14 @@ import {
   trimBase,
   type AdapterCompleteResult,
 } from './adapters/llm-adapter.js';
+import type { LlmDeltaSink } from './adapters/llm-stream.js';
 import { OllamaAdapter } from './adapters/ollama.adapter.js';
 import { OpenAiCompatAdapter } from './adapters/openai-compat.adapter.js';
 import { LLM_HTTP_FETCH, type HttpFetchLike } from './llm-http.js';
 import { TokenBudgetService, type BudgetCheck } from './token-budget.service.js';
 
 export { LLM_HTTP_FETCH, type HttpFetchLike };
+export type { LlmDeltaSink };
 
 const LOCAL_PROVIDER_TYPES = ['OLLAMA', 'LM_STUDIO'] as const satisfies readonly ProviderType[];
 
@@ -259,20 +261,30 @@ export class LlmGatewayService implements LlmGateway {
     },
     source = 'api',
   ): Promise<LlmCompleteResult> {
+    return this.executeCandidates(tenantId, [ref], modelRefRequest(tenantId, request), source);
+  }
+
+  /**
+   * V3-18: то же, что `completeWithModelRef`, но ответ печатается потоком — дельты уходят в
+   * `onDelta` по мере прихода (Anthropic/OpenAI-compat/LM Studio — SSE, Ollama — NDJSON;
+   * Gemini Interactions — одним куском после ответа). Запасной кандидат пробуется, только пока
+   * не ушло ни одной дельты: начатый ответ другой моделью не продолжается.
+   */
+  async streamWithModelRef(
+    tenantId: string,
+    ref: ModelRef,
+    request: Omit<LlmCompleteRequest, 'purpose' | 'tenantId'> & {
+      purpose?: LlmCompleteRequest['purpose'];
+    },
+    onDelta: LlmDeltaSink,
+    source = 'api',
+  ): Promise<LlmCompleteResult> {
     return this.executeCandidates(
       tenantId,
       [ref],
-      {
-        tenantId,
-        purpose: request.purpose ?? 'element_runtime',
-        messages: request.messages,
-        ...(request.schema !== undefined && { schema: request.schema }),
-        ...(request.routineId !== undefined && { routineId: request.routineId }),
-        ...(request.runId !== undefined && { runId: request.runId }),
-        ...(request.nodeId !== undefined && { nodeId: request.nodeId }),
-        ...(request.budget !== undefined && { budget: request.budget }),
-      },
+      modelRefRequest(tenantId, request),
       source,
+      onDelta,
     );
   }
 
@@ -281,7 +293,15 @@ export class LlmGatewayService implements LlmGateway {
     initialCandidates: readonly ModelRef[],
     request: LlmCompleteRequest,
     source: string,
+    onDelta?: LlmDeltaSink,
   ): Promise<LlmCompleteResult> {
+    let deltasSent = 0;
+    const sink: LlmDeltaSink | undefined = onDelta
+      ? (delta) => {
+          deltasSent += 1;
+          onDelta(delta);
+        }
+      : undefined;
     let lastFallbackErr: FallbackableLlmError | null = null;
     let candidates: readonly ModelRef[] = initialCandidates;
 
@@ -330,14 +350,17 @@ export class LlmGatewayService implements LlmGateway {
         : null;
 
       try {
-        const raw = await this.invokeProviderAdapter({
+        const adapterParams = {
           providerType: provider.type,
           baseUrl: provider.baseUrl,
           apiKey,
           modelId: ref.modelId,
           messages: request.messages,
           schema: request.schema,
-        });
+        };
+        const raw = sink
+          ? await this.invokeProviderAdapterStream(adapterParams, sink)
+          : await this.invokeProviderAdapter(adapterParams);
 
         const cost = await this.computeCost(provider.type, ref.modelId, raw.usage);
         const usageRow = await this.prisma.tokenUsage.create({
@@ -381,6 +404,14 @@ export class LlmGatewayService implements LlmGateway {
           usage: raw.usage,
         };
       } catch (error) {
+        if (error instanceof FallbackableLlmError && deltasSent > 0) {
+          throw new ElsyncError(
+            error.code,
+            `Поток ответа ${provider.type}/${ref.modelId} оборвался: ${error.message}`,
+            error.details,
+            { status: 502 },
+          );
+        }
         if (error instanceof FallbackableLlmError) {
           this.logger.warn(
             `Fallback после ${provider.type}/${ref.modelId}: ${error.code} (${error.message})`,
@@ -425,6 +456,56 @@ export class LlmGatewayService implements LlmGateway {
           messages: params.messages,
           schema: params.schema,
         });
+    }
+  }
+
+  private async invokeProviderAdapterStream(
+    params: {
+      providerType: ProviderType;
+      baseUrl: string | null;
+      apiKey: string | null;
+      modelId: string;
+      messages: readonly LlmMessage[];
+      schema?: JsonSchema | undefined;
+    },
+    onDelta: LlmDeltaSink,
+  ): Promise<AdapterCompleteResult> {
+    switch (params.providerType) {
+      case 'ANTHROPIC':
+        return this.anthropic.completeStream(params, onDelta);
+      case 'OLLAMA':
+        return this.ollama.completeStream(params, onDelta);
+      case 'OPENAI_COMPAT':
+        return this.openAiCompat.completeStream(params, onDelta);
+      case 'LM_STUDIO': {
+        // Поток LM Studio без response_format: формат ответа задаёт системный контракт.
+        let text = '';
+        let usage: AdapterCompleteResult['usage'] = {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        };
+        for await (const chunk of this.lmStudioProvider.completeStream({
+          baseUrl: params.baseUrl,
+          apiKey: params.apiKey,
+          modelId: params.modelId,
+          messages: params.messages,
+        })) {
+          if (chunk.delta) {
+            text += chunk.delta;
+            onDelta(chunk.delta);
+          }
+          if (chunk.usage) usage = chunk.usage;
+        }
+        return { text, usage };
+      }
+      case 'GEMINI': {
+        // Interactions API: потоковый режим не подключён — ответ одной дельтой.
+        const result = await this.gemini.complete(params);
+        if (result.text) onDelta(result.text);
+        return result;
+      }
     }
   }
 
@@ -546,4 +627,22 @@ async function assertUpstreamOk(res: Response, provider: ProviderType): Promise<
     { status: res.status },
     { status: res.status === 401 || res.status === 403 ? 400 : 502 },
   );
+}
+
+function modelRefRequest(
+  tenantId: string,
+  request: Omit<LlmCompleteRequest, 'purpose' | 'tenantId'> & {
+    purpose?: LlmCompleteRequest['purpose'];
+  },
+): LlmCompleteRequest {
+  return {
+    tenantId,
+    purpose: request.purpose ?? 'element_runtime',
+    messages: request.messages,
+    ...(request.schema !== undefined && { schema: request.schema }),
+    ...(request.routineId !== undefined && { routineId: request.routineId }),
+    ...(request.runId !== undefined && { runId: request.runId }),
+    ...(request.nodeId !== undefined && { nodeId: request.nodeId }),
+    ...(request.budget !== undefined && { budget: request.budget }),
+  };
 }

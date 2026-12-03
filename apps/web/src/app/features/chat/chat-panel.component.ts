@@ -2,12 +2,15 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  type ElementRef,
+  afterRenderEffect,
   computed,
   effect,
   inject,
   input,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -155,7 +158,12 @@ let composerSeq = 0;
         </p>
       }
 
-      <div class="flex-1 overflow-y-auto px-3 py-3" data-testid="chat-feed">
+      <div
+        #feed
+        class="flex-1 overflow-y-auto px-3 py-3"
+        data-testid="chat-feed"
+        (scroll)="onFeedScroll()"
+      >
         <ul
           class="flex flex-col gap-3"
           [class.mx-auto]="isConsole()"
@@ -170,8 +178,11 @@ let composerSeq = 0;
               [class.mr-6]="isPhone() && msg.role !== 'user'"
               [class.border-[var(--el-accent)]]="msg.role === 'user'"
               [class.bg-[rgba(47,129,247,0.1)]]="msg.role === 'user'"
-              [class.border-[var(--el-border)]]="msg.role !== 'user'"
+              [class.border-[var(--el-border)]]="msg.role !== 'user' && msg.status !== 'FAILED'"
+              [class.border-[var(--el-danger)]]="msg.status === 'FAILED'"
               [class.bg-[var(--el-bg-canvas)]]="msg.role !== 'user'"
+              [attr.data-status]="msg.status ?? 'COMPLETED'"
+              data-testid="chat-message"
             >
               <div
                 class="mb-1 flex items-center justify-between text-[11px] text-[var(--el-text-muted)]"
@@ -195,7 +206,27 @@ let composerSeq = 0;
                 }
               </div>
 
-              <p class="whitespace-pre-wrap text-[var(--el-text)]">{{ msg.content }}</p>
+              @if (msg.status === 'QUEUED') {
+                <!-- V3-18: ответ печатается потоком (chat.stream.delta, только RAM) -->
+                <p
+                  class="whitespace-pre-wrap text-[var(--el-text)] after:ml-0.5 after:animate-pulse after:text-[var(--el-accent)] after:content-['▍']"
+                  data-testid="chat-streaming"
+                  aria-live="polite"
+                  [textContent]="streamText(msg.id)"
+                ></p>
+                @if (!streamText(msg.id)) {
+                  <p class="text-[11px] text-[var(--el-text-muted)]">
+                    {{ 'CHAT.STREAMING' | translate }}
+                  </p>
+                }
+              } @else if (msg.status === 'FAILED') {
+                <p class="text-[11px] font-semibold text-[var(--el-danger)]" role="alert">
+                  {{ 'CHAT.REPLY_FAILED' | translate }}
+                </p>
+                <p class="whitespace-pre-wrap text-[var(--el-text-muted)]">{{ msg.content }}</p>
+              } @else {
+                <p class="whitespace-pre-wrap text-[var(--el-text)]">{{ msg.content }}</p>
+              }
 
               @for (card of msg.cards ?? []; track $index) {
                 <div class="mt-3" data-testid="chat-card" [attr.data-card-type]="card.type">
@@ -424,7 +455,11 @@ let composerSeq = 0;
             type="submit"
             data-testid="chat-send"
             [disabled]="
-              sending() || !draftText().trim() || !selectedTarget() || targetUnavailable()
+              sending() ||
+              replying() ||
+              !draftText().trim() ||
+              !selectedTarget() ||
+              targetUnavailable()
             "
             class="min-h-9 rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
           >
@@ -484,6 +519,13 @@ export class ChatPanelComponent {
   readonly sending = signal(false);
   readonly pendingUserText = signal<string | null>(null);
   readonly errorText = signal<string | null>(null);
+  /** V3-18: накопленный текст потоковых ответов (`chat.stream.delta`) по id реплики — только RAM. */
+  readonly streams = signal<Record<string, { seq: number; text: string }>>({});
+  /** В треде есть ответ в работе (`QUEUED`): сервер принимает один ответ на тред за раз. */
+  readonly replying = computed(() => this.messages().some((m) => m.status === 'QUEUED'));
+  private readonly feed = viewChild<ElementRef<HTMLElement>>('feed');
+  /** Лента «прилипает» к низу, пока пользователь не прокрутил вверх. */
+  private stickToBottom = true;
 
   private inputMode: 'text' | 'voice' = 'text';
   private lastCompositionEndAt: number | null = null;
@@ -544,9 +586,38 @@ export class ChatPanelComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((message) => {
         if (this.thread()?.id === message.threadId) {
-          this.appendMessageUnique(message);
+          this.upsertMessage(message);
         }
       });
+
+    // Новые реплики и печатающийся ответ видны без ручной прокрутки.
+    afterRenderEffect(() => {
+      this.messages();
+      this.streams();
+      const el = this.feed()?.nativeElement;
+      if (el && this.stickToBottom) el.scrollTop = el.scrollHeight;
+    });
+
+    // Дельта может прийти раньше ответа на POST (воркер быстрее HTTP) — копим по id реплики.
+    this.realtime
+      .on('chat.stream.delta')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(({ messageId, seq, delta }) => {
+        this.streams.update((all) => {
+          const prev = all[messageId];
+          if (prev && seq <= prev.seq) return all;
+          return { ...all, [messageId]: { seq, text: (prev?.text ?? '') + delta } };
+        });
+      });
+  }
+
+  onFeedScroll(): void {
+    const el = this.feed()?.nativeElement;
+    if (el) this.stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  }
+
+  streamText(messageId: string): string {
+    return this.streams()[messageId]?.text ?? '';
   }
 
   /** Перечитать реально подключённые модели (после подключения провайдера из баннера). */
@@ -666,9 +737,10 @@ export class ChatPanelComponent {
         ...(context && { context }),
       });
       this.pendingUserText.set(null);
-      this.appendMessageUnique(response.message);
+      this.upsertMessage(response.message);
+      // V3-18: CHAT_ONLY возвращает реплику `QUEUED` — текст допечатает поток, итог придёт `chat.message`.
       if (response.reply) {
-        this.appendMessageUnique(response.reply);
+        this.upsertMessage(response.reply);
       }
       // FILE_WRITE: сообщение поставило задачу CHAT_FILE_WRITE — подписываемся на её ленту и публикацию.
       if (response.jobId) void this.jobSession.open(response.jobId);
@@ -733,10 +805,27 @@ export class ChatPanelComponent {
     }
   }
 
-  private appendMessageUnique(msg: ChatMessage): void {
-    this.messages.update((prev) =>
-      prev.some((existing) => existing.id === msg.id) ? prev : [...prev, msg],
-    );
+  /**
+   * Вставить или обновить реплику по id. Итог (`COMPLETED | FAILED`) не откатывается к `QUEUED`,
+   * если ответ на POST пришёл позже финального `chat.message`.
+   */
+  private upsertMessage(msg: ChatMessage): void {
+    this.messages.update((prev) => {
+      const index = prev.findIndex((existing) => existing.id === msg.id);
+      if (index < 0) return [...prev, msg];
+      const existing = prev[index];
+      if (existing?.status !== 'QUEUED' && msg.status === 'QUEUED') return prev;
+      const next = [...prev];
+      next[index] = msg;
+      return next;
+    });
+    if (msg.status !== 'QUEUED') {
+      this.streams.update((all) =>
+        msg.id in all
+          ? Object.fromEntries(Object.entries(all).filter(([id]) => id !== msg.id))
+          : all,
+      );
+    }
   }
 
   /**
