@@ -28,6 +28,8 @@ export interface RecordReportedUsageInput {
   routineId?: string | null;
   runId?: string | null;
   agentJobId?: string | null;
+  agentInstructionId?: string | null;
+  tier?: 1 | 2 | 3 | null;
   nodeKey?: string | null;
   inputTokens: number;
   outputTokens: number;
@@ -284,6 +286,8 @@ export class UsageService {
         workflowId: input.routineId ?? null,
         workflowRunId: input.runId ?? null,
         agentJobId: input.agentJobId ?? null,
+        agentInstructionId: input.agentInstructionId ?? null,
+        tier: input.tier ?? null,
         nodeKey: input.nodeKey ?? null,
         inputTokens,
         outputTokens,

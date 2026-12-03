@@ -45,6 +45,21 @@ export interface AgentQueueJobData {
   nodeId?: string;
 }
 
+export interface AgentJobLifecycleHooks {
+  findInstructionIdForJob(tenantId: string, jobId: string): Promise<string | null>;
+  onJobProgress(tenantId: string, jobId: string): Promise<void>;
+  onJobFinished(
+    tenantId: string,
+    jobId: string,
+    outcome: {
+      ok: boolean;
+      previewUrl?: string | undefined;
+      summary?: string | null;
+      errorMessage?: string | null;
+    },
+  ): Promise<boolean>;
+}
+
 /**
  * Очередь BullMQ `agent-jobs` (§4.1, §10.1, T08b):
  * подготовка `.elsync/mcp.json` и `.elsync/job.json`, выпуск JOB-токена MCP,
@@ -64,6 +79,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
   private queueConn: Redis | null = null;
   private workerConn: Redis | null = null;
   private readonly activeJobs = new Set<string>();
+  private lifecycleHooks: AgentJobLifecycleHooks | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -136,6 +152,10 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
     return this.activeJobs.has(jobId);
   }
 
+  registerLifecycleHooks(hooks: AgentJobLifecycleHooks): void {
+    this.lifecycleHooks = hooks;
+  }
+
   async enqueue(data: AgentQueueJobData): Promise<void> {
     if (!this.queue || !this.redis.isConfigured) {
       throw new ElsyncError(
@@ -177,6 +197,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
 
     try {
       await this.setStatus(data.tenantId, data.jobId, routineId, 'PREPARING');
+      await this.lifecycleHooks?.onJobProgress(data.tenantId, data.jobId).catch(() => {});
 
       await this.worktrees.ensureWorktreeGitExclude(job.worktree.path, '.elsync/');
 
@@ -272,10 +293,17 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
         },
       });
       this.emitJobStatus(data.tenantId, job.id, routineId, 'RUNNING');
+      await this.lifecycleHooks?.onJobProgress(data.tenantId, job.id).catch(() => {});
+
+      const agentInstructionId =
+        (await this.lifecycleHooks
+          ?.findInstructionIdForJob(data.tenantId, job.id)
+          .catch(() => null)) ?? null;
 
       const outcome = await this.runner.run({
         tenantId: data.tenantId,
         jobId: job.id,
+        agentInstructionId,
         routineId,
         nodeKey,
         cliAgent: job.cliAgent,
@@ -303,7 +331,16 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
           nodeKey,
           worktreePath: job.worktree.path,
         });
-        if (prompt.kind === 'CHAT_FILE_WRITE' && prompt.chatThreadId) {
+        await this.setStatus(data.tenantId, job.id, routineId, 'READY_FOR_REVIEW', previewUrl);
+        const handledByInstruction =
+          (await this.lifecycleHooks
+            ?.onJobFinished(data.tenantId, job.id, {
+              ok: true,
+              previewUrl,
+              summary: outcome.summary ?? outcome.lastAssistantText,
+            })
+            .catch(() => false)) ?? false;
+        if (!handledByInstruction && prompt.kind === 'CHAT_FILE_WRITE' && prompt.chatThreadId) {
           await this.publishChatFileWriteMessage(
             data.tenantId,
             job.id,
@@ -311,10 +348,23 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
             outcome,
           );
         }
-        await this.setStatus(data.tenantId, job.id, routineId, 'READY_FOR_REVIEW', previewUrl);
       } else {
         const errMessage = outcome.errorMessage ?? 'CLI-агент завершился с ошибкой';
-        if (prompt.kind === 'CHAT_FILE_WRITE' && prompt.chatThreadId) {
+        await this.markFailed(
+          data.tenantId,
+          job.id,
+          routineId,
+          outcome.timedOut ? 'AGENT_JOB_TIMEOUT' : 'AGENT_JOB_FAILED',
+          errMessage,
+        );
+        const handledByInstruction =
+          (await this.lifecycleHooks
+            ?.onJobFinished(data.tenantId, job.id, {
+              ok: false,
+              errorMessage: errMessage,
+            })
+            .catch(() => false)) ?? false;
+        if (!handledByInstruction && prompt.kind === 'CHAT_FILE_WRITE' && prompt.chatThreadId) {
           await this.publishChatFileWriteFailure(
             data.tenantId,
             prompt.chatThreadId,
@@ -326,22 +376,16 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
             );
           });
         }
-        await this.markFailed(
-          data.tenantId,
-          job.id,
-          routineId,
-          outcome.timedOut ? 'AGENT_JOB_TIMEOUT' : 'AGENT_JOB_FAILED',
-          errMessage,
-        );
       }
     } catch (error) {
-      await this.markFailed(
-        data.tenantId,
-        data.jobId,
-        routineId,
-        'AGENT_JOB_ERROR',
-        describeError(error),
-      );
+      const errMessage = describeError(error);
+      await this.markFailed(data.tenantId, data.jobId, routineId, 'AGENT_JOB_ERROR', errMessage);
+      await this.lifecycleHooks
+        ?.onJobFinished(data.tenantId, data.jobId, {
+          ok: false,
+          errorMessage: errMessage,
+        })
+        .catch(() => {});
     } finally {
       this.activeJobs.delete(data.jobId);
       if (tokenIssued) {

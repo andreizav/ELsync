@@ -7,10 +7,13 @@ import {
 } from '@angular/common/http';
 import { Injectable, signal } from '@angular/core';
 import type {
+  AgentInstructionLogResponse,
+  AgentInstructionView,
   AiProvider,
   Alert,
   ChatAttachment,
   ChatMessage,
+  ChatScopeTypeV3,
   ChatThread,
   ErrorResponse,
   LocalProviderDiscovery,
@@ -36,8 +39,12 @@ import {
   WORKFLOW_ID,
 } from '../../testing/fixtures';
 import {
+  MOCK_AGENT_INSTRUCTIONS,
   MOCK_ALERTS,
   MOCK_CHAT_MESSAGES,
+  MOCK_INSTRUCTION_GATES,
+  MOCK_INSTRUCTION_LOG,
+  MOCK_INSTRUCTION_PUBLISHED_ID,
   MOCK_STREAM_MESSAGES,
   MOCK_STREAM_PARTIAL,
   MOCK_STREAM_REPLY_ID,
@@ -174,6 +181,10 @@ export class MockBackend {
   private readonly budgets: TokenBudgetStatus[] = MOCK_TOKEN_BUDGETS.map((b) => ({ ...b }));
   /** V3-11b: провайдеры стенда изменяемы — «Подключить» из баннера реально добавляет провайдера. */
   private readonly providers: AiProvider[] = MOCK_PROVIDERS.map((p) => ({ ...p }));
+  private readonly instructions: AgentInstructionView[] = MOCK_AGENT_INSTRUCTIONS.map((i) => ({
+    ...i,
+    subagentRuns: [...i.subagentRuns],
+  }));
   private readonly routes: Route[] = this.buildRoutes();
 
   // ── Realtime ────────────────────────────────────────────────────
@@ -692,7 +703,133 @@ export class MockBackend {
         populated: () => MOCK_EXPERIENCE,
         empty: () => ({ hits: [], mode: 'fallback' }),
       },
+      {
+        method: 'GET',
+        pattern: /^\/agent-instructions$/,
+        populated: () => this.instructions,
+      },
+      {
+        method: 'GET',
+        pattern: /^\/agent-instructions\/([^/]+)$/,
+        populated: (m) => this.instructions.find((i) => i.id === m[1]) ?? notFound('инструкция'),
+        empty: () => notFound('инструкция'),
+      },
+      {
+        method: 'GET',
+        pattern: /^\/agent-instructions\/([^/]+)\/log$/,
+        populated: (m): AgentInstructionLogResponse | MockError => {
+          const inst = this.instructions.find((i) => i.id === m[1]);
+          if (!inst) return notFound('инструкция');
+          if (inst.id === MOCK_INSTRUCTION_PUBLISHED_ID) {
+            return {
+              instructionId: inst.id,
+              available: false,
+              text: '',
+              truncated: false,
+              sizeBytes: 0,
+            };
+          }
+          return { ...MOCK_INSTRUCTION_LOG, instructionId: inst.id };
+        },
+      },
+      {
+        method: 'POST',
+        pattern: /^\/agent-instructions$/,
+        populated: (_m, req) => this.createInstruction(json(req)),
+      },
+      {
+        method: 'POST',
+        pattern: /^\/agent-jobs\/([^/]+)\/gates$/,
+        populated: (m) => {
+          const jobId = m[1] ?? '';
+          const res = { ...MOCK_INSTRUCTION_GATES, jobId };
+          this.emit('agent.gates.result', res);
+          return res;
+        },
+      },
+      {
+        method: 'POST',
+        pattern: /^\/agent-jobs\/([^/]+)\/publish$/,
+        populated: (m) => {
+          const jobId = m[1] ?? '';
+          const inst = this.instructions.find((i) => i.agentJobId === jobId);
+          if (inst) {
+            inst.status = 'PUBLISHED';
+            inst.jobStatus = 'PUBLISHED';
+            this.emit('agent.instruction.updated', { ...inst });
+          }
+          this.emit('agent.publish.progress', { jobId, stage: 'gates', ok: true });
+          this.emit('agent.publish.progress', { jobId, stage: 'merge', ok: true });
+          this.emit('agent.publish.progress', { jobId, stage: 'done', ok: true });
+          return { jobId, status: 'PUBLISHED', mergeCommit: 'mock777' };
+        },
+      },
+      {
+        method: 'POST',
+        pattern: /^\/agent-jobs\/([^/]+)\/discard$/,
+        populated: (m) => {
+          const jobId = m[1] ?? '';
+          const inst = this.instructions.find((i) => i.agentJobId === jobId);
+          if (inst) {
+            inst.status = 'FAILED';
+            inst.jobStatus = 'DISCARDED';
+            this.emit('agent.instruction.updated', { ...inst });
+          }
+          return { discarded: true };
+        },
+      },
     ];
+  }
+
+  private createInstruction(body: Record<string, unknown>): AgentInstructionView {
+    const now = new Date().toISOString();
+    const id = mockId(++this.seq);
+    const jobId = mockId(++this.seq);
+    const chatSessionId = typeof body['chatSessionId'] === 'string' ? body['chatSessionId'] : null;
+    const targetOrchestrator =
+      typeof body['targetOrchestrator'] === 'string' ? body['targetOrchestrator'] : 'claude_cli';
+    const promptText = String(body['promptText'] ?? 'Инструкция');
+    const scopeType = (body['scopeType'] as ChatScopeTypeV3 | undefined) ?? 'PROJECT';
+    const created: AgentInstructionView = {
+      id,
+      tenantId: TENANT,
+      namespace: typeof body['namespace'] === 'string' ? body['namespace'] : 'default',
+      scopeType,
+      scopeId: typeof body['scopeId'] === 'string' ? body['scopeId'] : null,
+      workflowId: typeof body['workflowId'] === 'string' ? body['workflowId'] : null,
+      chatSessionId,
+      sourceMessageId: typeof body['sourceMessageId'] === 'string' ? body['sourceMessageId'] : null,
+      promptText,
+      targetOrchestrator,
+      status: 'DEMO_READY',
+      agentJobId: jobId,
+      jobStatus: 'READY_FOR_REVIEW',
+      gitBranch: 'feat/chat-instruction',
+      previewUrl: null,
+      subagentRuns: [{ tool: 'rag_search', tier: 1, status: 'ok', durationMs: 32, costUsd: 0 }],
+      logFileUri: `file:///tmp/elsync-logs/agent-jobs/${jobId}.log`,
+      resultSummary: 'mock: правки подготовлены в worktree и ждут публикации в main.',
+      error: null,
+      createdAt: now,
+      finishedAt: now,
+    };
+    this.instructions.unshift(created);
+    if (chatSessionId) {
+      const cardMsg: ChatMessage = {
+        id: mockId(++this.seq),
+        tenantId: TENANT,
+        threadId: chatSessionId,
+        role: 'assistant',
+        status: 'COMPLETED',
+        content: `Инструкция передана CLI-оркестратору (${targetOrchestrator}) в изолированный worktree.`,
+        modelUsed: targetOrchestrator,
+        cards: [{ type: 'agent_instruction', instructionId: id }],
+        createdAt: now,
+      };
+      this.messages.push(cardMsg);
+      setTimeout(() => this.emit('chat.message', cardMsg), 0);
+    }
+    return created;
   }
 
   /** Upsert бюджета по (scope, scopeId); расход новой записи — 0. */

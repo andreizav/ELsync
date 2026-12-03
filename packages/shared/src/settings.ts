@@ -322,6 +322,8 @@ export const ModelPurposeSchema = z.enum([
   'stt_postprocess',
   /** V3-18: Tier 1 (локальная модель, $0) — `rollingSummary` чата и другие сводки. */
   'subagent_tier1',
+  /** V3-19: Tier 2 (быстрая облачная — Gemini Flash / Claude Haiku) — эскалация субагентов. */
+  'subagent_tier2',
 ]);
 export type ModelPurpose = z.infer<typeof ModelPurposeSchema>;
 

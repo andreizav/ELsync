@@ -1,4 +1,7 @@
 import {
+  AgentGatesResultSchema,
+  AgentInstructionListResponseSchema,
+  AgentInstructionLogResponseSchema,
   AiProviderSchema,
   AlertSchema,
   ChatMessageSchema,
@@ -17,9 +20,13 @@ import {
   RunViewSchema,
   SettingDefinitionSchema,
   SettingValueViewSchema,
+  SubagentRunSchema,
   TokenBudgetListResponseSchema,
   UsageSummaryResponseSchema,
   UserInputRequestSchema,
+  type AgentGatesResult,
+  type AgentInstructionLogResponse,
+  type AgentInstructionView,
   type AiProvider,
   type Alert,
   type ChatMessage,
@@ -38,6 +45,7 @@ import {
   type RunView,
   type SettingDefinition,
   type SettingValueView,
+  type SubagentRun,
   type TokenBudgetStatus,
   type UsageSummaryResponse,
   type UserInputRequest,
@@ -295,6 +303,7 @@ export const MOCK_MODEL_PROFILES: ModelProfile[] = (
     'alert_resolver',
     'stt_postprocess',
     'subagent_tier1',
+    'subagent_tier2',
   ] as const
 ).map((purpose, i) =>
   ModelProfileSchema.parse({
@@ -515,6 +524,11 @@ export const MOCK_CHAT_MESSAGES: ChatMessage[] = [
     modelUsed: 'claude-sonnet-5-5',
     inputTokens: 1840,
     outputTokens: 96,
+    toolCalls: [
+      { tool: 'ocr', tier: 1, status: 'ok', durationMs: 38, costUsd: 0 },
+      { tool: 'rag_search', tier: 1, status: 'ok', durationMs: 24, costUsd: 0 },
+    ],
+    cards: [{ type: 'agent_instruction', instructionId: '01937a5e-0a19-7000-8000-000000000001' }],
     createdAt: '2026-12-01T09:10:04.000Z',
   }),
 ];
@@ -683,3 +697,135 @@ export const MOCK_INPUT_KINDS: UserInputRequest[] = (
     status: 'PENDING',
   }),
 );
+
+// ── V3-19: `agent_instructions`, плашки субагентов и дисковые логи ─────────
+
+export const MOCK_INSTRUCTION_DEMO_ID = '01937a5e-0a19-7000-8000-000000000001';
+export const MOCK_INSTRUCTION_PUBLISHED_ID = '01937a5e-0a19-7000-8000-000000000002';
+
+export const MOCK_SUBAGENT_SHOWCASE: SubagentRun[] = [
+  {
+    tool: 'ocr',
+    tier: 1,
+    status: 'ok',
+    provider: 'OLLAMA',
+    modelId: 'qwen2.5:7b',
+    durationMs: 41,
+    costUsd: 0,
+  },
+  {
+    tool: 'stt',
+    tier: 1,
+    status: 'ok',
+    provider: 'OLLAMA',
+    modelId: 'faster-whisper',
+    durationMs: 65,
+    costUsd: 0,
+  },
+  {
+    tool: 'rag_search',
+    tier: 1,
+    status: 'escalated',
+    provider: 'OLLAMA',
+    modelId: 'qwen2.5:7b',
+    durationMs: 118,
+    costUsd: 0,
+    error: 'Ответ не прошёл outputSchema',
+  },
+  {
+    tool: 'rag_search',
+    tier: 2,
+    status: 'ok',
+    provider: 'ANTHROPIC',
+    modelId: 'claude-haiku-5-5',
+    durationMs: 280,
+    inputTokens: 420,
+    outputTokens: 95,
+    costUsd: 0.0008,
+  },
+  { tool: 'quickjs_eval', tier: 1, status: 'ok', durationMs: 12, costUsd: 0 },
+  {
+    tool: 'summarize',
+    tier: 3,
+    status: 'ok',
+    provider: 'ANTHROPIC',
+    modelId: 'claude-sonnet-5-5',
+    durationMs: 640,
+    inputTokens: 1200,
+    outputTokens: 180,
+    costUsd: 0.0063,
+  },
+].map((r) => SubagentRunSchema.parse(r));
+
+export const MOCK_AGENT_INSTRUCTIONS: AgentInstructionView[] =
+  AgentInstructionListResponseSchema.parse([
+    {
+      id: MOCK_INSTRUCTION_DEMO_ID,
+      tenantId: TENANT,
+      namespace: `workflow:${ROUTINE_ID}`,
+      scopeType: 'WORKFLOW',
+      scopeId: ROUTINE_ID,
+      workflowId: ROUTINE_ID,
+      chatSessionId: THREAD_ID,
+      sourceMessageId: '01937a5e-0f02-7000-8000-00000000f002',
+      promptText:
+        'Добавь конвертацию CMYK → sRGB перед grayscale в узле обработки изображений и покрой юнит-тестом.',
+      targetOrchestrator: 'claude_cli',
+      status: 'DEMO_READY',
+      agentJobId: MOCK_JOB_ID,
+      jobStatus: 'READY_FOR_REVIEW',
+      gitBranch: 'feat/workflow-bw-cmyk',
+      previewUrl: null,
+      subagentRuns: MOCK_SUBAGENT_SHOWCASE.slice(0, 5),
+      logFileUri: `file:///tmp/elsync-logs/agent-jobs/${MOCK_JOB_ID}.log`,
+      resultSummary: 'Добавлен toColourspace("srgb") в image.grayscale.action + 2 теста CMYK.',
+      error: null,
+      createdAt: '2026-12-01T09:11:00.000Z',
+      finishedAt: '2026-12-01T09:11:48.000Z',
+    },
+    {
+      id: MOCK_INSTRUCTION_PUBLISHED_ID,
+      tenantId: TENANT,
+      namespace: 'default',
+      scopeType: 'PROJECT',
+      scopeId: null,
+      workflowId: null,
+      chatSessionId: THREAD_ID,
+      sourceMessageId: null,
+      promptText: 'Задокументируй лимиты песочницы QuickJS (128 МБ, 30 с) в docs/quickjs.md.',
+      targetOrchestrator: 'gemini_cli',
+      status: 'PUBLISHED',
+      agentJobId: '01937a5e-0b01-7000-8000-00000000b099',
+      jobStatus: 'PUBLISHED',
+      gitBranch: 'feat/chat-quickjs-docs',
+      previewUrl: null,
+      subagentRuns: [MOCK_SUBAGENT_SHOWCASE[5]],
+      logFileUri: 'file:///tmp/elsync-logs/agent-jobs/01937a5e-0b01-7000-8000-00000000b099.log',
+      resultSummary: 'Документация обновлена и влита в main.',
+      error: null,
+      createdAt: '2026-11-28T14:00:00.000Z',
+      finishedAt: '2026-11-28T14:01:10.000Z',
+    },
+  ]);
+
+export const MOCK_INSTRUCTION_GATES: AgentGatesResult = AgentGatesResultSchema.parse({
+  jobId: MOCK_JOB_ID,
+  build: { ok: true, durationMs: 820 },
+  typecheck: { ok: true, durationMs: 610 },
+  test: { ok: true, durationMs: 940 },
+  allowlist: { ok: true, violations: [] },
+  durationMs: 2370,
+});
+
+export const MOCK_INSTRUCTION_LOG: AgentInstructionLogResponse =
+  AgentInstructionLogResponseSchema.parse({
+    instructionId: MOCK_INSTRUCTION_DEMO_ID,
+    available: true,
+    text: [
+      '2026-12-01T09:11:02.110Z [stdout] {"type":"system","subtype":"init","model":"claude-sonnet-5-5"}',
+      '2026-12-01T09:11:15.420Z [stdout] delegate(rag_search) tier=1 escalated → tier=2 ok (280 ms)',
+      '2026-12-01T09:11:47.900Z [stdout] {"type":"result","is_error":false,"result":"CMYK → sRGB ready"}',
+    ].join('\n'),
+    truncated: false,
+    sizeBytes: 312,
+  });

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { SubagentRouterModule } from '../agents/subagent-router.module.js';
 import { NodesModule } from '../nodes/nodes.module.js';
 import { MemoryModule } from '../memory/memory.module.js';
 import { PreviewModule } from '../preview/preview.module.js';
@@ -15,7 +16,14 @@ import { UserInputRequestsController } from './user-input-requests.controller.js
 import { UserInputRequestsService } from './user-input-requests.service.js';
 
 @Module({
-  imports: [NodesModule, WorkflowsModule, MemoryModule, SettingsModule, PreviewModule],
+  imports: [
+    NodesModule,
+    WorkflowsModule,
+    MemoryModule,
+    SettingsModule,
+    PreviewModule,
+    SubagentRouterModule,
+  ],
   controllers: [McpController, McpTokensController, UserInputRequestsController],
   providers: [
     McpTokenService,

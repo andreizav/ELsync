@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { ChatScopeTypeSchema } from './chat.js';
 import { ChatScopeTypeV3Schema } from './console.js';
+import { AgentJobStatusSchema } from './agent.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
+import type { ModelPurpose } from './settings.js';
 
 // ── Инструкции агенту (`agent_instructions`, V2 U02 → U06) ─────────────
 
@@ -173,21 +175,123 @@ export function tokenBudgetLevel(ratio: number, warnRatio: number): TokenBudgetL
 export const DelegationTierSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 export type DelegationTier = z.infer<typeof DelegationTierSchema>;
 
-// ── V3: инструкция с контекстом пульта V3 (`PROJECT | WORKFLOW | NODE`) ──
+// ── V3 (V3-19): инструкция CLI-оркестратору из пульта (`PROJECT | WORKFLOW | NODE`) ──
 
-/** `POST /agent-instructions` V3 (V3-19): scope пульта и namespace. */
+/** CLI-оркестратор, исполняющий инструкцию в git worktree. */
+export const InstructionOrchestratorSchema = z.enum(['claude_cli', 'gemini_cli']);
+export type InstructionOrchestrator = z.infer<typeof InstructionOrchestratorSchema>;
+
+/** `POST /agent-instructions` V3 (V3-19): scope пульта, namespace и CLI-оркестратор. */
 export const CreateAgentInstructionRequestV3Schema = z
   .strictObject({
     scopeType: ChatScopeTypeV3Schema,
+    /** WORKFLOW — id сценария; NODE — id экземпляра узла. */
     scopeId: z.string().min(1).max(200).optional(),
+    /** NODE: сценарий, которому принадлежит узел. */
+    workflowId: IdSchema.optional(),
     namespace: z.string().min(1).max(200).default('default'),
     promptText: InstructionTextSchema,
-    targetOrchestrator: z.string().min(1).max(100),
+    targetOrchestrator: InstructionOrchestratorSchema.default('claude_cli'),
+    /** Явная модель CLI; без неё — профиль `routine_build` или модель CLI по умолчанию. */
+    modelId: z.string().min(1).max(200).optional(),
     chatSessionId: IdSchema.optional(),
     sourceMessageId: IdSchema.optional(),
   })
-  .refine((r) => r.scopeType === 'PROJECT' || r.scopeId !== undefined, {
-    message: 'scopeId обязателен для WORKFLOW и NODE',
-    path: ['scopeId'],
+  .superRefine((r, ctx) => {
+    if (r.scopeType !== 'PROJECT' && r.scopeId === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'scopeId обязателен для WORKFLOW и NODE',
+        path: ['scopeId'],
+      });
+    }
+    if (r.scopeType === 'NODE' && r.workflowId === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'workflowId обязателен для NODE',
+        path: ['workflowId'],
+      });
+    }
   });
 export type CreateAgentInstructionRequestV3 = z.infer<typeof CreateAgentInstructionRequestV3Schema>;
+
+/** Итог одного уровня делегирования субагенту (плашка «инструмент · Tier N · $»). */
+export const SubagentRunSchema = z.strictObject({
+  /** Подпись инструмента: `summarize`, `ocr`, `rag_search`, `quickjs_eval` … */
+  tool: z.string().min(1).max(64),
+  tier: DelegationTierSchema,
+  /** `escalated` — уровень не справился (нет профиля, ошибка, невалидный ответ), задача ушла выше. */
+  status: z.enum(['ok', 'error', 'escalated']),
+  provider: z.string().min(1).max(64).optional(),
+  modelId: z.string().min(1).max(200).optional(),
+  durationMs: z.int().nonnegative(),
+  inputTokens: z.int().nonnegative().optional(),
+  outputTokens: z.int().nonnegative().optional(),
+  /** null — цена модели неизвестна; у локальных моделей — 0. */
+  costUsd: z.number().nonnegative().nullable().optional(),
+  error: z.string().max(500).optional(),
+  agentInstructionId: IdSchema.optional(),
+  agentJobId: IdSchema.optional(),
+});
+export type SubagentRun = z.infer<typeof SubagentRunSchema>;
+
+/**
+ * Статус инструкции для UI. В БД — ровно 2 записи (`INSERT QUEUED` + один финальный `UPDATE`
+ * `DEMO_READY | FAILED`); `RUNNING` и `PUBLISHED` выводятся из статуса связанной `AgentJob`.
+ */
+export const AgentInstructionViewSchema = z.strictObject({
+  id: IdSchema,
+  tenantId: TenantIdSchema,
+  namespace: z.string().min(1).max(200),
+  scopeType: ChatScopeTypeV3Schema,
+  scopeId: z.string().min(1).max(200).nullable(),
+  workflowId: IdSchema.nullable(),
+  chatSessionId: IdSchema.nullable(),
+  sourceMessageId: IdSchema.nullable(),
+  promptText: InstructionTextSchema,
+  targetOrchestrator: z.string().min(1).max(100),
+  status: AgentInstructionStatusSchema,
+  agentJobId: IdSchema.nullable(),
+  /** Живой статус задачи worktree (гейты, превью, публикация). */
+  jobStatus: AgentJobStatusSchema.nullable(),
+  gitBranch: z.string().nullable(),
+  previewUrl: z.string().nullable(),
+  subagentRuns: z.array(SubagentRunSchema),
+  logFileUri: z.string().startsWith('file://').nullable(),
+  resultSummary: z.string().nullable(),
+  error: z.string().nullable(),
+  createdAt: IsoDateTimeSchema,
+  finishedAt: IsoDateTimeSchema.nullable(),
+});
+export type AgentInstructionView = z.infer<typeof AgentInstructionViewSchema>;
+
+export const AgentInstructionListResponseSchema = z.array(AgentInstructionViewSchema);
+export type AgentInstructionListResponse = z.infer<typeof AgentInstructionListResponseSchema>;
+
+/** `GET /agent-instructions/:id/log?tail=` — хвост дискового лога (`file://`, TTL 7–14 дней). */
+export const AGENT_LOG_TAIL_MAX_BYTES = 64 * 1024;
+export const AgentInstructionLogResponseSchema = z.strictObject({
+  instructionId: IdSchema,
+  /** false — файл удалён ротацией по TTL или ещё не создан. */
+  available: z.boolean(),
+  text: z.string(),
+  truncated: z.boolean(),
+  sizeBytes: z.int().nonnegative(),
+});
+export type AgentInstructionLogResponse = z.infer<typeof AgentInstructionLogResponseSchema>;
+
+/** TTL дисковых логов worktree: `ELSYNC_LOG_TTL_DAYS`, ограничен 7–14 днями (spec §12). */
+export const AGENT_LOG_TTL_DAYS_MIN = 7;
+export const AGENT_LOG_TTL_DAYS_MAX = 14;
+export function clampAgentLogTtlDays(raw: string | number | undefined): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return AGENT_LOG_TTL_DAYS_MIN;
+  return Math.min(AGENT_LOG_TTL_DAYS_MAX, Math.max(AGENT_LOG_TTL_DAYS_MIN, Math.round(n)));
+}
+
+/** Профиль модели уровня делегирования: Tier 1 — локальная, Tier 2 — быстрая облачная, Tier 3 — флагман. */
+export const DELEGATION_TIER_PURPOSE = {
+  1: 'subagent_tier1',
+  2: 'subagent_tier2',
+  3: 'routine_build',
+} as const satisfies Record<DelegationTier, ModelPurpose>;

@@ -33,6 +33,7 @@ import { MemoryService } from '../memory/memory.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { WorkflowsService } from '../workflows/workflows.service.js';
+import { toAgentInstructionView } from '../agents/agent-instruction-mapper.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { settingSecretName } from '../settings/settings.service.js';
 import {
@@ -691,6 +692,7 @@ export class WorktreeService {
         action: 'agent_job.discard',
         target: `agent_job:${job.id}`,
       });
+      await this.emitInstructionViewForJob(tenantId, job.id);
       return { discarded: true };
     });
   }
@@ -970,6 +972,7 @@ export class WorktreeService {
     }
 
     await this.indexExperienceOnPublish(tenantId, job.id, wt, prompt.text, routineId ?? undefined);
+    await this.indexInstructionExperienceOnPublish(tenantId, job.id, wt.branch);
     emitStage('index', true);
 
     await this.notifyBeforeWorktreeCleanup(tenantId, job.id);
@@ -1014,6 +1017,7 @@ export class WorktreeService {
 
     emitStage('cleanup', true);
     emitStage('done', true, mergeCommit);
+    await this.emitInstructionViewForJob(tenantId, job.id);
 
     return {
       jobId: job.id,
@@ -1178,6 +1182,83 @@ export class WorktreeService {
         `Не удалось проиндексировать опыт в Qdrant для job ${jobId}: ${describeError(error)}`,
       );
     }
+  }
+
+  /**
+   * V3-19: выборочная индексация опубликованной `agent_instruction` в `elsync_experience_v1`
+   * (сырые реплики чата не индексируются никогда — инвариант 13).
+   */
+  private async indexInstructionExperienceOnPublish(
+    tenantId: string,
+    jobId: string,
+    branch: string,
+  ): Promise<void> {
+    const instruction = await this.prisma.agentInstruction.findFirst({
+      where: { tenantId, agentJobId: jobId },
+      select: {
+        id: true,
+        namespace: true,
+        workflowId: true,
+        promptText: true,
+        resultSummary: true,
+      },
+    });
+    if (!instruction) return;
+
+    const summaryText = instruction.resultSummary?.trim()
+      ? `${instruction.promptText}\n\nИтог: ${instruction.resultSummary.trim()}`
+      : instruction.promptText;
+    const title = instruction.promptText.trim().split(/\r?\n/)[0]?.slice(0, 240) ?? branch;
+
+    try {
+      await this.memory.upsertTexts({
+        tenantId,
+        items: [
+          {
+            id: randomUUID(),
+            text: summaryText,
+            payload: {
+              namespace: instruction.namespace,
+              kind: 'instruction_result',
+              ref: {
+                instructionId: instruction.id,
+                ...(instruction.workflowId ? { routineId: instruction.workflowId } : {}),
+              },
+              title: `${title} (${branch})`.slice(0, 300),
+              text: summaryText,
+              success: true,
+              lang: 'ru',
+              created_at: new Date().toISOString(),
+            },
+          },
+        ],
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось проиндексировать итог agent_instruction ${instruction.id} в Qdrant: ${describeError(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Публикует обновлённый `AgentInstructionView` (`PUBLISHED` / `DISCARDED`) без UPDATE в БД
+   * (сохраняет инвариант «ровно 2 записи на инструкцию»).
+   */
+  private async emitInstructionViewForJob(tenantId: string, jobId: string): Promise<void> {
+    const instruction = await this.prisma.agentInstruction.findFirst({
+      where: { tenantId, agentJobId: jobId },
+      include: {
+        agentJob: {
+          select: { id: true, status: true, error: true, worktree: { select: { branch: true } } },
+        },
+      },
+    });
+    if (!instruction) return;
+    this.realtime.publish(
+      tenantId,
+      'agent.instruction.updated',
+      toAgentInstructionView(instruction, instruction.agentJob),
+    );
   }
 
   private async syncSettingsDefinitionsFromRepo(repoDir: string, tenantId: string): Promise<void> {
