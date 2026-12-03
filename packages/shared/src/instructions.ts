@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { ChatScopeTypeSchema, ChatScopeTypeV3Schema } from './chat.js';
+import { ChatScopeTypeSchema } from './chat.js';
+import { ChatScopeTypeV3Schema } from './console.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 
 // ── Инструкции агенту (`agent_instructions`, V2 U02 → U06) ─────────────

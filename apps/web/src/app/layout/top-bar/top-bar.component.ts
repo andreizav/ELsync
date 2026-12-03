@@ -13,28 +13,14 @@ import {
 import { MatMenuModule, type MatMenuTrigger } from '@angular/material/menu';
 import { QueueModeBadgeComponent } from './queue-mode-badge.component';
 import { RouterLink, RouterLinkActive } from '@angular/router';
-import type {
-  ChatScopeTypeV3,
-  NodeCatalogItem,
-  NodeKind,
-  ProcessRole,
-  WorkersHealth,
-} from '@elsync/shared';
+import type { NodeCatalogItem, NodeKind, ProcessRole, WorkersHealth } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { I18nService } from '../../core/i18n.service';
-import type {
-  ConsoleContext,
-  ContextNodeOption,
-  CoreUiStatus,
-  TokenBudgetView,
-  WorkflowOption,
-} from '../../core/shell-store.service';
-
-const SCOPES: readonly ChatScopeTypeV3[] = ['PROJECT', 'WORKFLOW', 'NODE'];
+import type { CoreUiStatus, TokenBudgetView } from '../../core/shell-store.service';
 
 /**
  * Верхняя панель и строка статуса пульта (§16.2, V3-09): ядро + tenant, устройства, алерты,
- * бюджет токенов, контекст PROJECT | WORKFLOW | NODE, активная модель; каталог узлов и
+ * бюджет токенов, кнопка пульта-«телефона» (контекст и модель — внутри него, V3-11a); каталог узлов и
  * экспорт/импорт — на десктопе (`md:`), навигация — в левой рейке оболочки.
  */
 @Component({
@@ -132,77 +118,6 @@ const SCOPES: readonly ChatScopeTypeV3[] = ['PROJECT', 'WORKFLOW', 'NODE'];
               </span>
               <span data-testid="token-budget-percent">{{ percent(hot.ratio) }}%</span>
             }
-          </a>
-        }
-
-        <div
-          class="flex items-center gap-1 border-l border-[var(--el-border)] pl-2"
-          role="group"
-          [attr.aria-label]="'STATUS_STRIP.CONTEXT_LABEL' | translate"
-          data-testid="context-selector"
-        >
-          <label for="context-scope" class="visually-hidden">
-            {{ 'STATUS_STRIP.CONTEXT_LABEL' | translate }}
-          </label>
-          <select
-            id="context-scope"
-            data-testid="context-scope"
-            class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--el-text)]"
-            [value]="consoleContext().scopeType"
-            (change)="onScopeChange($event)"
-          >
-            <option value="PROJECT">{{ 'STATUS_STRIP.SCOPE.PROJECT' | translate }}</option>
-            <option value="WORKFLOW">{{ 'STATUS_STRIP.SCOPE.WORKFLOW' | translate }}</option>
-            <option value="NODE">{{ 'STATUS_STRIP.SCOPE.NODE' | translate }}</option>
-          </select>
-          @if (consoleContext().scopeType !== 'PROJECT') {
-            <label for="context-workflow" class="visually-hidden">
-              {{ 'STATUS_STRIP.PICK_WORKFLOW' | translate }}
-            </label>
-            <select
-              id="context-workflow"
-              data-testid="context-workflow"
-              class="max-w-[9rem] rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--el-text)]"
-              [value]="consoleContext().workflowId ?? ''"
-              (change)="onWorkflowPick($event)"
-            >
-              <option value="">{{ 'STATUS_STRIP.PICK_WORKFLOW' | translate }}</option>
-              @for (w of workflowOptions(); track w.id) {
-                <option [value]="w.id" [selected]="w.id === consoleContext().workflowId">
-                  {{ w.name }}
-                </option>
-              }
-            </select>
-          }
-          @if (consoleContext().scopeType === 'NODE' && consoleContext().workflowId) {
-            <label for="context-node" class="visually-hidden">
-              {{ 'STATUS_STRIP.PICK_NODE' | translate }}
-            </label>
-            <select
-              id="context-node"
-              data-testid="context-node"
-              class="max-w-[9rem] rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--el-text)]"
-              [value]="consoleContext().nodeId ?? ''"
-              (change)="onNodePick($event)"
-            >
-              <option value="">{{ 'STATUS_STRIP.PICK_NODE' | translate }}</option>
-              @for (n of contextNodes(); track n.id) {
-                <option [value]="n.id" [selected]="n.id === consoleContext().nodeId">
-                  {{ n.label }}
-                </option>
-              }
-            </select>
-          }
-        </div>
-
-        @if (activeModel(); as model) {
-          <a
-            routerLink="/"
-            class="inline-flex max-w-[12rem] items-center gap-1 truncate rounded-full border border-[var(--el-border)] px-2 py-1 text-[11px] text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
-            [attr.title]="'STATUS_STRIP.MODEL_HINT' | translate"
-            data-testid="active-model"
-          >
-            <span aria-hidden="true">🧠</span><span class="truncate">{{ model }}</span>
           </a>
         }
 
@@ -350,16 +265,16 @@ const SCOPES: readonly ChatScopeTypeV3[] = ['PROJECT', 'WORKFLOW', 'NODE'];
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <!-- V3-11a: пульт-«телефон» — закреплён справа (≥ 1280 px) или выезжает поверх. -->
         <button
           type="button"
-          class="hidden rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 text-xs hover:border-[var(--el-accent)] md:inline-block"
-          [attr.aria-pressed]="chatDrawerOpen()"
-          [attr.aria-label]="
-            (chatDrawerOpen() ? 'TOPBAR.CLOSE_CHAT_DRAWER' : 'TOPBAR.OPEN_CHAT_DRAWER') | translate
-          "
-          (click)="toggleChatDrawer.emit()"
+          class="hidden rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 text-xs hover:border-[var(--el-accent)] sm:inline-block"
+          [attr.aria-pressed]="phoneOpen()"
+          [attr.aria-label]="(phoneOpen() ? 'PHONE.HIDE' : 'PHONE.SHOW') | translate"
+          data-testid="phone-toggle"
+          (click)="togglePhone.emit()"
         >
-          {{ 'NAV.CHAT' | translate }}
+          {{ 'PHONE.TITLE' | translate }}
         </button>
 
         @if (devMode) {
@@ -417,13 +332,9 @@ export class TopBarComponent {
   readonly actions = input<NodeCatalogItem[]>([]);
   readonly destinations = input<NodeCatalogItem[]>([]);
   readonly openAlertsCount = input(0);
-  readonly chatDrawerOpen = input(false);
+  readonly phoneOpen = input(false);
   readonly devicesCount = input(0);
   readonly tokenBudget = input<TokenBudgetView | null>(null);
-  readonly consoleContext = input<ConsoleContext>({ scopeType: 'PROJECT' });
-  readonly workflowOptions = input<WorkflowOption[]>([]);
-  readonly contextNodes = input<ContextNodeOption[]>([]);
-  readonly activeModel = input<string | null>(null);
   /** V3-12: живые воркеры `workflow_runs` и роль процесса ядра (Queue Mode). */
   readonly workers = input<WorkersHealth | null>(null);
   readonly processRole = input<ProcessRole | null>(null);
@@ -432,8 +343,7 @@ export class TopBarComponent {
   readonly importWorkflow = output();
   readonly selectNode = output<NodeCatalogItem>();
   readonly addNode = output();
-  readonly toggleChatDrawer = output();
-  readonly contextChange = output<ConsoleContext>();
+  readonly togglePhone = output();
 
   readonly triggerSearch = signal('');
   readonly actionSearch = signal('');
@@ -489,40 +399,8 @@ export class TopBarComponent {
     }, 0);
   }
 
-  private readSelect(event: Event): string {
-    return (event.target as HTMLSelectElement | null)?.value ?? '';
-  }
-
   readInput(event: Event): string {
     return (event.target as HTMLInputElement | null)?.value ?? '';
-  }
-
-  onScopeChange(event: Event): void {
-    const scopeType = SCOPES.find((s) => s === this.readSelect(event));
-    if (!scopeType) return;
-    const current = this.consoleContext();
-    this.contextChange.emit({
-      scopeType,
-      ...(scopeType !== 'PROJECT' && current.workflowId && { workflowId: current.workflowId }),
-    });
-  }
-
-  onWorkflowPick(event: Event): void {
-    const workflowId = this.readSelect(event);
-    this.contextChange.emit({
-      scopeType: this.consoleContext().scopeType,
-      ...(workflowId && { workflowId }),
-    });
-  }
-
-  onNodePick(event: Event): void {
-    const nodeId = this.readSelect(event);
-    const current = this.consoleContext();
-    this.contextChange.emit({
-      scopeType: 'NODE',
-      ...(current.workflowId && { workflowId: current.workflowId }),
-      ...(nodeId && { nodeId }),
-    });
   }
 
   formatTokens(tokens: number): string {

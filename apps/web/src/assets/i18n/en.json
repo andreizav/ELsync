@@ -33,7 +33,8 @@
     "ARCHIVE": "Archive",
     "TREE": "Tree",
     "TREE_TOGGLE": "Show or hide the workflow tree",
-    "TREE_CLOSE": "Close the workflow tree"
+    "TREE_CLOSE": "Close the workflow tree",
+    "OVERVIEW": "Overview"
   },
   "TOPBAR": {
     "EXPORT": "Export",
@@ -326,7 +327,8 @@
       "CREATE_NODE": "Create node from prompt"
     },
     "FILE_DIFF_PATCH": "Show patch",
-    "TARGET_CLI_LOCAL": "{{agent}} → {{model}}"
+    "TARGET_CLI_LOCAL": "{{agent}} → {{model}}",
+    "TARGET_UNAVAILABLE": "{{name}} — unavailable"
   },
   "VOICE": {
     "START": "Voice input",
@@ -595,10 +597,6 @@
         "TITLE": "Agents & worktree V3",
         "DESC": "feat/workflow-* and feat/node-* branches, V3 path-allowlist, diff"
       },
-      "COMMAND_CHAT_SHELL": {
-        "TITLE": "Console shell",
-        "DESC": "Chat-First console: threads, context, feed and composer (API)"
-      },
       "WORKFLOW_GRAPH_DRAWER": {
         "TITLE": "Workflow graph drawer",
         "DESC": "Workflow card and graph next to the feed (API)"
@@ -630,6 +628,14 @@
       "TOKEN_BUDGETS": {
         "TITLE": "Token budgets & indicator",
         "DESC": "80 % / 100 % thresholds, spend bars and the status-strip slot"
+      },
+      "PHONE_CONSOLE": {
+        "TITLE": "Phone console",
+        "DESC": "Chat and screens in one “phone”: tabs, context from navigation, connected models only."
+      },
+      "PHONE_SCREENS": {
+        "TITLE": "Console screens",
+        "DESC": "Node connection (WhatsApp QR), a settings section and step data viewer."
       }
     },
     "WORKTREE_V3": {
@@ -875,5 +881,64 @@
     "INVALID": "Check the budget fields",
     "TOAST_WARNING": "Budget “{{scope}}”: {{percent}} % used",
     "TOAST_EXCEEDED": "Budget “{{scope}}” exhausted ({{percent}} %): {{action}}"
+  },
+  "PHONE": {
+    "TITLE": "Console",
+    "SHOW": "Show console",
+    "HIDE": "Hide console",
+    "TABS_LABEL": "Console screens",
+    "TAB_CHAT": "Chat",
+    "CLOSE_TAB": "Close “{{tab}}”",
+    "THREADS": "☰ Threads",
+    "BACK_TO_CHAT": "‹ Chat",
+    "NEW_THREAD": "New thread",
+    "NO_THREADS": "No saved threads yet",
+    "OPEN_SETTINGS": "Open settings: {{section}}",
+    "OPEN_NODE": "Node connection — in the console",
+    "OPEN_IN_PHONE": "To console ↗",
+    "ADD_SETTING_IN_PHONE": "Add a setting via the console →",
+    "NODE_CONNECTION": "Connection",
+    "NODE_CONFIG": "Node settings",
+    "NODE_NO_CONNECTION": "This node needs no separate connection.",
+    "NODE_NOT_IN_GRAPH": "Node not found in the current workflow version.",
+    "QR_WAITING": "The QR code will appear here when the connector asks to sign in",
+    "ASK_ABOUT_NODE": "Ask about this node in chat",
+    "SURFACE": {
+      "overview": "Overview",
+      "workflows": "Workflows",
+      "workflow": "Workflow",
+      "node": "Node",
+      "alerts": "Alerts",
+      "devices": "Devices",
+      "archive": "Archive",
+      "settings": "Settings",
+      "job": "Agent job"
+    },
+    "HINT": {
+      "WORKFLOWS_1": "Which workflows are enabled right now?",
+      "WORKFLOW_1": "Explain what this workflow does",
+      "WORKFLOW_2": "Why did the last run fail?",
+      "NODE_1": "How do I connect this node?",
+      "NODE_2": "What data does it pass on?",
+      "ALERTS_1": "What should I do about the latest alert?",
+      "DEVICES_1": "Which devices are online?",
+      "DEVICES_2": "How do I turn my phone into a console?",
+      "ARCHIVE_1": "What is in the archive?",
+      "SETTINGS_1": "Which models are connected right now?",
+      "SETTINGS_2": "Help me connect a provider",
+      "JOB_1": "What is the agent doing now?"
+    }
+  },
+  "OVERVIEW": {
+    "TITLE": "Overview",
+    "SUBTITLE": "The shared chat lives in the console — it knows where you are in the system.",
+    "STAT_WORKFLOWS": "Workflows",
+    "STAT_ALERTS": "Open alerts",
+    "STAT_DEVICES": "Devices",
+    "STAT_MODELS": "Connected models",
+    "WORKFLOWS": "Workflows",
+    "ALL_WORKFLOWS": "All workflows →",
+    "NO_WORKFLOWS": "No workflows yet — describe a task in the chat.",
+    "OPEN_CHAT": "Open chat →"
   }
 }

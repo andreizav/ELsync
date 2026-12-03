@@ -4,7 +4,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 import { map } from 'rxjs';
 import { type AppLang, I18nService } from '../../core/i18n.service';
-import { AddSettingPromptComponent } from './add-setting-prompt.component';
+import { PhoneConsoleService } from '../../core/phone-console.service';
 import { AdditionalTabComponent } from './tabs/additional-tab.component';
 import { CliAgentsTabComponent } from './tabs/cli-agents-tab.component';
 import { IntegrationsTabComponent } from './tabs/integrations-tab.component';
@@ -25,12 +25,11 @@ const TABS = [
 ] as const;
 type SettingsTab = (typeof TABS)[number];
 
-/** Настройки (§14.5): вкладка — в query `?tab=`, внизу каждой — «Добавить настройку». */
+/** Настройки (§14.5): вкладка — в query `?tab=`; «Добавить настройку» — в пульте (V3-11a). */
 @Component({
   selector: 'els-settings-page',
   imports: [
     TranslatePipe,
-    AddSettingPromptComponent,
     AdditionalTabComponent,
     CliAgentsTabComponent,
     IntegrationsTabComponent,
@@ -104,7 +103,15 @@ type SettingsTab = (typeof TABS)[number];
             </div>
           }
         }
-        <els-add-setting-prompt />
+        <!-- V3-11a: новые настройки заводятся из пульта — форма раздела + «Добавить настройку». -->
+        <button
+          type="button"
+          class="mt-6 text-xs text-[var(--el-accent)] hover:underline"
+          data-testid="settings-open-in-phone"
+          (click)="openInPhone()"
+        >
+          {{ 'PHONE.ADD_SETTING_IN_PHONE' | translate }}
+        </button>
       </div>
     </section>
   `,
@@ -120,6 +127,12 @@ export class SettingsPageComponent {
     const value = this.query();
     return (TABS as readonly string[]).includes(value ?? '') ? (value as SettingsTab) : 'providers';
   });
+
+  private readonly phone = inject(PhoneConsoleService);
+
+  openInPhone(): void {
+    this.phone.openScreen({ kind: 'settings', section: this.tab() });
+  }
 
   select(tab: SettingsTab): void {
     void this.router.navigate([], { queryParams: { tab }, queryParamsHandling: 'merge' });

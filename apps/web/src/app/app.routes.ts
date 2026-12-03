@@ -3,13 +3,11 @@ import { DEV_ROUTES } from './dev/dev-tools';
 
 export const routes: Routes = [
   {
-    // V3-09: главный экран — Chat-First пульт; холст сценария вторичен и ленив (§16.1).
+    // V3-11a: главный экран — «Обзор»; чат и пульт — в «телефоне» справа (общий контекст).
     path: '',
     pathMatch: 'full',
     loadComponent: () =>
-      import('./features/command-chat/command-chat-page.component').then(
-        (m) => m.CommandChatPageComponent,
-      ),
+      import('./features/overview/overview-page.component').then((m) => m.OverviewPageComponent),
   },
   {
     path: 'workflows',

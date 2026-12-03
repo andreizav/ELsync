@@ -28,7 +28,11 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { MOCK_HEALTH } from '../testing/mock-fixtures';
 import { MockBackend } from '../dev/mock-api/mock-backend';
 import { ChatPanelComponent } from '../features/chat/chat-panel.component';
-import { CommandChatPageComponent } from '../features/command-chat/command-chat-page.component';
+import { PhoneConsoleComponent } from '../features/phone/phone-console.component';
+import { PhoneDataScreenComponent } from '../features/phone/phone-data-screen.component';
+import { PhoneFrameComponent } from '../features/phone/phone-frame.component';
+import { PhoneNodeScreenComponent } from '../features/phone/phone-node-screen.component';
+import { PhoneSettingsScreenComponent } from '../features/phone/phone-settings-screen.component';
 import { WorkflowChatCardComponent } from '../features/command-chat/cards/workflow-chat-card.component';
 import { WorkflowGraphDrawerComponent } from '../features/command-chat/workflow-graph-drawer.component';
 import { AgentJobSession } from '../features/agent-job/agent-job.session';
@@ -126,7 +130,11 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     TokenBudgetsPanelComponent,
     RunStepLogComponent,
     ChatPanelComponent,
-    CommandChatPageComponent,
+    PhoneConsoleComponent,
+    PhoneDataScreenComponent,
+    PhoneFrameComponent,
+    PhoneNodeScreenComponent,
+    PhoneSettingsScreenComponent,
     WorkflowChatCardComponent,
     WorkflowGraphDrawerComponent,
     LabInteractiveCardsComponent,
@@ -293,11 +301,6 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       [openAlertsCount]="filled(s) ? 3 : 0"
                       [devicesCount]="filled(s) ? 2 : 0"
                       [tokenBudget]="filled(s) ? { tokens: 184200, costUsd: 1.37 } : null"
-                      [consoleContext]="
-                        filled(s) ? { scopeType: 'WORKFLOW', workflowId } : { scopeType: 'PROJECT' }
-                      "
-                      [workflowOptions]="filled(s) ? [{ id: workflowId, name: 'Ч/б фото' }] : []"
-                      [activeModel]="filled(s) ? 'Anthropic: claude-sonnet-5-5' : null"
                     />
                   }
                   @case ('workflow-tree') {
@@ -352,12 +355,41 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       <els-chat-panel [thread]="filled(s) ? chatThread : null" />
                     </div>
                   }
-                  @case ('command-chat-shell') {
-                    <div
-                      class="h-[34rem] border border-[var(--el-border)]"
-                      data-testid="lab-command-chat-shell"
-                    >
-                      <els-command-chat-page />
+                  @case ('phone-console') {
+                    <div class="h-[860px] w-[420px]" data-testid="lab-phone-console">
+                      <els-phone-console [closable]="false" />
+                    </div>
+                  }
+                  @case ('phone-screens') {
+                    <div class="flex flex-wrap gap-6" data-testid="lab-phone-screens">
+                      <div class="h-[760px] w-[380px]">
+                        <els-phone-frame coreStatus="active">
+                          <els-phone-node-screen
+                            class="min-h-0 flex-1 pt-3"
+                            [workflowId]="workflowId"
+                            nodeId="lab-whatsapp"
+                            nodeKey="whatsapp.baileys.trigger"
+                            title="WhatsApp"
+                          />
+                        </els-phone-frame>
+                      </div>
+                      <div class="h-[760px] w-[380px]">
+                        <els-phone-frame coreStatus="active">
+                          <els-phone-settings-screen
+                            class="min-h-0 flex-1 pt-3"
+                            section="providers"
+                          />
+                        </els-phone-frame>
+                      </div>
+                      <div class="h-[760px] w-[380px]">
+                        <els-phone-frame coreStatus="active">
+                          <els-phone-data-screen
+                            class="min-h-0 flex-1 pt-3"
+                            title="Шаг 2 · выход"
+                            [source]="{ type: 'items', items: filled(s) ? executionItems : [] }"
+                          />
+                        </els-phone-frame>
+                      </div>
                     </div>
                   }
                   @case ('workflow-graph-drawer') {
@@ -439,7 +471,6 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                             ? { tokens: 331650, costUsd: 1.27, budget: labHotBudget }
                             : { tokens: 0, costUsd: 0, budget: null }
                         "
-                        [consoleContext]="{ scopeType: 'PROJECT' }"
                       />
                       <div class="max-w-3xl">
                         <els-token-budgets-panel [staticBudgets]="filled(s) ? labBudgets : []" />

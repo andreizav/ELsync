@@ -25,12 +25,12 @@ import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { map } from 'rxjs';
 import { ApiService } from '../../core/api.service';
 import { RealtimeService } from '../../core/realtime.service';
+import { withNodeFocus } from '../../core/console-context';
+import { PhoneConsoleService } from '../../core/phone-console.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { NodeConfigFormComponent } from './node-config-form.component';
 import { WorkflowCanvasComponent, type CanvasEdgeCreate } from './workflow-canvas.component';
 import { WorkflowJobPanelComponent } from './workflow-job-panel.component';
-import { WebhookInspectorComponent } from './webhook-inspector.component';
-import { QuickJsInspectorComponent } from './quickjs-inspector.component';
 import { RunStepLogComponent } from './run-step-log.component';
 import { apiErrorMessage } from '../../core/api-error';
 
@@ -68,8 +68,6 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
     NodeConfigFormComponent,
     WorkflowCanvasComponent,
     WorkflowJobPanelComponent,
-    WebhookInspectorComponent,
-    QuickJsInspectorComponent,
     RunStepLogComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -164,7 +162,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
               [portCounts]="portCounts()"
               [nodes]="store.nodes()"
               [selectedNodeId]="selectedNodeId()"
-              (nodeSelected)="selectedNodeId.set($event)"
+              (nodeSelected)="onNodeSelected($event)"
               (nodesMoved)="onNodesMoved($event)"
               (edgeCreated)="onEdgeCreated($event)"
             />
@@ -185,7 +183,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                   type="button"
                   class="rounded px-2 py-1 text-xs text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
                   [attr.aria-label]="'CANVAS.INSPECTOR_CLOSE' | translate"
-                  (click)="selectedNodeId.set(null)"
+                  (click)="onNodeSelected(null)"
                 >
                   ✕
                 </button>
@@ -226,27 +224,15 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                     </dd>
                   </div>
                 }
-                @if (node.nodeType === 'webhook.http.trigger') {
-                  <div>
-                    <els-webhook-inspector [workflowId]="current.workflow.id" [nodeId]="node.id" />
-                  </div>
-                }
-                @if (node.nodeType === 'code.quickjs.action') {
-                  <div>
-                    <els-quickjs-inspector [initialCode]="$any(node.config)?.code ?? null" />
-                  </div>
-                }
-                @if (
-                  node.nodeType === 'whatsapp.baileys.trigger' ||
-                  node.nodeType === 'telegram.teleproto.trigger'
-                ) {
-                  <p
-                    class="rounded border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1.5 text-[11px] text-[var(--el-text-muted)]"
-                    data-testid="event-trigger-stub-notice"
-                  >
-                    {{ 'WEBHOOK.EVENT_STUB_NOTICE' | translate }}
-                  </p>
-                }
+                <!-- V3-11a: подключение узла (QR, вебхук, проверка QuickJS) — экран в пульте. -->
+                <button
+                  type="button"
+                  class="els-btn w-full"
+                  data-testid="inspector-open-in-phone"
+                  (click)="openNodeInPhone(node)"
+                >
+                  {{ 'PHONE.OPEN_NODE' | translate }}
+                </button>
                 <div>
                   <dt class="text-[var(--el-text-muted)]">
                     {{ 'CANVAS.INSPECTOR_CONFIG' | translate }}
@@ -429,6 +415,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
 })
 export class WorkflowWorkspaceComponent {
   readonly store = inject(ShellStoreService);
+  private readonly phone = inject(PhoneConsoleService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly api = inject(ApiService);
@@ -490,6 +477,31 @@ export class WorkflowWorkspaceComponent {
       .find((e) => e.manifest.key === node.nodeType && e.manifest.version === node.nodeVersion);
     return item?.manifest.configSchema ?? null;
   });
+
+  /**
+   * V3-11a: выбор узла сужает контекст пульта до NODE и открывает в «телефоне» экран узла
+   * (подключение: QR мессенджера, URL вебхука, проверка кода); снятие выбора — обратно WORKFLOW.
+   */
+  onNodeSelected(nodeId: string | null): void {
+    this.selectedNodeId.set(nodeId);
+    const workflowId = this.detail()?.workflow.id;
+    if (!workflowId) return;
+    void this.store.setConsoleContext(withNodeFocus(workflowId, nodeId));
+    const node = this.selectedNode();
+    if (node) this.openNodeInPhone(node);
+  }
+
+  openNodeInPhone(node: GraphNodeV3): void {
+    const workflowId = this.detail()?.workflow.id;
+    if (!workflowId) return;
+    this.phone.openScreen({
+      kind: 'node',
+      workflowId,
+      nodeId: node.id,
+      nodeKey: node.nodeType,
+      title: node.label,
+    });
+  }
 
   private activeRunId: string | null = null;
   private releaseRunRoom: (() => void) | null = null;

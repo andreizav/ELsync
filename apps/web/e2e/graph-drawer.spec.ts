@@ -128,21 +128,24 @@ test('карточка сценария → split-view графа → вкл/в�
   const log = await mockBackend(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await expect(page.getByTestId('command-chat-page')).toBeVisible();
+  await expect(page.getByTestId('overview-page')).toBeVisible();
   await expect(page.locator('[data-node-id]')).toHaveCount(0);
 
-  await page.locator('textarea').last().fill('Покажи сценарий Ч/б фото');
-  await page.getByRole('button', { name: 'Отправить' }).last().click();
-  const card = page.getByTestId('workflow-card');
+  // V3-11a: карточки сценариев — на обзоре; граф открывается split-view рядом с ним.
+  const card = page.getByTestId('overview-page').getByTestId('workflow-card');
   await expect(card.getByTestId('workflow-card-name')).toHaveText(WORKFLOW_DETAIL.workflow.name);
 
   await card.getByTestId('workflow-card-show-graph').click();
   const drawer = page.getByTestId('workflow-graph-drawer');
   await expect(drawer).toBeVisible();
   await expect(drawer.locator('[data-node-id]')).toHaveCount(3);
-  // Split 50/50: лента слева остаётся видимой, граф справа.
+  // Split 50/50: обзор слева остаётся видимым, граф справа (пульт — своей колонкой).
   const pane = await page.getByTestId('console-graph-pane').boundingBox();
-  const feed = await page.getByTestId('chat-feed').boundingBox();
+  const feed = await page
+    .getByTestId('overview-page')
+    .locator(':scope > div')
+    .first()
+    .boundingBox();
   expect(pane && feed && feed.x < pane.x).toBe(true);
   expect(Math.abs((pane?.width ?? 0) - (feed?.width ?? 0))).toBeLessThan(80);
 
@@ -157,7 +160,7 @@ test('карточка сценария → split-view графа → вкл/в�
 
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByTestId('command-chat-page')).toBeVisible();
+  await expect(page.getByTestId('overview-page')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -167,8 +170,6 @@ test('мобильный 390×844: граф — полноэкранный ли�
   await mockBackend(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  await page.locator('textarea').last().fill('Покажи сценарий Ч/б фото');
-  await page.getByRole('button', { name: 'Отправить' }).last().click();
   await page.getByTestId('workflow-card-show-graph').click();
   const pane = page.getByTestId('console-graph-pane');
   await expect(pane).toBeVisible();
@@ -181,4 +182,25 @@ test('мобильный 390×844: граф — полноэкранный ли�
   ).toBe(0);
   await page.getByTestId('graph-drawer-close').click();
   await expect(pane).toHaveCount(0);
+});
+
+test('чат в пульте: карточка сценария → холст; выбор узла → экран узла и контекст NODE', async ({
+  page,
+}) => {
+  await mockBackend(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const phone = page.getByTestId('phone-panel');
+  await phone.locator('textarea').fill('Покажи сценарий Ч/б фото');
+  await phone.getByRole('button', { name: 'Отправить' }).click();
+  await phone.getByTestId('workflow-card-show-graph').click();
+  await expect(page).toHaveURL(new RegExp(`/workflows/${WORKFLOW_ID}$`));
+  await expect(phone.getByTestId('phone-context')).toHaveAttribute('data-surface', 'workflow');
+
+  await page.locator('els-workflow-canvas [data-node-id]').first().click();
+  await expect(phone.getByTestId('phone-context')).toHaveAttribute('data-surface', 'node');
+  await expect(phone.getByTestId('phone-node-screen')).toBeVisible();
+  await expect(phone.getByTestId('phone-tab')).toHaveCount(2);
+  await phone.getByTestId('phone-node-ask').click();
+  await expect(phone.getByTestId('chat-feed')).toBeVisible();
 });

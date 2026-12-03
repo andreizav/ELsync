@@ -18,13 +18,18 @@ import {
   type ChatMode,
   type ChatTarget,
   type ChatThread,
-  type CliAgentType,
+  type ConsoleContext,
+  type ConsoleScreen,
   type DraftPrompt,
-  type ProviderModelInfo,
   type RealtimeRoom,
 } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
+import {
+  ConnectedModelsService,
+  serializeChatTarget,
+  type ChatTargetOption,
+} from '../../core/connected-models.service';
 import { RealtimeService } from '../../core/realtime.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { DialogsService } from '../../dialogs/dialogs.service';
@@ -33,17 +38,12 @@ import { AgentJobSession } from '../agent-job/agent-job.session';
 import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.component';
 import { apiErrorMessage } from '../../core/api-error';
 import { LocalProvidersBannerComponent } from '../settings/local-providers-banner.component';
-import { providerBadge } from '../settings/tabs/provider-models';
 import { WorkflowChatCardComponent } from '../command-chat/cards/workflow-chat-card.component';
 import { AlertChatCardComponent } from '../command-chat/cards/alert-chat-card.component';
 import { RunChatCardComponent } from '../command-chat/cards/run-chat-card.component';
 import { InputRequestChatCardComponent } from '../command-chat/cards/input-request-chat-card.component';
 
-export interface ChatTargetOption {
-  key: string;
-  label: string;
-  target: ChatTarget;
-}
+export type { ChatTargetOption } from '../../core/connected-models.service';
 
 /** Подсказки быстрых команд пустого пульта (ключи i18n). */
 const CONSOLE_HINTS: readonly string[] = [
@@ -54,17 +54,6 @@ const CONSOLE_HINTS: readonly string[] = [
 ];
 
 let composerSeq = 0;
-
-function serializeTarget(target: ChatTarget): string {
-  if (target.type === 'provider') {
-    return `provider:${target.providerId}:${target.modelId}`;
-  }
-  return `cli:${target.agent}:${target.modelId ?? ''}`;
-}
-
-function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
-  return type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli';
-}
 
 /** Панель Чата проекта: выбор модели/CLI-агента, Общение/Создание файлов, лента и draftPrompt (§14.8). */
 @Component({
@@ -86,11 +75,13 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="flex h-full flex-col bg-[var(--el-bg-surface)] text-[var(--el-text)]">
-      <els-local-providers-banner class="px-3 pt-2" (connected)="loadTargets()" />
+      @if (!isPhone() || targetOptions().length === 0) {
+        <els-local-providers-banner class="px-3 pt-2" (connected)="loadTargets()" />
+      }
       <div
         class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--el-border)] px-3 py-2.5"
       >
-        <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+        <div class="flex items-center gap-2 min-w-0 flex-1" [class.flex-wrap]="!isPhone()">
           <label for="chat-target-select" class="visually-hidden">
             {{ 'CHAT.TARGET_LABEL' | translate }}
           </label>
@@ -99,7 +90,10 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
             [value]="selectedTargetKey()"
             (change)="onTargetSelectChange($event)"
             data-testid="chat-target-select"
-            class="max-w-56 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--el-text)]"
+            [class.max-w-56]="!isPhone()"
+            [class.min-w-0]="isPhone()"
+            [class.flex-1]="isPhone()"
+            class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--el-text)]"
           >
             @for (opt of targetOptions(); track opt.key) {
               <option [value]="opt.key">{{ opt.label }}</option>
@@ -153,7 +147,7 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
         }
       </div>
 
-      @if (isProviderTarget()) {
+      @if (isProviderTarget() && !isPhone()) {
         <p
           class="border-b border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-3 py-1 text-[11px] text-[var(--el-text-muted)]"
         >
@@ -171,6 +165,9 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
           @for (msg of messages(); track msg.id) {
             <li
               class="rounded-[var(--el-radius)] border p-3 text-xs"
+              [class.rounded-2xl]="isPhone()"
+              [class.ml-10]="isPhone() && msg.role === 'user'"
+              [class.mr-6]="isPhone() && msg.role !== 'user'"
               [class.border-[var(--el-accent)]]="msg.role === 'user'"
               [class.bg-[rgba(47,129,247,0.1)]]="msg.role === 'user'"
               [class.border-[var(--el-border)]]="msg.role !== 'user'"
@@ -180,7 +177,9 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
                 class="mb-1 flex items-center justify-between text-[11px] text-[var(--el-text-muted)]"
               >
                 <span class="flex items-center gap-1.5">
-                  <span class="font-semibold uppercase">{{ msg.role }}</span>
+                  @if (!isPhone()) {
+                    <span class="font-semibold uppercase">{{ msg.role }}</span>
+                  }
                   @if (msg.modelUsed) {
                     <span
                       class="rounded-full border border-[var(--el-border)] px-1.5 font-mono text-[10px] normal-case"
@@ -218,6 +217,17 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
                     }
                     @case ('input_request') {
                       <els-input-request-chat-card [requestId]="card.requestId" />
+                    }
+                    @case ('screen') {
+                      <button
+                        type="button"
+                        class="flex w-full items-center justify-between gap-2 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-2 text-left text-xs hover:border-[var(--el-accent)]"
+                        data-testid="chat-card-screen"
+                        (click)="openScreen.emit(card.screen)"
+                      >
+                        <span>{{ screenCardLabel(card.screen) }}</span>
+                        <span aria-hidden="true" class="text-[var(--el-text-muted)]">›</span>
+                      </button>
                     }
                   }
                 </div>
@@ -326,7 +336,7 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
                     {{ 'CONSOLE.WELCOME_TEXT' | translate }}
                   </p>
                   <div class="flex flex-wrap justify-center gap-2">
-                    @for (hint of hints; track hint) {
+                    @for (hint of hints(); track hint) {
                       <button
                         type="button"
                         class="rounded-full border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-3 py-1 text-xs text-[var(--el-text)] hover:border-[var(--el-accent)]"
@@ -394,7 +404,7 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
             [placeholder]="'CHAT.COMPOSER_PLACEHOLDER' | translate"
             class="min-h-10 flex-1 resize-y rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-3 py-2 text-xs text-[var(--el-text)]"
           ></textarea>
-          @if (isConsole()) {
+          @if (isConsole() && !isPhone()) {
             <button
               type="button"
               disabled
@@ -413,7 +423,9 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
           <button
             type="submit"
             data-testid="chat-send"
-            [disabled]="sending() || !draftText().trim() || !selectedTarget()"
+            [disabled]="
+              sending() || !draftText().trim() || !selectedTarget() || targetUnavailable()
+            "
             class="min-h-9 rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
           >
             {{ 'CHAT.SEND' | translate }}
@@ -433,8 +445,15 @@ export class ChatPanelComponent {
 
   readonly thread = input<ChatThread | null>(null);
   readonly closable = input(false);
-  /** `console` — главный экран-пульт (V3-09): лента по центру, приветствие, вложения. */
-  readonly variant = input<'drawer' | 'console'>('drawer');
+  /**
+   * `console` — пульт на всю ширину (V3-09); `phone` — чат внутри пульта-«телефона» (V3-11a):
+   * пузыри мессенджера, приветствие с подсказками раздела, вложения.
+   */
+  readonly variant = input<'drawer' | 'console' | 'phone'>('drawer');
+  /** V3-11a: где пользователь в системе — уходит в тело сообщения (`context`). */
+  readonly consoleContext = input<ConsoleContext | null>(null);
+  /** Подсказки пустого диалога (ключи i18n); по умолчанию — общие подсказки пульта. */
+  readonly hintKeys = input<readonly string[] | null>(null);
   /**
    * Сценарий контекста для нового треда (`routineId` строгого V2-тела до V3-18).
    * `undefined` — как в выдвижном чате: активный сценарий холста; `null` — без сценария.
@@ -445,8 +464,19 @@ export class ChatPanelComponent {
   readonly threadCreated = output<ChatThread>();
   /** Карточка сценария просит выдвижной граф (V3-10). */
   readonly openWorkflowGraph = output<string>();
+  /** Карточка `screen` (V3-11a): ассистент предлагает экран пульта. */
+  readonly openScreen = output<ConsoleScreen>();
 
-  readonly targetOptions = signal<ChatTargetOption[]>([]);
+  private readonly models = inject(ConnectedModelsService);
+  /** Цель треда, которой нет среди подключённых моделей (V3-11a). */
+  private readonly unavailableTarget = signal<ChatTargetOption | null>(null);
+  readonly targetOptions = computed<ChatTargetOption[]>(() => {
+    const missing = this.unavailableTarget();
+    return missing ? [...this.models.options(), missing] : this.models.options();
+  });
+  readonly targetUnavailable = computed(
+    () => this.unavailableTarget()?.key === this.selectedTargetKey(),
+  );
   readonly selectedTarget = signal<ChatTarget | null>(null);
   readonly mode = signal<ChatMode>('CHAT_ONLY');
   readonly messages = signal<ChatMessage[]>([]);
@@ -460,16 +490,17 @@ export class ChatPanelComponent {
 
   readonly selectedTargetKey = computed(() => {
     const t = this.selectedTarget();
-    return t ? serializeTarget(t) : '';
+    return t ? serializeChatTarget(t) : '';
   });
 
   readonly isProviderTarget = computed(() => this.selectedTarget()?.type === 'provider');
-  readonly isConsole = computed(() => this.variant() === 'console');
+  readonly isConsole = computed(() => this.variant() !== 'drawer');
+  readonly isPhone = computed(() => this.variant() === 'phone');
   readonly selectedTargetLabel = computed(
     () => this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.label ?? null,
   );
   readonly composerId = `chat-composer-input-${++composerSeq}`;
-  readonly hints = CONSOLE_HINTS;
+  readonly hints = computed(() => this.hintKeys() ?? CONSOLE_HINTS);
 
   readonly jobSession = inject(AgentJobSession);
   /** Кнопки публикации — только у последнего диффа треда. */
@@ -478,7 +509,11 @@ export class ChatPanelComponent {
   );
 
   constructor() {
-    void this.loadTargets();
+    void this.models.ensureLoaded().then(() => {
+      this.pickDefaultTarget();
+      const current = this.selectedTarget();
+      if (current) this.ensureOptionExists(current);
+    });
 
     // Индикатор активной модели в строке статуса (§16.2).
     effect(() => {
@@ -514,71 +549,16 @@ export class ChatPanelComponent {
       });
   }
 
+  /** Перечитать реально подключённые модели (после подключения провайдера из баннера). */
   async loadTargets(): Promise<void> {
-    const options: ChatTargetOption[] = [];
-    try {
-      const [providers, cliAgents] = await Promise.all([
-        this.api.listProviders().catch(() => []),
-        this.api.listCliAgents().catch(() => []),
-      ]);
+    await this.models.refresh();
+    this.pickDefaultTarget();
+  }
 
-      const modelsByProvider = new Map<string, ProviderModelInfo[]>();
-      for (const provider of providers.filter((p) => p.enabled)) {
-        const models = await this.api.listProviderModels(provider.id).catch(() => []);
-        modelsByProvider.set(provider.id, models);
-        const badge = providerBadge(provider.type);
-        for (const model of models) {
-          const target: ChatTarget = {
-            type: 'provider',
-            providerId: provider.id,
-            modelId: model.id,
-          };
-          options.push({
-            key: serializeTarget(target),
-            label: `${badge}${provider.name}: ${model.displayName ?? model.id}`,
-            target,
-          });
-        }
-      }
-
-      for (const cli of cliAgents) {
-        const agent = cliAgentToKind(cli.type);
-        const target: ChatTarget = { type: 'cli', agent };
-        options.push({
-          key: serializeTarget(target),
-          label: this.translate.instant('CHAT.TARGET_CLI_DEFAULT', { agent }),
-          target,
-        });
-
-        // Claude CLI поверх LM Studio / Ollama: «руки» (worktree, FILE_WRITE) на локальной модели.
-        const localProvider =
-          cli.authMode === 'local_provider'
-            ? providers.find((p) => p.id === cli.localProviderId && p.enabled)
-            : undefined;
-        if (localProvider) {
-          const badge = providerBadge(localProvider.type);
-          for (const model of modelsByProvider.get(localProvider.id) ?? []) {
-            const localTarget: ChatTarget = { type: 'cli', agent, modelId: model.id };
-            options.push({
-              key: serializeTarget(localTarget),
-              label: this.translate.instant('CHAT.TARGET_CLI_LOCAL', {
-                agent,
-                model: `${badge}${model.displayName ?? model.id}`,
-              }),
-              target: localTarget,
-            });
-          }
-        }
-      }
-    } finally {
-      this.targetOptions.set(options);
-      const current = this.selectedTarget();
-      if (current) {
-        this.ensureOptionExists(current);
-      } else if (options[0]) {
-        this.selectedTarget.set(options[0].target);
-      }
-    }
+  private pickDefaultTarget(): void {
+    if (this.selectedTarget()) return;
+    const first = this.models.options()[0];
+    if (first) this.selectedTarget.set(first.target);
   }
 
   async setMode(next: ChatMode): Promise<void> {
@@ -659,7 +639,7 @@ export class ChatPanelComponent {
   async submitMessage(): Promise<void> {
     const text = this.draftText().trim();
     const target = this.selectedTarget();
-    if (!text || !target || this.sending()) return;
+    if (!text || !target || this.sending() || this.targetUnavailable()) return;
 
     this.sending.set(true);
     this.errorText.set(null);
@@ -679,9 +659,11 @@ export class ChatPanelComponent {
         this.threadCreated.emit(currentThread);
       }
 
+      const context = this.consoleContext();
       const response = await this.api.postChatMessage(currentThread.id, {
         text,
         inputMode: this.inputMode,
+        ...(context && { context }),
       });
       this.pendingUserText.set(null);
       this.appendMessageUnique(response.message);
@@ -700,6 +682,17 @@ export class ChatPanelComponent {
     } finally {
       this.sending.set(false);
     }
+  }
+
+  screenCardLabel(screen: ConsoleScreen): string {
+    if (screen.kind === 'settings') {
+      return this.translate.instant('PHONE.OPEN_SETTINGS', {
+        section: this.translate.instant('SETTINGS.TAB.' + screen.section),
+      });
+    }
+    if (screen.kind === 'node') return this.translate.instant('PHONE.OPEN_NODE');
+    if (screen.kind === 'data') return screen.title;
+    return this.translate.instant('PHONE.TAB_CHAT');
   }
 
   useHint(key: string): void {
@@ -746,13 +739,24 @@ export class ChatPanelComponent {
     );
   }
 
+  /**
+   * Цель треда больше не подключена (провайдер выключен/модель выгружена): показываем её с
+   * пометкой «недоступна», а не как рабочую модель — отправка запрещена до выбора другой.
+   */
   private ensureOptionExists(target: ChatTarget): void {
-    const key = serializeTarget(target);
-    if (this.targetOptions().some((opt) => opt.key === key)) return;
-    const label =
+    const key = serializeChatTarget(target);
+    if (this.models.options().some((opt) => opt.key === key)) {
+      this.unavailableTarget.set(null);
+      return;
+    }
+    const name =
       target.type === 'provider'
         ? target.modelId
         : this.translate.instant('CHAT.TARGET_CLI_DEFAULT', { agent: target.agent });
-    this.targetOptions.update((prev) => [...prev, { key, label, target }]);
+    this.unavailableTarget.set({
+      key,
+      label: this.translate.instant('CHAT.TARGET_UNAVAILABLE', { name }),
+      target,
+    });
   }
 }

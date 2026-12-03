@@ -148,6 +148,14 @@
   - *Что увидеть:* открытый алерт появляется карточкой в пульте и решается из чата.
   - *Приёмка:* компонентные тесты карточек, e2e алерта.
 
+- [x] **V3-11a — Пульт-«телефон»: чат + пульт одним целым, контекст из навигации** (`feat/v3-p4-phone-console`) — вставлен по запросу владельца перед V3-18
+  - `@elsync/shared`: `ConsoleContext`, `ConsoleScreen`, `ConsoleRemoteCommand` (+ zod-free подпуть `@elsync/shared/console-core`), `PostChatMessageRequest.context`, `ChatCard { type: 'screen' }`.
+  - Сервер: контекст навигации в промпте Read-Only чата, фокус-сценарий из контекста, `openScreen` (только разделы настроек) → карточка `screen`.
+  - Web: `/` → «Обзор»; справа — `PhoneConsoleComponent` (рамка iPhone, вкладки чат/узел/настройки/данные), `ConnectedModelsService` (только реально подключённые чат-модели), контекст из маршрута и фокуса узла, тред по контексту; селектор контекста и чип модели убраны из верхней панели; подключение узла (QR/вебхук/QuickJS) — экраном в пульте; «Добавить настройку» и снапшоты шагов — в пульт.
+  - *Что увидеть:* `http://127.0.0.1:4200/` — обзор + «телефон» справа; переход в настройки/сценарий меняет строку контекста; клик по узлу WhatsApp на холсте → вкладка с QR-зоной; в выборе модели — только подключённые модели (`reports/ui/V3-11a/`).
+  - *Приёмка:* юнит (shared `console.spec`, server `chat-reply`/`console-context`, web `console-context`/`connected-models`/`phone-console`), e2e `phone-console-smoke` + `graph-drawer` (контекст NODE, экран узла).
+  - *Отложено:* транспорт `console.command` к устройству-пульту (`device:<id>`) и авторизация устройства — отдельный тикет Фазы устройств; реальный QR WhatsApp — с коннектором `whatsapp.baileys.trigger` (Фаза 3).
+
 ### Фаза 2 — Ядро в стиле n8n
 - [x] **V3-12 — Queue Mode: роли процессов и очереди** (`feat/v3-p2-queue-mode`)
   - `ELSYNC_PROCESS_ROLE = all | main | worker` (default `all`); main — HTTP/WS/вебхуки/слушатели триггеров/постановка; worker — потребители `workflow_runs`, `chat_realtime`, `ingestion_pipeline`, `rag_compaction`; `agent_worktree` — в main (репозиторий, `lock:git`, превью). Очередь `runs` → `workflow_runs` (дренаж: `RunRecoveryService` переставляет `QUEUED/RUNNING` из БД, старая очередь очищается после пустого дренажа). Graceful shutdown воркера.

@@ -1,7 +1,7 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type {
-  ChatScopeTypeV3,
+  ConsoleContext,
   FolderTreeNode,
   HealthResponse,
   NodeCatalogItem,
@@ -14,21 +14,15 @@ import type {
   WorkflowImportRequest,
   WorkflowImportResponse,
 } from '@elsync/shared';
+import { PROJECT_CONSOLE_CONTEXT } from '@elsync/shared/console-core';
 import { TranslateService } from '@ngx-translate/core';
 import { ApiService } from './api.service';
 import { RealtimeService } from './realtime.service';
 
 export type CoreUiStatus = 'active' | 'degraded' | 'restarting' | 'offline';
 
-/**
- * Контекст пульта (§16.2): область Read-Only разговора. Живёт только в UI — тело
- * `POST /chat/threads` до V3-18 строгое V2 (`routineId`), `scopeType` туда не отправляется.
- */
-export interface ConsoleContext {
-  scopeType: ChatScopeTypeV3;
-  workflowId?: string;
-  nodeId?: string;
-}
+/** Контекст пульта — общий контракт `@elsync/shared` (V3-11a): навигация → чат. */
+export type { ConsoleContext } from '@elsync/shared';
 
 /** Сценарий для выбора контекста пульта (плоский список из дерева папок). */
 export interface WorkflowOption {
@@ -98,8 +92,8 @@ export class ShellStoreService {
   readonly activeWorkflowId = signal<string | null>(null);
   readonly activeWorkflowDetail = signal<WorkflowDetail | null>(null);
   readonly chatDrawerOpen = signal(false);
-  /** V3-09: контекст пульта PROJECT | WORKFLOW | NODE. */
-  readonly consoleContext = signal<ConsoleContext>({ scopeType: 'PROJECT' });
+  /** V3-11a: контекст пульта — выводится из навигации (`consoleContextFromUrl`) и фокуса узла. */
+  readonly consoleContext = signal<ConsoleContext>(PROJECT_CONSOLE_CONTEXT);
   readonly contextNodes = signal<ContextNodeOption[]>([]);
   /** V3-09: подпись активной модели/агента пульта (индикатор строки статуса). */
   readonly activeModelLabel = signal<string | null>(null);
@@ -242,18 +236,10 @@ export class ShellStoreService {
   }
 
   /**
-   * Смена контекста пульта. Для WORKFLOW/NODE подгружаются узлы сценария (выбор узла);
-   * активный сценарий холста (`activeWorkflowId`) не трогаем.
+   * Смена контекста пульта (навигация, фокус узла, команда `set_context`). Для WORKFLOW/NODE
+   * подгружаются подписи узлов сценария; активный сценарий холста не трогаем.
    */
-  async setConsoleContext(next: ConsoleContext): Promise<void> {
-    const ctx: ConsoleContext =
-      next.scopeType === 'PROJECT'
-        ? { scopeType: 'PROJECT' }
-        : {
-            scopeType: next.scopeType,
-            ...(next.workflowId && { workflowId: next.workflowId }),
-            ...(next.scopeType === 'NODE' && next.nodeId && { nodeId: next.nodeId }),
-          };
+  async setConsoleContext(ctx: ConsoleContext): Promise<void> {
     const prevWorkflow = this.consoleContext().workflowId;
     this.consoleContext.set(ctx);
     if (!ctx.workflowId) {

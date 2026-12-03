@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest';
+import { PostChatMessageRequestSchema } from './chat.js';
+import {
+  PROJECT_CONSOLE_CONTEXT,
+  consoleContextKey,
+  consoleScreenId,
+  isChatCapableModelId,
+} from './console-core.js';
+import {
+  ConsoleContextSchema,
+  ConsoleRemoteCommandSchema,
+  ConsoleScreenSchema,
+} from './console.js';
+
+const WF = '01937a5e-0001-7000-8000-000000000001';
+const RUN = '01937a5e-0002-7000-8000-000000000002';
+const SNAP = '01937a5e-0003-7000-8000-000000000003';
+
+describe('ConsoleContext (V3-11a)', () => {
+  it('PROJECT без сценария валиден, WORKFLOW/NODE требуют ссылок', () => {
+    expect(ConsoleContextSchema.parse(PROJECT_CONSOLE_CONTEXT)).toEqual(PROJECT_CONSOLE_CONTEXT);
+    expect(
+      ConsoleContextSchema.safeParse({ surface: 'workflow', scopeType: 'WORKFLOW' }).success,
+    ).toBe(false);
+    expect(
+      ConsoleContextSchema.safeParse({ surface: 'node', scopeType: 'NODE', workflowId: WF })
+        .success,
+    ).toBe(false);
+    expect(
+      ConsoleContextSchema.safeParse({
+        surface: 'node',
+        scopeType: 'NODE',
+        workflowId: WF,
+        nodeId: 'n1',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('ключ треда: подраздел не дробит разговор, сценарий/узел — дробят', () => {
+    const settingsA = { surface: 'settings', scopeType: 'PROJECT', section: 'providers' } as const;
+    const settingsB = { ...settingsA, section: 'models' } as const;
+    expect(consoleContextKey(settingsA)).toBe(consoleContextKey(settingsB));
+    expect(consoleContextKey(PROJECT_CONSOLE_CONTEXT)).not.toBe(consoleContextKey(settingsA));
+    expect(consoleContextKey({ surface: 'workflow', scopeType: 'WORKFLOW', workflowId: WF })).toBe(
+      `workflow:${WF}`,
+    );
+    expect(
+      consoleContextKey({ surface: 'node', scopeType: 'NODE', workflowId: WF, nodeId: 'n1' }),
+    ).toBe(`node:${WF}:n1`);
+  });
+
+  it('контекст уходит в тело сообщения чата опционально и строго', () => {
+    expect(
+      PostChatMessageRequestSchema.parse({ text: 'x', context: PROJECT_CONSOLE_CONTEXT }).context,
+    ).toEqual(PROJECT_CONSOLE_CONTEXT);
+    expect(
+      PostChatMessageRequestSchema.safeParse({
+        text: 'x',
+        context: { ...PROJECT_CONSOLE_CONTEXT, extra: 1 },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('ConsoleScreen (V3-11a)', () => {
+  it('стабильные id вкладок', () => {
+    expect(consoleScreenId({ kind: 'chat' })).toBe('chat');
+    expect(consoleScreenId({ kind: 'settings', section: 'providers' })).toBe('settings:providers');
+    expect(
+      consoleScreenId({
+        kind: 'node',
+        workflowId: WF,
+        nodeId: 'wa',
+        nodeKey: 'whatsapp.baileys.trigger',
+      }),
+    ).toBe(`node:${WF}:wa`);
+    expect(
+      consoleScreenId({
+        kind: 'data',
+        title: 'Шаг 2',
+        source: { type: 'run_snapshot', workflowRunId: RUN, snapshotId: SNAP },
+      }),
+    ).toBe(`data:${RUN}:${SNAP}`);
+  });
+
+  it('неизвестный раздел настроек и лишние поля отклоняются', () => {
+    expect(ConsoleScreenSchema.safeParse({ kind: 'settings', section: 'secrets' }).success).toBe(
+      false,
+    );
+    expect(ConsoleScreenSchema.safeParse({ kind: 'chat', extra: true }).success).toBe(false);
+  });
+
+  it('команда удалённому пульту — открыть экран или сменить контекст', () => {
+    expect(
+      ConsoleRemoteCommandSchema.safeParse({ type: 'open_screen', screen: { kind: 'chat' } })
+        .success,
+    ).toBe(true);
+    expect(
+      ConsoleRemoteCommandSchema.safeParse({
+        type: 'set_context',
+        context: PROJECT_CONSOLE_CONTEXT,
+      }).success,
+    ).toBe(true);
+    expect(ConsoleRemoteCommandSchema.safeParse({ type: 'navigate', url: '/' }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('isChatCapableModelId', () => {
+  it('отсекает эмбеддинги/STT/rerank, пропускает чат-модели', () => {
+    for (const id of [
+      'text-embedding-nomic-embed-text-v1.5',
+      'nomic-embed-text:latest',
+      'multilingual-e5-base',
+      'bge-m3',
+      'whisper-large-v3',
+      'jina-reranker-v2',
+    ]) {
+      expect(isChatCapableModelId(id), id).toBe(false);
+    }
+    for (const id of [
+      'qwen2.5-coder-32b-instruct-mlx',
+      'hermes-4-70b-mlx',
+      'claude-sonnet-5-5',
+      'llama3.1:8b',
+      'gemini-3-flash',
+    ]) {
+      expect(isChatCapableModelId(id), id).toBe(true);
+    }
+  });
+});

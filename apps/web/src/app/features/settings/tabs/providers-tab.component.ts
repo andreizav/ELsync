@@ -149,8 +149,14 @@ export class ProvidersTabComponent {
     void this.reload();
   }
 
+  /** Ошибка загрузки показывается в строке сообщения вкладки (не теряется в консоли). */
   async reload(): Promise<void> {
-    this.providers.set(await this.api.listProviders());
+    try {
+      this.providers.set(await this.api.listProviders());
+    } catch (error) {
+      this.failed.set(true);
+      this.message.set(apiErrorMessage(error));
+    }
   }
 
   async create(): Promise<void> {

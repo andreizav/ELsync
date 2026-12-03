@@ -15,6 +15,8 @@ export * from './api.js';
 export * from './auth.js';
 export * from './chat.js';
 export * from './common.js';
+export * from './console.js';
+export * from './console-core.js';
 export * from './device.js';
 export * from './element.js';
 export * from './execution-data.js';
