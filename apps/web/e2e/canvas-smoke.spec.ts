@@ -148,12 +148,12 @@ test('переключение языка RU → EN меняет интерфе�
   await mockApi(page);
   await mockRealtime(page);
   await page.goto(`/routines/${ROUTINE_ID}`);
-  await expect(page.getByRole('button', { name: /Источники/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Триггеры/ })).toBeVisible();
 
   await page.locator('[data-testid="language-switcher"]').click();
   await page.getByRole('menuitem').nth(1).click();
 
-  await expect(page.getByRole('button', { name: /Sources/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Triggers/ })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(
     page.locator(`[data-node-id="${NODE_SOURCE}"] [data-testid="node-status-badge"]`),
