@@ -39,16 +39,5 @@
    `pnpm format && pnpm build && pnpm typecheck && pnpm test && pnpm lint && pnpm format:check` (и `pnpm test:int` / `pnpm test:e2e` / `pnpm test:e2e:full` при изменении БД/API/UI), затем save-point коммит (`feat(scope): V3-NN — ...`) и отметка `[x]` в `docs/v3-refactor-plan.md`.
 5. Красный тест не «чинить» удалением или пропуском проверки без явного согласования. Миграции с пометкой 🔒 — накат только после подтверждения.
 
-## Ключевые архитектурные правила V3 (кратко)
-- **Словарь:** `Workflow` (Сценарий), `Node` (`TRIGGER | ACTION | DESTINATION`), `Action` = `Tool` вне графа, `Destination/Delivery` + `DeliveryReceipt`, данные — `INodeExecutionData[]`. Старые `Routine/Element/Source/Manipulator/Receiver/PipelineDataPayload` в новом коде запрещены (до V3-08 код ещё V2 — см. §0 `elsync-core.md`).
-- **Мультитенантность:** `tenant_id = "owner"` + `namespace` везде; запросы без `tenantId` запрещены типами и рантаймом.
-- **Queue Mode:** `ELSYNC_PROCESS_ROLE = all | main | worker`; main ставит задачи, worker исполняет (`workflow_runs`, `chat_realtime`, `ingestion_pipeline`, `rag_compaction`).
-- **Action (Schema-First, «Одно ядро — тонкие адаптеры»):** одна реализация для graph/api/mcp; `exposure { asMcp, asApi, visibility, mcpToolName?, scopes }` — opt-in; никаких процессов/контейнеров на узел; пользовательский код — только QuickJS/WASM (≤ 128 МБ, ≤ 30 с); внешним MCP/API запрещены `file://` (только `artifactId`).
-- **Пульт («Мозг» vs «Руки»):** главный экран — Chat-First пульт, строго Read-Only (`PROJECT | WORKFLOW | NODE`); холст — вторичный; изменения кода — только `agent_instructions` → `git worktree`.
-- **3-Tier RAG:** Transit (отсев/дедуп/STT/OCR в RAM) → Raw Archive (PostgreSQL) → в Qdrant только сжатые сводки/факты/досье с `raw_entry_ids`; сырые реплики в Qdrant — никогда.
-- **DB-First и 2 записи на сообщение:** `INSERT (QUEUED)` + Outbox в BullMQ (`chat_realtime` / `agent_worktree`) + один финальный `UPDATE (COMPLETED | FAILED)`. Стриминг текста — только через Socket.IO в RAM; логи worktree — на диске (`file://`, TTL 7–14 дней).
-- **3-уровневое делегирование и бюджет токенов:** Tier 1 (Ollama) → Tier 2 (Flash/Haiku) → Tier 3 (Claude CLI / флагманы) с автоматической эскалацией; Sliding Window (`rollingSummary` + 6–10 реплик + топ-3 Qdrant + Prompt Caching); лимиты бюджетов (80% warning / 100% пауза или локальная модель).
-- **Запрещённые технологии:** Supabase, Railway, GramJS (только `teleproto`), Gemini `generateContent` (только Interactions API).
-
 ## Формат отчёта
 Компактно, без дампов кода. Итог: ветка + коммит, изменения (файл — суть), отклонения и причины, точные числа проверок/тестов.
