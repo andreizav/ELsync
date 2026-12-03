@@ -1,10 +1,12 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type {
+  ChatScopeTypeV3,
   FolderTreeNode,
   HealthResponse,
   NodeCatalogItem,
   NodeKind,
+  UsageSummaryResponse,
   WorkflowDetail,
   WorkflowExport,
   WorkflowImportRequest,
@@ -14,6 +16,46 @@ import { ApiService } from './api.service';
 import { RealtimeService } from './realtime.service';
 
 export type CoreUiStatus = 'active' | 'degraded' | 'restarting' | 'offline';
+
+/**
+ * Контекст пульта (§16.2): область Read-Only разговора. Живёт только в UI — тело
+ * `POST /chat/threads` до V3-18 строгое V2 (`routineId`), `scopeType` туда не отправляется.
+ */
+export interface ConsoleContext {
+  scopeType: ChatScopeTypeV3;
+  workflowId?: string;
+  nodeId?: string;
+}
+
+/** Сценарий для выбора контекста пульта (плоский список из дерева папок). */
+export interface WorkflowOption {
+  id: string;
+  name: string;
+}
+
+/** Узел выбранного сценария для контекста `NODE`. */
+export interface ContextNodeOption {
+  id: string;
+  label: string;
+}
+
+/** Сводка бюджета токенов для слота строки статуса (расширение — V3-17). */
+export interface TokenBudgetView {
+  tokens: number;
+  costUsd: number | null;
+}
+
+/** Начало текущего месяца (UTC) — окно сводки расходов в строке статуса. */
+export function monthStartIso(now: Date = new Date()): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+}
+
+function flattenWorkflows(nodes: FolderTreeNode[]): WorkflowOption[] {
+  return nodes.flatMap((folder) => [
+    ...(folder.workflows ?? folder.routines).map((w) => ({ id: w.id, name: w.name })),
+    ...flattenWorkflows(folder.children),
+  ]);
+}
 
 /** Состояние оболочки: статус ядра, дерево папок/сценариев, каталог узлов и счётчик алертов. */
 @Injectable({ providedIn: 'root' })
@@ -35,11 +77,31 @@ export class ShellStoreService {
   readonly activeWorkflowId = signal<string | null>(null);
   readonly activeWorkflowDetail = signal<WorkflowDetail | null>(null);
   readonly chatDrawerOpen = signal(false);
+  /** V3-09: контекст пульта PROJECT | WORKFLOW | NODE. */
+  readonly consoleContext = signal<ConsoleContext>({ scopeType: 'PROJECT' });
+  readonly contextNodes = signal<ContextNodeOption[]>([]);
+  /** V3-09: подпись активной модели/агента пульта (индикатор строки статуса). */
+  readonly activeModelLabel = signal<string | null>(null);
+  readonly usage = signal<UsageSummaryResponse | null>(null);
   readonly toastMessage = signal<{ text: string; kind: 'info' | 'error' } | null>(null);
 
   readonly triggers = computed(() => this.nodesByKind('TRIGGER'));
   readonly actions = computed(() => this.nodesByKind('ACTION'));
   readonly destinations = computed(() => this.nodesByKind('DESTINATION'));
+  readonly workflowOptions = computed(() => flattenWorkflows(this.folders()));
+  readonly tokenBudget = computed<TokenBudgetView | null>(() => {
+    const u = this.usage();
+    if (!u) return null;
+    const n = (v: number | undefined): number => (typeof v === 'number' ? v : 0);
+    return {
+      tokens:
+        n(u.totalInputTokens) +
+        n(u.totalOutputTokens) +
+        n(u.totalCacheReadTokens) +
+        n(u.totalCacheWriteTokens),
+      costUsd: typeof u.totalCostUsd === 'number' ? u.totalCostUsd : null,
+    };
+  });
 
   init(): void {
     if (this.initialized) return;
@@ -102,7 +164,51 @@ export class ShellStoreService {
       this.refreshNodes(),
       this.refreshOpenAlerts(),
       this.refreshDevices(),
+      this.refreshUsage(),
     ]);
+  }
+
+  /** Слот бюджета токенов: расходы с начала месяца (`GET /usage/summary`). */
+  async refreshUsage(): Promise<void> {
+    try {
+      const summary = await this.api.getUsageSummary({ from: monthStartIso() });
+      // Неполный ответ (старый сервер/мок) — слот просто скрыт, оболочка не падает.
+      this.usage.set(typeof summary?.totalInputTokens === 'number' ? summary : null);
+    } catch {
+      // слот бюджета просто не показывается
+    }
+  }
+
+  /**
+   * Смена контекста пульта. Для WORKFLOW/NODE подгружаются узлы сценария (выбор узла);
+   * активный сценарий холста (`activeWorkflowId`) не трогаем.
+   */
+  async setConsoleContext(next: ConsoleContext): Promise<void> {
+    const ctx: ConsoleContext =
+      next.scopeType === 'PROJECT'
+        ? { scopeType: 'PROJECT' }
+        : {
+            scopeType: next.scopeType,
+            ...(next.workflowId && { workflowId: next.workflowId }),
+            ...(next.scopeType === 'NODE' && next.nodeId && { nodeId: next.nodeId }),
+          };
+    const prevWorkflow = this.consoleContext().workflowId;
+    this.consoleContext.set(ctx);
+    if (!ctx.workflowId) {
+      this.contextNodes.set([]);
+      return;
+    }
+    if (ctx.workflowId === prevWorkflow && this.contextNodes().length > 0) return;
+    try {
+      const detail = await this.api.getWorkflow(ctx.workflowId);
+      const version = detail.draftVersion ?? detail.publishedVersion;
+      if (this.consoleContext().workflowId !== ctx.workflowId) return;
+      this.contextNodes.set(
+        (version?.graph.nodes ?? []).map((n) => ({ id: n.id, label: n.label })),
+      );
+    } catch {
+      this.contextNodes.set([]);
+    }
   }
 
   /** V3-05: tenant для бейджа верхней панели; ошибка `/me` не мешает оболочке. */

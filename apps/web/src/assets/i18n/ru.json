@@ -27,7 +27,13 @@
     "CHAT": "Чат",
     "ALERTS": "Алерты",
     "DEVICES": "Устройства",
-    "SETTINGS": "Настройки"
+    "SETTINGS": "Настройки",
+    "CONSOLE": "Пульт",
+    "WORKFLOWS": "Сценарии",
+    "ARCHIVE": "Архив",
+    "TREE": "Дерево",
+    "TREE_TOGGLE": "Показать или скрыть дерево сценариев",
+    "TREE_CLOSE": "Закрыть дерево сценариев"
   },
   "TOPBAR": {
     "EXPORT": "Экспорт",
@@ -586,6 +592,10 @@
       "AGENT_WORKTREE_V3": {
         "TITLE": "Агенты и worktree V3",
         "DESC": "Ветки feat/workflow-* и feat/node-*, path-allowlist V3, дифф"
+      },
+      "COMMAND_CHAT_SHELL": {
+        "TITLE": "Оболочка пульта",
+        "DESC": "Chat-First пульт: треды, контекст, лента и композер (API)"
       }
     },
     "WORKTREE_V3": {
@@ -659,5 +669,42 @@
       "VERIFIED": "✓ проверено",
       "NOT_VERIFIED": "✗ не проверено"
     }
+  },
+  "STATUS_STRIP": {
+    "DEVICES_ARIA": "Устройства: {{count}}",
+    "ALERTS_ARIA": "Открытые алерты: {{count}}",
+    "BUDGET_HINT": "Расход токенов и $ с начала месяца",
+    "CONTEXT_LABEL": "Контекст пульта",
+    "PICK_WORKFLOW": "Сценарий…",
+    "PICK_NODE": "Узел…",
+    "MODEL_HINT": "Активная модель пульта",
+    "SCOPE": {
+      "PROJECT": "Проект",
+      "WORKFLOW": "Сценарий",
+      "NODE": "Узел"
+    }
+  },
+  "CONSOLE": {
+    "TITLE": "Пульт управления",
+    "READ_ONLY_HINT": "Пульт только читает и объясняет; изменения кода — через agent_instructions в git worktree",
+    "THREAD_LABEL": "Диалог",
+    "NEW_THREAD_OPTION": "— новый диалог —",
+    "NEW_THREAD": "+ Новый диалог",
+    "THREADS_ERROR": "Не удалось загрузить диалоги",
+    "WELCOME_TITLE": "Чем помочь?",
+    "WELCOME_TEXT": "Спросите о сценариях, алертах и запусках или попросите подготовить промпт. Пульт Read-Only — правки идут через агента в git worktree.",
+    "HINT_STATUS": "Что сейчас выполняется?",
+    "HINT_SHOW_WORKFLOW": "Покажи сценарий Ч/б фото",
+    "HINT_ALERTS": "Какие алерты открыты?",
+    "HINT_DRAFT": "Подготовь промпт для нового сценария",
+    "ATTACH_SOON": "Вложения появятся в V3-20/21"
+  },
+  "ARCHIVE": {
+    "TITLE": "Архив и Память",
+    "STUB": "Здесь будет лента сырых записей и досье контактов — они появятся в Фазе 3 (V3-23 … V3-25).",
+    "TIER_RAW": "Сырой архив (PostgreSQL): оригиналы сообщений и файлов",
+    "TIER_DOSSIER": "Досье контактов и ключевые факты",
+    "TIER_RAG": "Сжатая память в Qdrant со ссылками на сырые записи",
+    "BACK": "← В пульт"
   }
 }

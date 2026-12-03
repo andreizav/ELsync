@@ -31,7 +31,8 @@ const FIXED_NOW = '2026-12-01T09:30:00.000Z';
 const WORKFLOW_ID = '0b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
 const ROUTES = [
   ['workflow', `/workflows/${WORKFLOW_ID}`],
-  ['chat', '/chat'],
+  ['command-chat', '/'],
+  ['archive', '/archive'],
   ['alerts', '/alerts'],
   ['devices', '/devices'],
   ['settings', '/settings'],

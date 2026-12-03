@@ -27,7 +27,13 @@
     "CHAT": "Chat",
     "ALERTS": "Alerts",
     "DEVICES": "Devices",
-    "SETTINGS": "Settings"
+    "SETTINGS": "Settings",
+    "CONSOLE": "Console",
+    "WORKFLOWS": "Workflows",
+    "ARCHIVE": "Archive",
+    "TREE": "Tree",
+    "TREE_TOGGLE": "Show or hide the workflow tree",
+    "TREE_CLOSE": "Close the workflow tree"
   },
   "TOPBAR": {
     "EXPORT": "Export",
@@ -586,6 +592,10 @@
       "AGENT_WORKTREE_V3": {
         "TITLE": "Agents & worktree V3",
         "DESC": "feat/workflow-* and feat/node-* branches, V3 path-allowlist, diff"
+      },
+      "COMMAND_CHAT_SHELL": {
+        "TITLE": "Console shell",
+        "DESC": "Chat-First console: threads, context, feed and composer (API)"
       }
     },
     "WORKTREE_V3": {
@@ -659,5 +669,42 @@
       "VERIFIED": "✓ verified",
       "NOT_VERIFIED": "✗ not verified"
     }
+  },
+  "STATUS_STRIP": {
+    "DEVICES_ARIA": "Devices: {{count}}",
+    "ALERTS_ARIA": "Open alerts: {{count}}",
+    "BUDGET_HINT": "Tokens and $ spent this month",
+    "CONTEXT_LABEL": "Console context",
+    "PICK_WORKFLOW": "Workflow…",
+    "PICK_NODE": "Node…",
+    "MODEL_HINT": "Active console model",
+    "SCOPE": {
+      "PROJECT": "Project",
+      "WORKFLOW": "Workflow",
+      "NODE": "Node"
+    }
+  },
+  "CONSOLE": {
+    "TITLE": "Command console",
+    "READ_ONLY_HINT": "The console only reads and explains; code changes go through agent_instructions in a git worktree",
+    "THREAD_LABEL": "Conversation",
+    "NEW_THREAD_OPTION": "— new conversation —",
+    "NEW_THREAD": "+ New conversation",
+    "THREADS_ERROR": "Failed to load conversations",
+    "WELCOME_TITLE": "How can I help?",
+    "WELCOME_TEXT": "Ask about workflows, alerts and runs, or ask for a prompt draft. The console is read-only — changes go through an agent in a git worktree.",
+    "HINT_STATUS": "What is running right now?",
+    "HINT_SHOW_WORKFLOW": "Show the B/W photos workflow",
+    "HINT_ALERTS": "Which alerts are open?",
+    "HINT_DRAFT": "Draft a prompt for a new workflow",
+    "ATTACH_SOON": "Attachments arrive in V3-20/21"
+  },
+  "ARCHIVE": {
+    "TITLE": "Archive & Memory",
+    "STUB": "The raw records feed and contact dossiers will live here — they arrive in Phase 3 (V3-23 … V3-25).",
+    "TIER_RAW": "Raw archive (PostgreSQL): original messages and files",
+    "TIER_DOSSIER": "Contact dossiers and key facts",
+    "TIER_RAG": "Compressed memory in Qdrant linked to raw records",
+    "BACK": "← Back to console"
   }
 }

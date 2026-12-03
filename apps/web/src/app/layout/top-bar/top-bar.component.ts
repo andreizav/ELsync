@@ -12,12 +12,24 @@ import {
 } from '@angular/core';
 import { MatMenuModule, type MatMenuTrigger } from '@angular/material/menu';
 import { RouterLink, RouterLinkActive } from '@angular/router';
-import type { NodeCatalogItem, NodeKind } from '@elsync/shared';
+import type { ChatScopeTypeV3, NodeCatalogItem, NodeKind } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { I18nService } from '../../core/i18n.service';
-import type { CoreUiStatus } from '../../core/shell-store.service';
+import type {
+  ConsoleContext,
+  ContextNodeOption,
+  CoreUiStatus,
+  TokenBudgetView,
+  WorkflowOption,
+} from '../../core/shell-store.service';
 
-/** Верхняя панель оболочки: статус ядра, экспорт/импорт, дропдауны узлов, навигация и язык (§14.2). */
+const SCOPES: readonly ChatScopeTypeV3[] = ['PROJECT', 'WORKFLOW', 'NODE'];
+
+/**
+ * Верхняя панель и строка статуса пульта (§16.2, V3-09): ядро + tenant, устройства, алерты,
+ * бюджет токенов, контекст PROJECT | WORKFLOW | NODE, активная модель; каталог узлов и
+ * экспорт/импорт — на десктопе (`md:`), навигация — в левой рейке оболочки.
+ */
 @Component({
   selector: 'els-top-bar',
   imports: [MatMenuModule, RouterLink, RouterLinkActive, TranslatePipe],
@@ -28,7 +40,7 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
     >
       <div class="flex flex-wrap items-center gap-2">
         <a
-          routerLink="/workflows"
+          routerLink="/"
           class="font-semibold tracking-tight text-sm text-[var(--el-text)] no-underline pr-1"
         >
           {{ 'APP.TITLE' | translate }}
@@ -60,7 +72,112 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
           </span>
         }
 
-        <div class="flex items-center gap-1 border-l border-[var(--el-border)] pl-2">
+        <a
+          routerLink="/devices"
+          class="inline-flex items-center gap-1 rounded-full border border-[var(--el-border)] px-2 py-1 text-[11px] text-[var(--el-text-muted)] no-underline hover:border-[var(--el-accent)] hover:text-[var(--el-text)]"
+          [attr.aria-label]="'STATUS_STRIP.DEVICES_ARIA' | translate: { count: devicesCount() }"
+          data-testid="devices-indicator"
+        >
+          <span aria-hidden="true">📱</span>{{ devicesCount() }}
+        </a>
+
+        <a
+          routerLink="/alerts"
+          class="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] no-underline"
+          [class]="
+            openAlertsCount() > 0
+              ? 'border-[var(--el-danger)] text-[var(--el-danger)]'
+              : 'border-[var(--el-border)] text-[var(--el-text-muted)] hover:text-[var(--el-text)]'
+          "
+          [attr.aria-label]="'STATUS_STRIP.ALERTS_ARIA' | translate: { count: openAlertsCount() }"
+          data-testid="alerts-indicator"
+        >
+          <span aria-hidden="true">⚠</span>{{ openAlertsCount() }}
+        </a>
+
+        @if (tokenBudget(); as budget) {
+          <a
+            routerLink="/settings"
+            class="inline-flex items-center gap-1 rounded-full border border-[var(--el-border)] px-2 py-1 font-mono text-[11px] text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
+            [attr.title]="'STATUS_STRIP.BUDGET_HINT' | translate"
+            data-testid="token-budget"
+          >
+            {{ formatTokens(budget.tokens) }} · {{ formatCost(budget.costUsd) }}
+          </a>
+        }
+
+        <div
+          class="flex items-center gap-1 border-l border-[var(--el-border)] pl-2"
+          role="group"
+          [attr.aria-label]="'STATUS_STRIP.CONTEXT_LABEL' | translate"
+          data-testid="context-selector"
+        >
+          <label for="context-scope" class="visually-hidden">
+            {{ 'STATUS_STRIP.CONTEXT_LABEL' | translate }}
+          </label>
+          <select
+            id="context-scope"
+            data-testid="context-scope"
+            class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--el-text)]"
+            [value]="consoleContext().scopeType"
+            (change)="onScopeChange($event)"
+          >
+            <option value="PROJECT">{{ 'STATUS_STRIP.SCOPE.PROJECT' | translate }}</option>
+            <option value="WORKFLOW">{{ 'STATUS_STRIP.SCOPE.WORKFLOW' | translate }}</option>
+            <option value="NODE">{{ 'STATUS_STRIP.SCOPE.NODE' | translate }}</option>
+          </select>
+          @if (consoleContext().scopeType !== 'PROJECT') {
+            <label for="context-workflow" class="visually-hidden">
+              {{ 'STATUS_STRIP.PICK_WORKFLOW' | translate }}
+            </label>
+            <select
+              id="context-workflow"
+              data-testid="context-workflow"
+              class="max-w-[9rem] rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--el-text)]"
+              [value]="consoleContext().workflowId ?? ''"
+              (change)="onWorkflowPick($event)"
+            >
+              <option value="">{{ 'STATUS_STRIP.PICK_WORKFLOW' | translate }}</option>
+              @for (w of workflowOptions(); track w.id) {
+                <option [value]="w.id" [selected]="w.id === consoleContext().workflowId">
+                  {{ w.name }}
+                </option>
+              }
+            </select>
+          }
+          @if (consoleContext().scopeType === 'NODE' && consoleContext().workflowId) {
+            <label for="context-node" class="visually-hidden">
+              {{ 'STATUS_STRIP.PICK_NODE' | translate }}
+            </label>
+            <select
+              id="context-node"
+              data-testid="context-node"
+              class="max-w-[9rem] rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--el-text)]"
+              [value]="consoleContext().nodeId ?? ''"
+              (change)="onNodePick($event)"
+            >
+              <option value="">{{ 'STATUS_STRIP.PICK_NODE' | translate }}</option>
+              @for (n of contextNodes(); track n.id) {
+                <option [value]="n.id" [selected]="n.id === consoleContext().nodeId">
+                  {{ n.label }}
+                </option>
+              }
+            </select>
+          }
+        </div>
+
+        @if (activeModel(); as model) {
+          <a
+            routerLink="/"
+            class="inline-flex max-w-[12rem] items-center gap-1 truncate rounded-full border border-[var(--el-border)] px-2 py-1 text-[11px] text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
+            [attr.title]="'STATUS_STRIP.MODEL_HINT' | translate"
+            data-testid="active-model"
+          >
+            <span aria-hidden="true">🧠</span><span class="truncate">{{ model }}</span>
+          </a>
+        }
+
+        <div class="hidden items-center gap-1 border-l border-[var(--el-border)] pl-2 md:flex">
           <button
             type="button"
             class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 hover:border-[var(--el-accent)] disabled:opacity-45"
@@ -78,7 +195,10 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
           </button>
         </div>
 
-        <div class="flex items-center gap-1 border-l border-[var(--el-border)] pl-2">
+        <div
+          class="hidden items-center gap-1 border-l border-[var(--el-border)] pl-2 md:flex"
+          data-testid="catalog-dropdowns"
+        >
           <button
             #triggersTrigger="matMenuTrigger"
             type="button"
@@ -201,54 +321,9 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <nav [attr.aria-label]="'NAV.MAIN_LABEL' | translate" class="flex items-center gap-1">
-          <a
-            routerLink="/workflows"
-            routerLinkActive="border-[var(--el-accent)] text-[var(--el-text)] bg-[rgba(47,129,247,0.14)]"
-            class="rounded-[var(--el-radius)] border border-transparent px-2.5 py-1 text-xs text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
-          >
-            {{ 'NAV.CANVAS' | translate }}
-          </a>
-          <a
-            routerLink="/chat"
-            routerLinkActive="border-[var(--el-accent)] text-[var(--el-text)] bg-[rgba(47,129,247,0.14)]"
-            class="rounded-[var(--el-radius)] border border-transparent px-2.5 py-1 text-xs text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
-          >
-            {{ 'NAV.CHAT' | translate }}
-          </a>
-          <a
-            routerLink="/alerts"
-            routerLinkActive="border-[var(--el-accent)] text-[var(--el-text)] bg-[rgba(47,129,247,0.14)]"
-            class="inline-flex items-center gap-1 rounded-[var(--el-radius)] border border-transparent px-2.5 py-1 text-xs text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
-          >
-            <span>{{ 'NAV.ALERTS' | translate }}</span>
-            @if (openAlertsCount() > 0) {
-              <span
-                class="rounded-full bg-[var(--el-danger)] px-1.5 py-0.2 text-[10px] font-semibold text-white"
-              >
-                {{ openAlertsCount() }}
-              </span>
-            }
-          </a>
-          <a
-            routerLink="/devices"
-            routerLinkActive="border-[var(--el-accent)] text-[var(--el-text)] bg-[rgba(47,129,247,0.14)]"
-            class="rounded-[var(--el-radius)] border border-transparent px-2.5 py-1 text-xs text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
-          >
-            {{ 'NAV.DEVICES' | translate }}
-          </a>
-          <a
-            routerLink="/settings"
-            routerLinkActive="border-[var(--el-accent)] text-[var(--el-text)] bg-[rgba(47,129,247,0.14)]"
-            class="rounded-[var(--el-radius)] border border-transparent px-2.5 py-1 text-xs text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
-          >
-            {{ 'NAV.SETTINGS' | translate }}
-          </a>
-        </nav>
-
         <button
           type="button"
-          class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 text-xs hover:border-[var(--el-accent)]"
+          class="hidden rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 text-xs hover:border-[var(--el-accent)] md:inline-block"
           [attr.aria-pressed]="chatDrawerOpen()"
           [attr.aria-label]="
             (chatDrawerOpen() ? 'TOPBAR.CLOSE_CHAT_DRAWER' : 'TOPBAR.OPEN_CHAT_DRAWER') | translate
@@ -290,7 +365,7 @@ import type { CoreUiStatus } from '../../core/shell-store.service';
 
         <button
           type="button"
-          class="rounded-[var(--el-radius)] border border-[var(--el-accent)] bg-[rgba(47,129,247,0.14)] px-2.5 py-1 text-xs font-medium text-[var(--el-text)] hover:bg-[rgba(47,129,247,0.25)]"
+          class="hidden rounded-[var(--el-radius)] border border-[var(--el-accent)] bg-[rgba(47,129,247,0.14)] px-2.5 py-1 text-xs font-medium text-[var(--el-text)] hover:bg-[rgba(47,129,247,0.25)] md:inline-block"
           (click)="addNode.emit()"
         >
           {{ 'TOPBAR.ADD_NODE' | translate }}
@@ -314,12 +389,19 @@ export class TopBarComponent {
   readonly destinations = input<NodeCatalogItem[]>([]);
   readonly openAlertsCount = input(0);
   readonly chatDrawerOpen = input(false);
+  readonly devicesCount = input(0);
+  readonly tokenBudget = input<TokenBudgetView | null>(null);
+  readonly consoleContext = input<ConsoleContext>({ scopeType: 'PROJECT' });
+  readonly workflowOptions = input<WorkflowOption[]>([]);
+  readonly contextNodes = input<ContextNodeOption[]>([]);
+  readonly activeModel = input<string | null>(null);
 
   readonly exportCurrent = output();
   readonly importWorkflow = output();
   readonly selectNode = output<NodeCatalogItem>();
   readonly addNode = output();
   readonly toggleChatDrawer = output();
+  readonly contextChange = output<ConsoleContext>();
 
   readonly triggerSearch = signal('');
   readonly actionSearch = signal('');
@@ -375,8 +457,51 @@ export class TopBarComponent {
     }, 0);
   }
 
+  private readSelect(event: Event): string {
+    return (event.target as HTMLSelectElement | null)?.value ?? '';
+  }
+
   readInput(event: Event): string {
     return (event.target as HTMLInputElement | null)?.value ?? '';
+  }
+
+  onScopeChange(event: Event): void {
+    const scopeType = SCOPES.find((s) => s === this.readSelect(event));
+    if (!scopeType) return;
+    const current = this.consoleContext();
+    this.contextChange.emit({
+      scopeType,
+      ...(scopeType !== 'PROJECT' && current.workflowId && { workflowId: current.workflowId }),
+    });
+  }
+
+  onWorkflowPick(event: Event): void {
+    const workflowId = this.readSelect(event);
+    this.contextChange.emit({
+      scopeType: this.consoleContext().scopeType,
+      ...(workflowId && { workflowId }),
+    });
+  }
+
+  onNodePick(event: Event): void {
+    const nodeId = this.readSelect(event);
+    const current = this.consoleContext();
+    this.contextChange.emit({
+      scopeType: 'NODE',
+      ...(current.workflowId && { workflowId: current.workflowId }),
+      ...(nodeId && { nodeId }),
+    });
+  }
+
+  formatTokens(tokens: number): string {
+    return new Intl.NumberFormat(this.i18n.lang(), {
+      notation: 'compact',
+      maximumFractionDigits: 1,
+    }).format(tokens);
+  }
+
+  formatCost(costUsd: number | null): string {
+    return costUsd === null ? '$—' : `$${costUsd.toFixed(2)}`;
   }
 
   switchLang(lang: 'ru' | 'en'): void {

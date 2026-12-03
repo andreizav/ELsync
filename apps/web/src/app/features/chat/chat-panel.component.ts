@@ -41,6 +41,16 @@ export interface ChatTargetOption {
   target: ChatTarget;
 }
 
+/** Подсказки быстрых команд пустого пульта (ключи i18n). */
+const CONSOLE_HINTS: readonly string[] = [
+  'CONSOLE.HINT_STATUS',
+  'CONSOLE.HINT_SHOW_WORKFLOW',
+  'CONSOLE.HINT_ALERTS',
+  'CONSOLE.HINT_DRAFT',
+];
+
+let composerSeq = 0;
+
 function serializeTarget(target: ChatTarget): string {
   if (target.type === 'provider') {
     return `provider:${target.providerId}:${target.modelId}`;
@@ -143,8 +153,13 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
         </p>
       }
 
-      <div class="flex-1 overflow-y-auto px-3 py-3">
-        <ul class="flex flex-col gap-3" role="list">
+      <div class="flex-1 overflow-y-auto px-3 py-3" data-testid="chat-feed">
+        <ul
+          class="flex flex-col gap-3"
+          [class.mx-auto]="isConsole()"
+          [class.max-w-3xl]="isConsole()"
+          role="list"
+        >
           @for (msg of messages(); track msg.id) {
             <li
               class="rounded-[var(--el-radius)] border p-3 text-xs"
@@ -156,7 +171,16 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
               <div
                 class="mb-1 flex items-center justify-between text-[11px] text-[var(--el-text-muted)]"
               >
-                <span class="font-semibold uppercase">{{ msg.role }}</span>
+                <span class="flex items-center gap-1.5">
+                  <span class="font-semibold uppercase">{{ msg.role }}</span>
+                  @if (msg.modelUsed) {
+                    <span
+                      class="rounded-full border border-[var(--el-border)] px-1.5 font-mono text-[10px] normal-case"
+                      data-testid="msg-model-used"
+                      >{{ msg.modelUsed }}</span
+                    >
+                  }
+                </span>
                 @if (msg.tokenUsageId) {
                   <span class="font-mono">{{
                     'CHAT.TOKEN_USAGE' | translate: { id: msg.tokenUsageId.slice(0, 8) }
@@ -256,9 +280,36 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
             </li>
           } @empty {
             @if (!pendingUserText()) {
-              <li class="py-6 text-center text-xs text-[var(--el-text-muted)]">
-                {{ 'CHAT.EMPTY_MESSAGES' | translate }}
-              </li>
+              @if (isConsole()) {
+                <li
+                  class="flex flex-col items-center gap-3 py-10 text-center"
+                  data-testid="console-welcome"
+                >
+                  <div class="text-2xl" aria-hidden="true">💬</div>
+                  <h2 class="text-sm font-semibold text-[var(--el-text)]">
+                    {{ 'CONSOLE.WELCOME_TITLE' | translate }}
+                  </h2>
+                  <p class="max-w-md text-xs text-[var(--el-text-muted)]">
+                    {{ 'CONSOLE.WELCOME_TEXT' | translate }}
+                  </p>
+                  <div class="flex flex-wrap justify-center gap-2">
+                    @for (hint of hints; track hint) {
+                      <button
+                        type="button"
+                        class="rounded-full border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-3 py-1 text-xs text-[var(--el-text)] hover:border-[var(--el-accent)]"
+                        data-testid="console-hint"
+                        (click)="useHint(hint)"
+                      >
+                        {{ hint | translate }}
+                      </button>
+                    }
+                  </div>
+                </li>
+              } @else {
+                <li class="py-6 text-center text-xs text-[var(--el-text-muted)]">
+                  {{ 'CHAT.EMPTY_MESSAGES' | translate }}
+                </li>
+              }
             }
           }
           @if (pendingUserText(); as pending) {
@@ -289,13 +340,18 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
       }
 
       <form class="border-t border-[var(--el-border)] p-3" (ngSubmit)="submitMessage()">
-        <label for="chat-composer-input" class="visually-hidden">
+        <label [for]="composerId" class="visually-hidden">
           {{ 'CHAT.COMPOSER_LABEL' | translate }}
         </label>
-        <div class="flex items-end gap-2">
+        <div
+          class="flex items-end gap-2"
+          [class.mx-auto]="isConsole()"
+          [class.max-w-3xl]="isConsole()"
+        >
           <textarea
             #composerRef
-            id="chat-composer-input"
+            [id]="composerId"
+            data-testid="chat-composer"
             name="messageText"
             rows="2"
             [value]="draftText()"
@@ -305,12 +361,25 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
             [placeholder]="'CHAT.COMPOSER_PLACEHOLDER' | translate"
             class="min-h-10 flex-1 resize-y rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-3 py-2 text-xs text-[var(--el-text)]"
           ></textarea>
+          @if (isConsole()) {
+            <button
+              type="button"
+              disabled
+              class="min-h-9 rounded-[var(--el-radius)] border border-[var(--el-border)] px-2 text-sm opacity-50"
+              [attr.aria-label]="'CONSOLE.ATTACH_SOON' | translate"
+              [title]="'CONSOLE.ATTACH_SOON' | translate"
+              data-testid="composer-attach"
+            >
+              📎
+            </button>
+          }
           <els-voice-button
             [targetInput]="composerRef"
             (transcribed)="onVoiceTranscribed(composerRef.value)"
           />
           <button
             type="submit"
+            data-testid="chat-send"
             [disabled]="sending() || !draftText().trim() || !selectedTarget()"
             class="min-h-9 rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
           >
@@ -331,6 +400,13 @@ export class ChatPanelComponent {
 
   readonly thread = input<ChatThread | null>(null);
   readonly closable = input(false);
+  /** `console` — главный экран-пульт (V3-09): лента по центру, приветствие, вложения. */
+  readonly variant = input<'drawer' | 'console'>('drawer');
+  /**
+   * Сценарий контекста для нового треда (`routineId` строгого V2-тела до V3-18).
+   * `undefined` — как в выдвижном чате: активный сценарий холста; `null` — без сценария.
+   */
+  readonly contextWorkflowId = input<string | null | undefined>(undefined);
   readonly closed = output();
   readonly threadUpdated = output<ChatThread>();
   readonly threadCreated = output<ChatThread>();
@@ -353,6 +429,12 @@ export class ChatPanelComponent {
   });
 
   readonly isProviderTarget = computed(() => this.selectedTarget()?.type === 'provider');
+  readonly isConsole = computed(() => this.variant() === 'console');
+  readonly selectedTargetLabel = computed(
+    () => this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.label ?? null,
+  );
+  readonly composerId = `chat-composer-input-${++composerSeq}`;
+  readonly hints = CONSOLE_HINTS;
 
   readonly jobSession = inject(AgentJobSession);
   /** Кнопки публикации — только у последнего диффа треда. */
@@ -362,6 +444,12 @@ export class ChatPanelComponent {
 
   constructor() {
     void this.loadTargets();
+
+    // Индикатор активной модели в строке статуса (§16.2).
+    effect(() => {
+      const label = this.selectedTargetLabel();
+      if (label) this.store.activeModelLabel.set(label);
+    });
 
     effect((onCleanup) => {
       const currentThread = this.thread();
@@ -545,12 +633,13 @@ export class ChatPanelComponent {
     try {
       let currentThread = this.thread();
       if (!currentThread) {
+        const ctxWorkflowId = this.contextWorkflowId();
+        const routineId =
+          ctxWorkflowId === undefined ? this.store.activeWorkflowId() : ctxWorkflowId;
         currentThread = await this.api.createChatThread({
           mode: this.mode(),
           target,
-          ...(this.store.activeWorkflowId()
-            ? { routineId: this.store.activeWorkflowId() ?? undefined }
-            : {}),
+          ...(routineId ? { routineId } : {}),
         });
         this.threadCreated.emit(currentThread);
       }
@@ -578,6 +667,11 @@ export class ChatPanelComponent {
     }
   }
 
+  useHint(key: string): void {
+    this.inputMode = 'text';
+    this.draftText.set(this.translate.instant(key));
+  }
+
   testDraftAsWorkflow(draft: DraftPrompt): void {
     this.dialogs.openCreateWorkflow({
       title: draft.title,
@@ -600,7 +694,11 @@ export class ChatPanelComponent {
     try {
       const list = await this.api.listChatMessages(threadId);
       if (this.thread()?.id === threadId) {
-        this.messages.set(list);
+        // Ответ, пришедший раньше ленты (новый тред), не теряем: сливаем по id.
+        this.messages.update((prev) => [
+          ...list,
+          ...prev.filter((m) => m.threadId === threadId && !list.some((l) => l.id === m.id)),
+        ]);
       }
     } catch (error) {
       this.errorText.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
