@@ -25,6 +25,12 @@ export const LAB_SECTIONS: readonly LabSection[] = [
   { id: 'local-providers', ticket: 'V3-01', source: 'api', states: LAB_STATES },
   { id: 'similar-experience', ticket: 'V3-01', source: 'api', states: LAB_STATES },
   { id: 'user-input-card', ticket: 'V3-01', source: 'inputs', states: ['populated'] },
+  {
+    id: 'execution-data-viewer',
+    ticket: 'V3-03',
+    source: 'inputs',
+    states: ['populated', 'empty'],
+  },
 ];
 
 export function labSectionKey(id: string): string {

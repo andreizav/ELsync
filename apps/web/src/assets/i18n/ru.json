@@ -559,7 +559,40 @@
       "USER_INPUT_CARD": {
         "TITLE": "Карточка запроса ввода",
         "DESC": "Вопрос агента с вариантами"
+      },
+      "EXECUTION_DATA_VIEWER": {
+        "TITLE": "ExecutionData viewer",
+        "DESC": "Батч items V3: json, binary, pairedItem, lineage"
       }
+    }
+  },
+  "EXEC_DATA": {
+    "TITLE": "ExecutionData: батч items",
+    "COUNT": "{{count}} items",
+    "EMPTY": "Батч пуст — узел не вернул ни одного item",
+    "ITEM": "Item #{{index}}",
+    "KIND": {
+      "text": "текст",
+      "file": "файл",
+      "image": "изображение",
+      "audio": "аудио",
+      "video": "видео",
+      "link": "ссылка",
+      "json": "json",
+      "alert": "алерт"
+    },
+    "PAIRED": "← вход {{input}}, item {{item}}",
+    "JSON_SIZE": "{{size}} · {{percent}}% лимита 256 КБ",
+    "JSON_EMPTY": "json пуст — данные только в binary",
+    "BINARY": "Бинарные вложения",
+    "REMOTE": "Google Drive · {{id}}",
+    "LINEAGE": "Lineage (корень → item)",
+    "ROOT": "корень",
+    "NO_META": "Без meta — item вне графа (api/mcp)",
+    "UNITS": {
+      "B": "Б",
+      "KB": "КБ",
+      "MB": "МБ"
     }
   }
 }
