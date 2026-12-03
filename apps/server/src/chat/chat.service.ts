@@ -9,6 +9,8 @@ import {
   type PostChatMessageRequest,
   type PostChatMessageResponse,
   type UpdateChatThreadRequest,
+  parseChatAccessCommand,
+  type ChatAccessMode,
 } from '@elsync/shared';
 import { CliAgentsService } from '../agents/cli-agents.service.js';
 import type { AuditActor } from '../audit/audit.service.js';
@@ -21,7 +23,9 @@ import { toChatMessageDto, toChatThreadDto } from './chat-mapper.js';
 import { ChatRealtimeQueueService } from './chat-realtime-queue.service.js';
 
 /**
- * Чат проекта (§3.7, §8.2, V3-18, V3-11b) — один режим, строго Read-Only:
+ * Чат проекта (§3.7, §8.2, V3-18, V3-11b). По умолчанию строго Read-Only; команда `/work`
+ * переключает тред с CLI-целью в режим полного контроля над репозиторием, `/read` — обратно.
+ * Read-Only:
  * DB-First — `INSERT (QUEUED)` + задача `chat_realtime`, ответ (провайдер или CLI в
  * `--permission-mode plan`) печатает воркер `ChatEngineService` потоком и одним `UPDATE`;
  * вложения-документы сохраняются с репликой пользователя и попадают в промпт через
@@ -132,6 +136,8 @@ export class ChatService {
         ...(body.archived !== undefined && {
           archivedAt: body.archived ? new Date() : null,
         }),
+        // Режим `/work` есть только у CLI-цели: смена на провайдера возвращает тред в `read`.
+        ...(body.target?.type === 'provider' && { mode: 'CHAT_ONLY' as const }),
       },
     });
     return toChatThreadDto(updated);
@@ -170,10 +176,57 @@ export class ChatService {
   ): Promise<PostChatMessageResponse> {
     const thread = await this.getThread(tenantId, threadId);
 
+    const accessMode = parseChatAccessCommand(body.text);
+    if (accessMode) return this.switchAccessMode(tenantId, thread, body.text, accessMode);
+
     const commandReply = await this.tryChatCommand(tenantId, thread.id, body, actor);
     if (commandReply) return commandReply;
 
     return this.enqueueReadOnlyReply(tenantId, thread, body);
+  }
+
+  /**
+   * `/work` — полный контроль CLI-агента над репозиторием; `/read` — возврат в режим чтения.
+   * Записывает реплику пользователя и системный ответ ассистента, ответ модели не запрашивается.
+   */
+  private async switchAccessMode(
+    tenantId: string,
+    thread: ChatThread,
+    text: string,
+    accessMode: ChatAccessMode,
+  ): Promise<PostChatMessageResponse> {
+    const refused = accessMode === 'work' && thread.target.type !== 'cli';
+    const content = refused
+      ? 'Режим /work доступен только с CLI-агентом (Claude CLI / Antigravity). Выберите CLI-агента в селекторе модели и повторите /work.'
+      : accessMode === 'work'
+        ? 'Режим WORK включён: агент получил полный контроль над репозиторием — читает, создаёт, правит и удаляет файлы, выполняет команды. Запрещены только git push, git reset --hard, rm -rf и чтение .env/секретов. Вернуться в режим чтения: /read'
+        : 'Режим READ: агент снова только читает репозиторий. Включить полный контроль: /work';
+    const now = new Date();
+    const [userRow, replyRow, threadRow] = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.chatMessage.create({
+        data: { tenantId, threadId: thread.id, role: 'user', content: text.trim(), createdAt: now },
+      });
+      const reply = await tx.chatMessage.create({
+        data: {
+          tenantId,
+          threadId: thread.id,
+          role: 'assistant',
+          content,
+          createdAt: new Date(now.getTime() + 1),
+        },
+      });
+      const updated = await tx.chatThread.update({
+        where: { id: thread.id, tenantId },
+        data: {
+          updatedAt: now,
+          ...(!refused && { mode: accessMode === 'work' ? 'FILE_WRITE' : 'CHAT_ONLY' }),
+        },
+      });
+      return [user, reply, updated] as const;
+    });
+    const reply = toChatMessageDto(replyRow);
+    this.realtime.publish(tenantId, 'chat.message', reply, { chatId: thread.id });
+    return { message: toChatMessageDto(userRow), reply, thread: toChatThreadDto(threadRow) };
   }
 
   /**

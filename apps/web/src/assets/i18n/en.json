@@ -381,7 +381,13 @@
     "ATTACH_TOO_MANY": "No more than {{max}} files per message",
     "ATTACH_TOO_BIG": "“{{name}}” does not fit: attachments are limited to {{kb}} KB total",
     "ATTACH_NOT_TEXT": "“{{name}}” is not a text file; binary files will go through artifacts",
-    "REPLYING": "Assistant is replying…"
+    "REPLYING": "Assistant is replying…",
+    "ACCESS": {
+      "READ_BADGE": "READ",
+      "READ_HINT": "Read-only. /work — full control of the project",
+      "WORK_BADGE": "WORK",
+      "WORK_HINT": "Full control: the agent edits and deletes files and runs commands. /read — go back"
+    }
   },
   "VOICE": {
     "START": "Voice input",

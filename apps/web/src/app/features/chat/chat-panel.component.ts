@@ -397,6 +397,23 @@ const CONSOLE_HINTS: readonly string[] = [
         [class.w-full]="isConsole()"
         [class.max-w-3xl]="isConsole() && !isPhone()"
       >
+        <div
+          class="mb-1.5 flex items-center gap-2 text-xs"
+          [class.text-[var(--el-danger)]]="workMode()"
+          [class.text-[var(--el-text-muted)]]="!workMode()"
+          data-testid="chat-access-mode"
+        >
+          <span
+            class="rounded border px-1.5 py-px font-mono font-semibold"
+            [class.border-[var(--el-danger)]]="workMode()"
+            [class.border-[var(--el-border)]]="!workMode()"
+          >
+            {{ (workMode() ? 'CHAT.ACCESS.WORK_BADGE' : 'CHAT.ACCESS.READ_BADGE') | translate }}
+          </span>
+          <span>{{
+            (workMode() ? 'CHAT.ACCESS.WORK_HINT' : 'CHAT.ACCESS.READ_HINT') | translate
+          }}</span>
+        </div>
         <els-chat-composer
           #composer
           [(text)]="draftText"
@@ -424,6 +441,8 @@ export class ChatPanelComponent {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly thread = input<ChatThread | null>(null);
+  /** Режим `/work`: CLI-агент с полным контролем над репозиторием. */
+  readonly workMode = computed(() => this.thread()?.accessMode === 'work');
   readonly closable = input(false);
   /**
    * `console` — пульт на всю ширину (V3-09); `phone` — чат внутри пульта-«телефона» (V3-11a):
@@ -766,6 +785,9 @@ export class ChatPanelComponent {
       this.pendingUserText.set(null);
       this.composer()?.clearAttachments();
       this.upsertMessage(response.message);
+      if (response.thread) {
+        this.threadUpdated.emit(response.thread);
+      }
       // V3-18: ответ — реплика `QUEUED`; текст допечатает поток, итог придёт `chat.message`.
       if (response.reply) {
         this.upsertMessage(response.reply);
