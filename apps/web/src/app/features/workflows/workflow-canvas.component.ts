@@ -2,17 +2,21 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  inject,
   input,
   output,
   viewChild,
 } from '@angular/core';
-import type {
-  GraphEdgeV3,
-  GraphNodeV3,
-  NodeCatalogItem,
-  NodeKind,
-  WorkflowGraph,
-  WorkflowRunProgress,
+import {
+  MAIN_PORT,
+  MAIN_PORT_DEF,
+  type GraphEdgeV3,
+  type GraphNodeV3,
+  type NodeCatalogItem,
+  type NodeKind,
+  type NodePort,
+  type WorkflowGraph,
+  type WorkflowRunProgress,
 } from '@elsync/shared';
 import {
   FCanvasComponent,
@@ -23,6 +27,36 @@ import {
   FZoomDirective,
 } from '@foblex/flow';
 import { TranslatePipe } from '@ngx-translate/core';
+import { I18nService } from '../../core/i18n.service';
+
+/** Порты узла на холсте (V3-14): из каталога, иначе по виду; плюс порты существующих рёбер. */
+export interface CanvasNodePorts {
+  inputs: NodePort[];
+  outputs: NodePort[];
+  /** Только `main` на входе и выходе — компактный узел с коннекторами по центру. */
+  simple: boolean;
+}
+
+/** Новое ребро с холста: коннекторы `out:<nodeId>:<port>` → `in:<nodeId>:<port>`. */
+export interface CanvasEdgeCreate {
+  from: string;
+  fromPort: string;
+  to: string;
+  toPort: string;
+}
+
+/** `out:<nodeId>:<port>` / `in:<nodeId>:<port>` → `{ nodeId, port }`. */
+export function parseConnectorId(
+  id: string,
+  side: 'in' | 'out',
+): { nodeId: string; port: string } | null {
+  const prefix = `${side}:`;
+  if (!id.startsWith(prefix)) return null;
+  const rest = id.slice(prefix.length);
+  const sep = rest.lastIndexOf(':');
+  if (sep <= 0) return null;
+  return { nodeId: rest.slice(0, sep), port: rest.slice(sep + 1) };
+}
 
 /** Холст графа сценария на базе @foblex/flow (§14.2). */
 @Component({
@@ -93,6 +127,26 @@ import { TranslatePipe } from '@ngx-translate/core';
       right: -7px;
       cursor: crosshair;
     }
+
+    /* Именованные порты (If/Merge): коннектор на краю узла напротив подписи порта
+       (padding узла 14px + половина коннектора 7px). Размер 14×14 — тот же (FF1010). */
+    .els-port-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 18px;
+    }
+
+    .els-port-row > .els-connector--target {
+      left: -21px;
+      top: calc(50% - 7px);
+    }
+
+    .els-port-row > .els-connector--source {
+      right: -21px;
+      top: calc(50% - 7px);
+    }
   `,
   template: `
     <div class="relative h-full w-full min-h-[420px] bg-[var(--el-bg-canvas)]">
@@ -138,24 +192,28 @@ import { TranslatePipe } from '@ngx-translate/core';
               [attr.data-node-status]="node.status"
               (click)="selectNode(node.id, $event)"
             >
-              @if (hasTargetConnector(node.id, node.nodeType)) {
-                <div
-                  fConnector
-                  fConnectorType="target"
-                  [fConnectorId]="targetConnectorId(node.id)"
-                  fConnectorConnectableSide="left"
-                  class="els-connector els-connector--target"
-                ></div>
-              }
-
-              @if (hasSourceConnector(node.id, node.nodeType)) {
-                <div
-                  fConnector
-                  fConnectorType="source"
-                  [fConnectorId]="sourceConnectorId(node.id)"
-                  fConnectorConnectableSide="right"
-                  class="els-connector els-connector--source"
-                ></div>
+              @let ports = nodePorts(node);
+              @if (ports.simple) {
+                @for (port of ports.inputs; track port.name) {
+                  <div
+                    fConnector
+                    fConnectorType="target"
+                    [fConnectorId]="targetConnectorId(node.id, port.name)"
+                    fConnectorConnectableSide="left"
+                    class="els-connector els-connector--target"
+                    [attr.data-port]="port.name"
+                  ></div>
+                }
+                @for (port of ports.outputs; track port.name) {
+                  <div
+                    fConnector
+                    fConnectorType="source"
+                    [fConnectorId]="sourceConnectorId(node.id, port.name)"
+                    fConnectorConnectableSide="right"
+                    class="els-connector els-connector--source"
+                    [attr.data-port]="port.name"
+                  ></div>
+                }
               }
 
               <div class="flex items-start justify-between gap-2">
@@ -179,6 +237,52 @@ import { TranslatePipe } from '@ngx-translate/core';
               <div class="mt-1 truncate font-mono text-[11px] text-[var(--el-text-muted)]">
                 {{ node.nodeType }}
               </div>
+
+              @if (!ports.simple) {
+                <div
+                  class="mt-2 flex items-start justify-between gap-3 text-[10px]"
+                  data-testid="node-ports"
+                >
+                  <div class="flex flex-col gap-1">
+                    @for (port of ports.inputs; track port.name) {
+                      <div class="els-port-row text-[var(--el-text-muted)]">
+                        <div
+                          fConnector
+                          fConnectorType="target"
+                          [fConnectorId]="targetConnectorId(node.id, port.name)"
+                          fConnectorConnectableSide="left"
+                          class="els-connector els-connector--target"
+                          [attr.data-port]="port.name"
+                        ></div>
+                        <span data-testid="port-label-in">{{ portLabel(port) }}</span>
+                      </div>
+                    }
+                  </div>
+                  <div class="flex flex-col items-end gap-1">
+                    @for (port of ports.outputs; track port.name) {
+                      <div class="els-port-row justify-end text-[var(--el-text-muted)]">
+                        @if (portCount(node.id, port.name); as count) {
+                          <span
+                            class="rounded bg-[rgba(47,129,247,0.16)] px-1 font-mono text-[var(--el-accent)]"
+                            data-testid="port-badge"
+                            [attr.data-port]="port.name"
+                            >{{ count.value }}</span
+                          >
+                        }
+                        <span data-testid="port-label-out">{{ portLabel(port) }}</span>
+                        <div
+                          fConnector
+                          fConnectorType="source"
+                          [fConnectorId]="sourceConnectorId(node.id, port.name)"
+                          fConnectorConnectableSide="right"
+                          class="els-connector els-connector--source"
+                          [attr.data-port]="port.name"
+                        ></div>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
 
               <div
                 class="mt-2 flex items-center justify-between gap-2 border-t border-[var(--el-border)] pt-1.5 text-[11px]"
@@ -263,10 +367,14 @@ export class WorkflowCanvasComponent {
   readonly runProgress = input<WorkflowRunProgress | null>(null);
   readonly nodes = input<NodeCatalogItem[]>([]);
   readonly selectedNodeId = input<string | null>(null);
+  /** V3-14: items по выходным портам за текущий запуск (`nodeId → port → n`). */
+  readonly portCounts = input<Readonly<Record<string, Readonly<Record<string, number>>>>>({});
 
   readonly nodeSelected = output<string | null>();
   readonly nodesMoved = output<Array<{ id: string; position: { x: number; y: number } }>>();
-  readonly edgeCreated = output<{ from: string; to: string }>();
+  readonly edgeCreated = output<CanvasEdgeCreate>();
+
+  private readonly i18n = inject(I18nService);
 
   private readonly canvasRef = viewChild(FCanvasComponent);
   private readonly zoomRef = viewChild(FZoomDirective);
@@ -274,6 +382,37 @@ export class WorkflowCanvasComponent {
   private hasFittedInitial = false;
 
   readonly totalItems = computed(() => this.runProgress()?.itemsTotal ?? null);
+
+  private readonly catalogByKey = computed(() => {
+    const map = new Map<string, NodeCatalogItem>();
+    for (const item of this.nodes()) map.set(item.manifest.key, item);
+    return map;
+  });
+
+  /** Порты всех узлов графа: каталог → вид узла, плюс порты из рёбер (узел вне каталога). */
+  private readonly portsByNodeId = computed(() => {
+    const map = new Map<string, CanvasNodePorts>();
+    const graph = this.graph();
+    for (const node of graph.nodes) {
+      const manifest = this.catalogByKey().get(node.nodeType)?.manifest;
+      const kind = this.resolveKind(node.nodeType);
+      const inputs = [...(manifest?.inputPorts ?? (kind === 'TRIGGER' ? [] : [MAIN_PORT_DEF]))];
+      const outputs = [
+        ...(manifest?.outputPorts ?? (kind === 'DESTINATION' ? [] : [MAIN_PORT_DEF])),
+      ];
+      for (const edge of graph.edges) {
+        if (edge.to === node.id && !inputs.some((p) => p.name === edge.toPort)) {
+          inputs.push({ name: edge.toPort, label: { ru: edge.toPort, en: edge.toPort } });
+        }
+        if (edge.from === node.id && !outputs.some((p) => p.name === edge.fromPort)) {
+          outputs.push({ name: edge.fromPort, label: { ru: edge.fromPort, en: edge.fromPort } });
+        }
+      }
+      const simple = [...inputs, ...outputs].every((p) => p.name === MAIN_PORT);
+      map.set(node.id, { inputs, outputs, simple });
+    }
+    return map;
+  });
 
   private readonly nodeKindsByKey = computed(() => {
     const map = new Map<string, NodeKind>();
@@ -283,46 +422,35 @@ export class WorkflowCanvasComponent {
     return map;
   });
 
-  private readonly incomingNodeIds = computed(() => {
-    const set = new Set<string>();
-    for (const edge of this.graph().edges) {
-      set.add(edge.to);
-    }
-    return set;
-  });
-
-  private readonly outgoingNodeIds = computed(() => {
-    const set = new Set<string>();
-    for (const edge of this.graph().edges) {
-      set.add(edge.from);
-    }
-    return set;
-  });
-
-  targetConnectorId(nodeId: string): string {
-    return `in:${nodeId}`;
+  nodePorts(node: GraphNodeV3): CanvasNodePorts {
+    return this.portsByNodeId().get(node.id) ?? { inputs: [], outputs: [], simple: true };
   }
 
-  sourceConnectorId(nodeId: string): string {
-    return `out:${nodeId}`;
+  portLabel(port: NodePort): string {
+    return this.i18n.localizedText(port.label, port.name);
+  }
+
+  /** Бейдж порта: `{ value }` (0 тоже показывается), `null` — запуска не было. */
+  portCount(nodeId: string, port: string): { value: number } | null {
+    const counts = this.portCounts()[nodeId];
+    if (!counts) return null;
+    return { value: counts[port] ?? 0 };
+  }
+
+  targetConnectorId(nodeId: string, port: string = MAIN_PORT): string {
+    return `in:${nodeId}:${port}`;
+  }
+
+  sourceConnectorId(nodeId: string, port: string = MAIN_PORT): string {
+    return `out:${nodeId}:${port}`;
   }
 
   edgeSourceConnectorId(edge: GraphEdgeV3): string {
-    return this.sourceConnectorId(edge.from);
+    return this.sourceConnectorId(edge.from, edge.fromPort);
   }
 
   edgeTargetConnectorId(edge: GraphEdgeV3): string {
-    return this.targetConnectorId(edge.to);
-  }
-
-  hasTargetConnector(nodeId: string, nodeType: string): boolean {
-    if (this.incomingNodeIds().has(nodeId)) return true;
-    return this.resolveKind(nodeType) !== 'TRIGGER';
-  }
-
-  hasSourceConnector(nodeId: string, nodeType: string): boolean {
-    if (this.outgoingNodeIds().has(nodeId)) return true;
-    return this.resolveKind(nodeType) !== 'DESTINATION';
+    return this.targetConnectorId(edge.to, edge.toPort);
   }
 
   resolveKind(nodeType: string): NodeKind {
@@ -391,10 +519,15 @@ export class WorkflowCanvasComponent {
 
   onCreateConnection(event: FCreateConnectionEvent): void {
     if (!event.targetId) return;
-    const from = event.sourceId.startsWith('out:') ? event.sourceId.slice(4) : null;
-    const to = event.targetId.startsWith('in:') ? event.targetId.slice(3) : null;
-    if (from && to && from !== to) {
-      this.edgeCreated.emit({ from, to });
+    const from = parseConnectorId(event.sourceId, 'out');
+    const to = parseConnectorId(event.targetId, 'in');
+    if (from && to && from.nodeId !== to.nodeId) {
+      this.edgeCreated.emit({
+        from: from.nodeId,
+        fromPort: from.port,
+        to: to.nodeId,
+        toPort: to.port,
+      });
     }
   }
 

@@ -18,10 +18,15 @@ import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { NodeDefinition as ElementDefinition } from '../generated/prisma/client.js';
 import type { DefinedElement } from './define-node.js';
-import type { ManipulatorHandler, ReceiverHandler, SourceHandler } from './node-handler.js';
+import type {
+  ActionHandlerV3,
+  ManipulatorHandler,
+  ReceiverHandler,
+  SourceHandler,
+} from './node-handler.js';
 import { BUILTIN_ELEMENTS } from './index.js';
 
-export type ElementHandler = SourceHandler | ManipulatorHandler | ReceiverHandler;
+export type ElementHandler = SourceHandler | ManipulatorHandler | ReceiverHandler | ActionHandlerV3;
 
 export interface RegisteredElement {
   definition: DefinedElement;

@@ -613,6 +613,10 @@
       "DAG_STEP_INSPECTOR": {
         "TITLE": "DAG runner: step and per-port batch",
         "DESC": "Fan-out/fan-in of one root item, items per port, inactive If branch — SKIPPED without error"
+      },
+      "FLOW_BRANCH_MERGE": {
+        "TITLE": "If / Merge: branching and joining",
+        "DESC": "If node with True/False ports, Merge with two inputs, live per-port item badges"
       }
     },
     "WORKTREE_V3": {
@@ -647,6 +651,10 @@
       "BRANCH_INACTIVE": "BRANCH_INACTIVE — branch not activated",
       "MERGED_INPUT": "Destination input: 2 items from two branches (one rootItemId)",
       "EMPTY": "No steps"
+    },
+    "FLOW": {
+      "RUN_BADGES": "Run of 12 items: 9 → “True”, 3 → “False”, Merge joined 12",
+      "NO_RUN": "No run yet — no port badges"
     }
   },
   "EXEC_DATA": {

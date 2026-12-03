@@ -1103,6 +1103,172 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     expect(input.items.map((i) => i.meta?.producedBy?.nodeId).sort()).toEqual([left, right].sort());
   });
 
+  async function createV2Workflow(
+    name: string,
+    nodes: Array<[string, string, unknown]>,
+    edges: Array<[string, string, string, string]>,
+  ): Promise<string> {
+    const created = await api('POST', '/workflows', {
+      folderId: INBOX_FOLDER_ID,
+      name,
+      executionMode: 'auto',
+      concurrency: 1,
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const workflowId = WorkflowDetailSchema.parse(created.json).workflow.id;
+    const saved = await api('PUT', `/workflows/${workflowId}/draft-graph`, {
+      schemaVersion: 2,
+      nodes: nodes.map(([id, nodeType, config], i) => ({
+        id,
+        nodeType,
+        nodeVersion: '1.0.0',
+        label: nodeType,
+        config,
+        contextMode: 'result_only',
+        status: 'DRAFT',
+        approved: true,
+        position: { x: i * 200, y: 0 },
+      })),
+      edges: edges.map(([from, fromPort, to, toPort]) => ({
+        id: randomUUID(),
+        from,
+        fromPort,
+        to,
+        toPort,
+      })),
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    return workflowId;
+  }
+
+  it('V3-14: If → две ветки → Merge(append): неактивная ветка — SKIPPED/BRANCH_INACTIVE, не PARTIAL', async () => {
+    const [trig, cond, left, right, merge, dst] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    const workflowId = await createV2Workflow(
+      'If → Merge',
+      [
+        [trig, 'test.items.trigger', { count: 4 }],
+        [
+          cond,
+          'flow.if.action',
+          { conditions: [{ field: 'text', operator: 'regex', value: '^raw-[13]$' }] },
+        ],
+        [left, 'test.work.manip.action', { suffix: '-T' }],
+        [right, 'test.work.manip.action', { suffix: '-F' }],
+        [merge, 'flow.merge.action', { mode: 'append' }],
+        [dst, 'test.sink.destination', {}],
+      ],
+      [
+        [trig, 'main', cond, 'main'],
+        [cond, 'true', left, 'main'],
+        [cond, 'false', right, 'main'],
+        [left, 'main', merge, '0'],
+        [right, 'main', merge, '1'],
+        [merge, 'main', dst, 'main'],
+      ],
+    );
+    const run = RunViewSchema.parse((await api('POST', `/routines/${workflowId}/runs`, {})).json);
+    await waitUntil(async () => {
+      const status = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status;
+      return status === 'SUCCEEDED' || status === 'PARTIAL' || status === 'PAUSED_ALERT';
+    });
+    const view = RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json);
+    expect(view).toMatchObject({ status: 'SUCCEEDED', itemsDone: 4, itemsSkipped: 0 });
+    expect(deliveredItems.sort()).toEqual(['item-1', 'item-2', 'item-3', 'item-4']);
+
+    const steps = await prisma.workflowRunStep.findMany({
+      where: { workflowRunId: run.id },
+      include: { runItem: { select: { itemKey: true } } },
+    });
+    const stepOf = (nodeKey: string, itemKey: string) =>
+      steps.find((st) => st.nodeKey === nodeKey && st.runItem.itemKey === itemKey);
+    // item-1 → «Да»: ветка «Нет» неактивна
+    expect(stepOf(left, 'item-1')?.status).toBe('SUCCEEDED');
+    expect(stepOf(right, 'item-1')).toMatchObject({
+      status: 'SKIPPED',
+      error: { code: 'BRANCH_INACTIVE' },
+    });
+    expect(stepOf(left, 'item-2')?.status).toBe('SKIPPED');
+    // Merge получил item на вход 0 (item-1) и на вход 1 (item-2)
+    const mergeInput = async (itemKey: string) =>
+      ExecutionSnapshotViewSchema.parse(
+        (
+          await api(
+            'GET',
+            `/runs/${run.id}/snapshots/${stepOf(merge, itemKey)?.inputSnapshotId ?? ''}`,
+          )
+        ).json,
+      );
+    expect((await mergeInput('item-1')).ports).toEqual({ '0': 1 });
+    const second = await mergeInput('item-2');
+    expect(second.ports).toEqual({ '1': 1 });
+    expect(second.items[0]?.json['text']).toBe('raw-2-F');
+    // Выход If — тот же item (passthrough): itemId не меняется
+    const ifOut = await prisma.executionSnapshot.findUniqueOrThrow({
+      where: { id: stepOf(cond, 'item-3')?.outputSnapshotId ?? '' },
+    });
+    const ifPorts = unpackSnapshot(ifOut.payload)?.ports ?? {};
+    expect(Object.keys(ifPorts)).toEqual(['true']);
+    const trigOut = await prisma.executionSnapshot.findUniqueOrThrow({
+      where: { id: stepOf(trig, 'item-3')?.outputSnapshotId ?? '' },
+    });
+    expect(ifPorts['true']?.[0]?.meta?.itemId).toBe(
+      unpackSnapshot(trigOut.payload)?.ports['main']?.[0]?.meta?.itemId,
+    );
+  });
+
+  it('V3-14: Merge(merge_by_root) сливает ветки одного root item по meta.rootItemId', async () => {
+    const [trig, left, right, merge, dst] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    const workflowId = await createV2Workflow(
+      'Merge by root',
+      [
+        [trig, 'test.items.trigger', { count: 3 }],
+        [left, 'test.work.manip.action', { suffix: '-L' }],
+        [right, 'test.history.manip.action', {}],
+        [merge, 'flow.merge.action', { mode: 'merge_by_root' }],
+        [dst, 'test.sink.destination', {}],
+      ],
+      [
+        [trig, 'main', left, 'main'],
+        [trig, 'main', right, 'main'],
+        [left, 'main', merge, '0'],
+        [right, 'main', merge, '1'],
+        [merge, 'main', dst, 'main'],
+      ],
+    );
+    const run = RunViewSchema.parse((await api('POST', `/routines/${workflowId}/runs`, {})).json);
+    await waitUntil(async () => {
+      return RunViewSchema.parse((await api('GET', `/runs/${run.id}`)).json).status === 'SUCCEEDED';
+    });
+    // По одному слитому item на root item (а не по item на ветку)
+    expect(deliveredItems.sort()).toEqual(['item-1', 'item-2', 'item-3']);
+    const dstStep = await prisma.workflowRunStep.findFirstOrThrow({
+      where: { workflowRunId: run.id, nodeKey: dst, runItem: { itemKey: 'item-2' } },
+    });
+    const input = ExecutionSnapshotViewSchema.parse(
+      (await api('GET', `/runs/${run.id}/snapshots/${dstStep.inputSnapshotId ?? ''}`)).json,
+    );
+    expect(input.items).toHaveLength(1);
+    const [merged] = input.items;
+    // json второго входа поверх первого; lineage — через вход 0 к item триггера
+    expect(merged?.json['text']).toBe('hist(0):raw-2');
+    expect(merged?.meta?.producedBy?.nodeId).toBe(merge);
+    expect(merged?.meta?.lineage).toHaveLength(2);
+    expect(merged?.meta?.rootItemId).toBe(merged?.meta?.lineage[0]);
+  });
+
   it('рестарт посреди перечисления источника → недостающие items досоздаются без дублей', async () => {
     const { routineId, versionId, srcId, manipId, dstId } = await createThreeNodeRoutine({
       name: 'Обрыв перечисления',

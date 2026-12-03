@@ -104,6 +104,16 @@ interface SourceInfo {
   transferMode: TransferMode;
 }
 
+/** Бейджи веток: все выходные порты узла (неактивные — 0) + фактические порты снапшота. */
+function outputPortCounts(
+  output: SnapshotPorts,
+  declared: readonly string[],
+): Record<string, number> {
+  const counts: Record<string, number> = Object.fromEntries(declared.map((p) => [p, 0]));
+  for (const [port, items] of Object.entries(output)) counts[port] = items.length;
+  return counts;
+}
+
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
@@ -927,6 +937,7 @@ export class RunExecutorService {
             rootItemId: item.id,
             status: 'SUCCEEDED',
             attempt,
+            ports: outputPortCounts(output, node.ports.outputs),
           },
           { runId },
         );
@@ -1262,8 +1273,13 @@ export class RunExecutorService {
       return;
     }
 
-    // Условные записи: QUEUED, выставленный параллельным подтверждением/retry, не перетирается
-    const notRequeued = { id: runId, status: { not: 'QUEUED' as const } };
+    // Условные записи: только пока запуск активен. QUEUED (параллельное подтверждение/retry) и
+    // итог, записанный параллельным решением алерта (skip_step → PARTIAL), не перетираются:
+    // счётчики выше прочитаны до этого решения и могли устареть.
+    const notRequeued = {
+      id: runId,
+      status: { in: ['RUNNING' as const, 'AWAITING_CONFIRM' as const, 'PAUSED_ALERT' as const] },
+    };
 
     if (openAlerts > 0) {
       await this.prisma.workflowRun.updateMany({

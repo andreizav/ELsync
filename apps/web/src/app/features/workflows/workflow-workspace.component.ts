@@ -27,7 +27,7 @@ import { ApiService } from '../../core/api.service';
 import { RealtimeService } from '../../core/realtime.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { NodeConfigFormComponent } from './node-config-form.component';
-import { WorkflowCanvasComponent } from './workflow-canvas.component';
+import { WorkflowCanvasComponent, type CanvasEdgeCreate } from './workflow-canvas.component';
 import { WorkflowJobPanelComponent } from './workflow-job-panel.component';
 import { RunStepLogComponent } from './run-step-log.component';
 import { apiErrorMessage } from '../../core/api-error';
@@ -157,6 +157,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
             <els-workflow-canvas
               [graph]="activeGraph()"
               [runProgress]="runProgress()"
+              [portCounts]="portCounts()"
               [nodes]="store.nodes()"
               [selectedNodeId]="selectedNodeId()"
               (nodeSelected)="selectedNodeId.set($event)"
@@ -407,6 +408,8 @@ export class WorkflowWorkspaceComponent {
 
   readonly selectedNodeId = signal<string | null>(null);
   readonly runProgress = signal<WorkflowRunProgress | null>(null);
+  /** V3-14: items по выходным портам узлов за текущий запуск (живые бейджи веток If/Merge). */
+  readonly portCounts = signal<Record<string, Record<string, number>>>({});
   readonly startingRun = signal(false);
   readonly cancellingRun = signal(false);
   readonly confirmingStepId = signal<string | null>(null);
@@ -473,6 +476,7 @@ export class WorkflowWorkspaceComponent {
       const id = this.routeWorkflowId();
       this.selectedNodeId.set(null);
       this.runProgress.set(null);
+      this.portCounts.set({});
       this.pendingConfirms.set([]);
       this.releaseRunRoom?.();
       this.releaseRunRoom = null;
@@ -544,7 +548,12 @@ export class WorkflowWorkspaceComponent {
       .on('workflow.run.step.updated')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((ev) => {
-        if (ev.workflowRunId !== this.activeRunId || ev.status === 'AWAITING_CONFIRM') return;
+        if (ev.workflowRunId !== this.activeRunId) return;
+        const ports = ev.ports;
+        if (ev.status === 'SUCCEEDED' && ports) {
+          this.portCounts.update((all) => addPortCounts(all, ev.nodeId, ports));
+        }
+        if (ev.status === 'AWAITING_CONFIRM') return;
         this.pendingConfirms.update((list) => list.filter((c) => c.stepId !== ev.stepId));
       });
 
@@ -590,6 +599,7 @@ export class WorkflowWorkspaceComponent {
     try {
       const run = await this.api.startWorkflowRun(current.workflow.id);
       this.subscribeRunRoom(run.id);
+      this.portCounts.set({});
       this.runProgress.set({
         workflowRunId: run.id,
         status: run.status,
@@ -667,11 +677,18 @@ export class WorkflowWorkspaceComponent {
     return this.activeGraph().nodes.find((n) => n.id === nodeId)?.label ?? nodeId;
   }
 
-  async onEdgeCreated(edge: { from: string; to: string }): Promise<void> {
+  async onEdgeCreated(edge: CanvasEdgeCreate): Promise<void> {
     const current = this.detail();
     if (!current || current.workflow.status !== 'DRAFT') return;
     const graph = this.activeGraph();
-    if (graph.edges.some((e) => e.from === edge.from && e.to === edge.to)) return;
+    const duplicate = graph.edges.some(
+      (e) =>
+        e.from === edge.from &&
+        e.to === edge.to &&
+        e.fromPort === edge.fromPort &&
+        e.toPort === edge.toPort,
+    );
+    if (duplicate) return;
 
     const updatedGraph: WorkflowGraph = {
       ...graph,
@@ -681,9 +698,9 @@ export class WorkflowWorkspaceComponent {
         {
           id: crypto.randomUUID(),
           from: edge.from,
-          fromPort: 'main',
+          fromPort: edge.fromPort,
           to: edge.to,
-          toPort: 'main',
+          toPort: edge.toPort,
         },
       ],
     };
@@ -817,4 +834,15 @@ export class WorkflowWorkspaceComponent {
     this.pendingConfirms.set([]);
     this.releaseRunRoom = this.realtime.joinRoom(`run:${runId}` as RealtimeRoom);
   }
+}
+
+/** Счётчики портов шага добавляются к накопленным за запуск (`nodeId → port → n`). */
+export function addPortCounts(
+  all: Readonly<Record<string, Record<string, number>>>,
+  nodeId: string,
+  ports: Readonly<Record<string, number>>,
+): Record<string, Record<string, number>> {
+  const current = { ...(all[nodeId] ?? {}) };
+  for (const [port, n] of Object.entries(ports)) current[port] = (current[port] ?? 0) + n;
+  return { ...all, [nodeId]: current };
 }

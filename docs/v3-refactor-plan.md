@@ -159,9 +159,10 @@
   - *Что увидеть:* журнал шагов показывает батч `items[]` через ExecutionData viewer (из V3-03).
   - *Приёмка:* регрессия всех int-тестов движка U03 (MOVE_TO_CLOUD, AI-резолвер), новые тесты fan-in.
   - *Сделано:* граф v2 хранится нативно (downgrade `migrateGraphV2toV1` снят; строки v1 читаются через `migrateGraphV1toV2`, алиасы `/routines/*` — V2-представление поверх v2); проекции `edges.from_port/to_port`, `trigger_states.node_key`; валидатор на `findWorkflowGraphIssues` (fan-in, порты по каталогу, режимы активации триггера). Раннер: вход узла по `toPort`, V3-батч `ActionHandlerV3` + поштучный мост V2-манипуляторов, неактивная ветка → `SKIPPED` с `BRANCH_INACTIVE` (не PARTIAL), снапшоты `elsync.items/v3` (+ legacy через `fromLegacyPayload`), `GET /runs/:id/snapshots/:id` → `ExecutionSnapshotView`. MOVE_TO_CLOUD: квитанции всех активных Destination root item с `sha256 === contentSha256`, иначе `TRANSFER_RECEIPT_MISSING`/`TRANSFER_VERIFY_FAILED` → `PAUSED_ALERT`, аудит `delivery.move_to_cloud`/`delivery.kept`.
-- [ ] **V3-14 — `flow.if.action` и `flow.merge.action`** (`feat/v3-p2-flow-nodes`)
+- [x] **V3-14 — `flow.if.action` и `flow.merge.action`** (`feat/v3-p2-flow-nodes`)
   - *Что увидеть:* на холсте узел If с портами `true/false`, Merge с двумя входами; живые бейджи по веткам.
   - *Приёмка:* юнит + int (ветвление и слияние по `meta.rootItemId`).
+  - *Сделано:* контракты в `@elsync/shared/flow` (порты If `main → true/false`, Merge `0/1 → main`; операторы `equals…regex` с AND/OR; режимы `append | wait_all | merge_by_root`), порты в манифесте узла (`inputPorts/outputPorts`, сид → `node_definitions`), V3-батч-обработчики. Холст: коннектор 14×14 на каждый порт с подписью и живым бейджем items (`workflow.run.step.updated.ports`); рёбра создаются с портами. Фикс гонки `finalizePass` ↔ `skip_step` (итог алерта не перетирается).
 - [ ] **V3-15 — Триггеры как узлы графа** (`feat/v3-p2-triggers`)
   - `webhook.http.trigger` (`/webhooks/:namespace/:path`, токен на триггер, nginx location), `schedule.cron.trigger`, `chat.command.trigger`; `local.folder.trigger`/`gdrive.folder.trigger` с `activation`; типизированные контракты-заглушки `whatsapp.baileys.trigger`, `telegram.teleproto.trigger`.
   - *Что увидеть:* в инспекторе вебхук-триггера — URL + «Скопировать curl»; вызов curl → запуск виден в пульте.

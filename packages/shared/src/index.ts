@@ -24,6 +24,7 @@ export * from './instructions.js';
 export * from './mcp.js';
 export * from './memory.js';
 export * from './node.js';
+export * from './flow.js';
 export * from './origin.js';
 export * from './payload.js';
 export * from './realtime.js';

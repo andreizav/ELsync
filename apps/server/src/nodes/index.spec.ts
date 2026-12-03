@@ -17,6 +17,8 @@ describe('BUILTIN_ELEMENTS', () => {
   it('содержит ровно встроенные элементы §10.7', () => {
     expect(BUILTIN_ELEMENTS.map((e) => e.manifest.key).sort()).toEqual(
       [
+        'flow.if.action',
+        'flow.merge.action',
         'gdrive.folder.destination',
         'gdrive.folder.trigger',
         'image.grayscale.action',
@@ -66,8 +68,10 @@ describe('BUILTIN_ELEMENTS', () => {
   });
 
   it('встроенные манипуляторы имеют явный exposure для API и MCP, источники и приёмники — нет', () => {
+    // V3-14: узлы управления потоком (If/Merge) живут только в графе — закрыты для API/MCP
+    const graphOnly = new Set(['flow.if.action', 'flow.merge.action']);
     for (const { manifest } of BUILTIN_ELEMENTS) {
-      const exposed = manifest.kind === 'MANIPULATOR';
+      const exposed = manifest.kind === 'MANIPULATOR' && !graphOnly.has(manifest.key);
       expect(elementExposure(manifest), manifest.key).toEqual({
         api: exposed,
         mcp: exposed,
