@@ -309,7 +309,7 @@ export class CreateRoutineDialogComponent {
       model: { agent: this.agent, ...(modelId && { modelId }) },
     });
     const routineId = job.prompt.routineId;
-    if (!routineId) throw new Error('сервер не вернул рутину задачи');
+    if (!routineId) throw new Error('сервер не вернул сценарий задачи');
     const name = this.name.trim();
     if (name || this.executionMode !== 'auto') {
       await this.api.updateRoutine(routineId, {

@@ -178,8 +178,8 @@ describe('ChatPanelComponent (§14.8)', () => {
     const createElement = root.querySelector<HTMLButtonElement>(
       '[data-testid="draft-prompt-create-element"]',
     );
-    expect(testRoutine?.textContent).toContain('Протестировать в создании рутины');
-    expect(createElement?.textContent).toContain('Создать элемент по промпту');
+    expect(testRoutine?.textContent).toContain('Протестировать в создании сценария');
+    expect(createElement?.textContent).toContain('Создать узел по промпту');
 
     testRoutine?.click();
     expect(dialogs.openCreateRoutine).toHaveBeenCalledWith({
