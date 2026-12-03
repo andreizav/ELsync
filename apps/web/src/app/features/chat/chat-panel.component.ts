@@ -397,23 +397,6 @@ const CONSOLE_HINTS: readonly string[] = [
         [class.w-full]="isConsole()"
         [class.max-w-3xl]="isConsole() && !isPhone()"
       >
-        <div
-          class="mb-1.5 flex items-center gap-2 text-xs"
-          [class.text-[var(--el-danger)]]="workMode()"
-          [class.text-[var(--el-text-muted)]]="!workMode()"
-          data-testid="chat-access-mode"
-        >
-          <span
-            class="rounded border px-1.5 py-px font-mono font-semibold"
-            [class.border-[var(--el-danger)]]="workMode()"
-            [class.border-[var(--el-border)]]="!workMode()"
-          >
-            {{ (workMode() ? 'CHAT.ACCESS.WORK_BADGE' : 'CHAT.ACCESS.READ_BADGE') | translate }}
-          </span>
-          <span>{{
-            (workMode() ? 'CHAT.ACCESS.WORK_HINT' : 'CHAT.ACCESS.READ_HINT') | translate
-          }}</span>
-        </div>
         <els-chat-composer
           #composer
           [(text)]="draftText"
@@ -423,6 +406,8 @@ const CONSOLE_HINTS: readonly string[] = [
           [targetUnavailable]="targetUnavailable()"
           [busy]="sending() || replying()"
           [usedTokens]="usedTokens()"
+          [accessMode]="workMode() ? 'work' : 'read'"
+          (command)="sendCommand($event)"
           (send)="submitMessage($event)"
           (selectTarget)="onTargetSelected($event.target)"
           (connectModels)="connectModels()"
@@ -752,7 +737,14 @@ export class ChatPanelComponent {
     }
   }
 
-  async submitMessage(submit: ComposerSubmit): Promise<void> {
+  /** Команда из меню «/»: отправляется как сообщение, черновик и вложения не трогаются. */
+  async sendCommand(text: string): Promise<void> {
+    const draft = this.draftText();
+    await this.submitMessage({ text, attachments: [] }, true);
+    this.draftText.set(draft);
+  }
+
+  async submitMessage(submit: ComposerSubmit, isCommand = false): Promise<void> {
     const text = submit.text.trim();
     const target = this.selectedTarget();
     if (!text || !target || this.sending() || this.targetUnavailable()) return;
@@ -783,7 +775,7 @@ export class ChatPanelComponent {
         ...(submit.attachments.length > 0 && { attachments: submit.attachments }),
       });
       this.pendingUserText.set(null);
-      this.composer()?.clearAttachments();
+      if (!isCommand) this.composer()?.clearAttachments();
       this.upsertMessage(response.message);
       if (response.thread) {
         this.threadUpdated.emit(response.thread);

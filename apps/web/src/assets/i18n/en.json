@@ -383,10 +383,9 @@
     "ATTACH_NOT_TEXT": "“{{name}}” is not a text file; binary files will go through artifacts",
     "REPLYING": "Assistant is replying…",
     "ACCESS": {
-      "READ_BADGE": "READ",
-      "READ_HINT": "Read-only. /work — full control of the project",
-      "WORK_BADGE": "WORK",
-      "WORK_HINT": "Full control: the agent edits and deletes files and runs commands. /read — go back"
+      "MENU": "Chat commands",
+      "READ_HINT": "Read-only: the agent looks at the project, changes nothing",
+      "WORK_HINT": "Full control: the agent edits and deletes files and runs commands"
     }
   },
   "VOICE": {

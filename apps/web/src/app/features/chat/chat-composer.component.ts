@@ -15,10 +15,12 @@ import {
   CHAT_ATTACHMENT_MAX_FILES,
   CHAT_ATTACHMENT_MAX_TOTAL_BYTES,
   ChatReplyLengthSchema,
+  type ChatAccessMode,
   type ChatAttachment,
   type ChatReplyLength,
 } from '@elsync/shared';
 import { estimateTokens } from '@elsync/shared/console-core';
+import { MatMenuModule } from '@angular/material/menu';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import type { ChatTargetOption } from '../../core/connected-models.service';
 import { VoiceButtonComponent } from '../../shared/voice-button/voice-button.component';
@@ -52,7 +54,7 @@ function formatSize(bytes: number): string {
  */
 @Component({
   selector: 'els-chat-composer',
-  imports: [TranslatePipe, VoiceButtonComponent, ModelPickerComponent],
+  imports: [TranslatePipe, MatMenuModule, VoiceButtonComponent, ModelPickerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div
@@ -135,6 +137,54 @@ function formatSize(bytes: number): string {
           </svg>
         </button>
 
+        <button
+          type="button"
+          class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border font-mono text-sm font-semibold hover:bg-[var(--el-bg-overlay)]"
+          [class.border-[var(--el-danger)]]="accessMode() === 'work'"
+          [class.text-[var(--el-danger)]]="accessMode() === 'work'"
+          [class.border-transparent]="accessMode() !== 'work'"
+          [class.text-[var(--el-text-muted)]]="accessMode() !== 'work'"
+          [matMenuTriggerFor]="commandMenu"
+          [disabled]="busy()"
+          [attr.aria-label]="'CHAT.ACCESS.MENU' | translate"
+          [attr.title]="
+            (accessMode() === 'work' ? 'CHAT.ACCESS.WORK_HINT' : 'CHAT.ACCESS.READ_HINT')
+              | translate
+          "
+          [attr.data-access]="accessMode()"
+          data-testid="composer-commands"
+        >
+          /
+        </button>
+        <mat-menu #commandMenu="matMenu" xPosition="after" yPosition="above">
+          @for (cmd of accessCommands; track cmd.mode) {
+            <button
+              mat-menu-item
+              type="button"
+              role="menuitemradio"
+              [attr.aria-checked]="accessMode() === cmd.mode"
+              [attr.data-testid]="'composer-command-' + cmd.mode"
+              (click)="command.emit(cmd.text)"
+            >
+              <span class="flex items-start gap-2 text-xs">
+                <span class="mt-0.5 w-3 shrink-0 text-[var(--el-accent)]" aria-hidden="true">{{
+                  accessMode() === cmd.mode ? '✓' : ''
+                }}</span>
+                <span class="flex flex-col">
+                  <span
+                    class="font-mono font-semibold"
+                    [class.text-[var(--el-danger)]]="cmd.mode === 'work'"
+                    >{{ cmd.text }}</span
+                  >
+                  <span class="text-[11px] text-[var(--el-text-muted)]">{{
+                    cmd.hint | translate
+                  }}</span>
+                </span>
+              </span>
+            </button>
+          }
+        </mat-menu>
+
         <els-model-picker
           [options]="options()"
           [selectedKey]="selectedKey()"
@@ -144,7 +194,7 @@ function formatSize(bytes: number): string {
         />
 
         <select
-          class="h-8 cursor-pointer rounded-full bg-transparent px-2 text-[11px] text-[var(--el-text-muted)] outline-none hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)] focus-visible:ring-1 focus-visible:ring-[var(--el-accent)]"
+          class="h-8 shrink-0 cursor-pointer rounded-full bg-transparent px-2 text-[11px] text-[var(--el-text-muted)] outline-none hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)] focus-visible:ring-1 focus-visible:ring-[var(--el-accent)]"
           data-testid="composer-reply-length"
           [attr.aria-label]="'CHAT.REPLY_LENGTH' | translate"
           [attr.title]="'CHAT.REPLY_LENGTH' | translate"
@@ -248,6 +298,14 @@ export class ChatComposerComponent {
   readonly placeholder = input('');
   /** Желаемая длина ответа ассистента (сохраняется родителем между сообщениями). */
   readonly replyLength = model<ChatReplyLength>('normal');
+  /** Режим доступа треда: `work` подсвечивает кнопку команд красным. */
+  readonly accessMode = input<ChatAccessMode>('read');
+  /** Выбрана команда из меню «/» (`/work`, `/read`) — родитель отправляет её в тред. */
+  readonly command = output<string>();
+  readonly accessCommands: readonly { mode: ChatAccessMode; text: string; hint: string }[] = [
+    { mode: 'work', text: '/work', hint: 'CHAT.ACCESS.WORK_HINT' },
+    { mode: 'read', text: '/read', hint: 'CHAT.ACCESS.READ_HINT' },
+  ];
 
   readonly send = output<ComposerSubmit>();
   readonly selectTarget = output<ChatTargetOption>();
