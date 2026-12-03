@@ -12,6 +12,8 @@ import {
   withCliModelArg,
   GEMINI_ALLOWED_SHELL_PREFIXES,
   GEMINI_DENIED_SHELL_PREFIXES,
+  buildAgyCliArgs,
+  buildAgyWorkspaceMcpConfig,
   buildGeminiCliArgs,
   buildGeminiPolicyToml,
   buildGeminiWorkspaceSettings,
@@ -271,5 +273,85 @@ describe('Gemini CLI (V3-11c)', () => {
       env: { ELSYNC_API_URL: 'http://127.0.0.1:3000', ELSYNC_JOB_TOKEN: 'job-tok' },
       trust: true,
     });
+  });
+
+  it('Antigravity CLI (agy) worktree: stream-json, accept-edits, --settings с allow/deny и --prompt=...', () => {
+    const args = buildAgyCliArgs({
+      prompt: '--Добавь узел',
+      systemPrompt: 'ПРАВИЛА',
+      cwd: '/tmp/wt',
+      authMode: 'subscription_login',
+      modelId: 'gemini-4-carbon-medium',
+      resumeSessionId: 'conv-123',
+    });
+    expect(args.slice(0, 5)).toEqual([
+      '--mode',
+      'accept-edits',
+      '--output-format',
+      'stream-json',
+      '--disable-slash-commands',
+    ]);
+    const settingsIdx = args.indexOf('--settings');
+    expect(settingsIdx).toBeGreaterThan(-1);
+    const settings = JSON.parse(args[settingsIdx + 1] ?? '{}') as {
+      agentMode: string;
+      modelProvider?: string;
+      trustedWorkspaces: string[];
+      permissions: { allow: string[]; deny: string[] };
+    };
+    expect(settings.agentMode).toBe('accept-edits');
+    expect(settings.modelProvider).toBeUndefined();
+    expect(settings.trustedWorkspaces).toEqual(['/tmp/wt']);
+    expect(settings.permissions.allow).toContain('mcp(elsync/*)');
+    expect(settings.permissions.allow).toContain('command(pnpm test)');
+    expect(settings.permissions.deny).toContain('command(git push)');
+    expect(settings.permissions.deny).toContain('read_file(.env)');
+    expect(settings.permissions.deny).toContain('read_url(*)');
+    expect(args).toContain('--model');
+    expect(args).toContain('gemini-4-carbon-medium');
+    expect(args).toContain('--conversation');
+    expect(args).toContain('conv-123');
+    expect(args.at(-1)).toBe('--prompt=ПРАВИЛА\n\n---\nЗадача:\n--Добавь узел');
+
+    const mcpCfg = JSON.parse(
+      buildAgyWorkspaceMcpConfig({
+        mcpBinPath: '/repo/apps/server/dist/mcp/stdio/main.js',
+        apiUrl: 'http://127.0.0.1:3000',
+        jobToken: 'job-tok',
+      }),
+    ) as { mcpServers: Record<string, unknown> };
+    expect(mcpCfg.mcpServers['elsync']).toEqual({
+      command: 'node',
+      args: ['/repo/apps/server/dist/mcp/stdio/main.js'],
+      env: { ELSYNC_API_URL: 'http://127.0.0.1:3000', ELSYNC_JOB_TOKEN: 'job-tok' },
+    });
+  });
+
+  it('Antigravity CLI (agy) read-only чат и api_key: запрет write/command/mcp и modelProvider=gemini', () => {
+    const args = buildReadOnlyChatArgsFor(
+      'GEMINI_CLI',
+      { prompt: '/вопрос', systemPrompt: 'SYS' },
+      { binPath: '/Users/test/.local/bin/agy', cwd: '/repo', authMode: 'api_key' },
+    );
+    expect(args).toContain('--disable-slash-commands');
+    expect(args).not.toContain('--mode');
+    const settingsIdx = args.indexOf('--settings');
+    const settings = JSON.parse(args[settingsIdx + 1] ?? '{}') as {
+      modelProvider?: string;
+      trustedWorkspaces?: string[];
+      permissions: { deny: string[] };
+    };
+    expect(settings.modelProvider).toBe('gemini');
+    expect(settings.trustedWorkspaces).toEqual(['/repo']);
+    expect(settings.permissions.deny).toEqual(
+      expect.arrayContaining([
+        'command(*)',
+        'write_file(*)',
+        'mcp(*)',
+        'read_url(*)',
+        'read_file(.env)',
+      ]),
+    );
+    expect(args.at(-1)).toBe('--prompt=SYS\n\n---\nЗадача:\n/вопрос');
   });
 });

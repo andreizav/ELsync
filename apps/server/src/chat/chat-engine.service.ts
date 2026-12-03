@@ -312,14 +312,23 @@ export class ChatEngineService {
       turns.at(-1)?.content ?? '',
     ].join('\n\n');
 
-    const args = buildReadOnlyChatArgsFor(cliAgent.type, {
-      prompt: promptText,
-      systemPrompt: CLI_SYSTEM_CONTRACT,
-      modelId: thread.target.modelId,
-    });
     // cwd = ELSYNC_REPO_DIR допустим исключительно в read-only режиме (Claude: `--permission-mode
-    // plan`, `--allowedTools Read,Glob,Grep`; Gemini: `--approval-mode plan`; без MCP), §1.12.
+    // plan`, `--allowedTools Read,Glob,Grep`; agy: `--settings` deny write/command/mcp; Gemini:
+    // `--approval-mode plan`; без MCP), §1.12.
     const repoDir = path.resolve(process.env['ELSYNC_REPO_DIR']?.trim() || process.cwd());
+    const args = buildReadOnlyChatArgsFor(
+      cliAgent.type,
+      {
+        prompt: promptText,
+        systemPrompt: CLI_SYSTEM_CONTRACT,
+        modelId: thread.target.modelId,
+      },
+      {
+        binPath: cliAgent.binPath,
+        cwd: repoDir,
+        authMode: cliAgent.authMode,
+      },
+    );
     const outcome = await this.cliRunner.runReadOnlyChat({
       tenantId,
       cliAgent,

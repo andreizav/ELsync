@@ -34,6 +34,7 @@ import { RealtimeService } from '../realtime/realtime.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { WorkflowsService } from '../workflows/workflows.service.js';
 import { toAgentInstructionView } from '../agents/agent-instruction-mapper.js';
+import { discoverClaudeBinary, discoverGeminiBinary } from '../agents/cli-agents.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { settingSecretName } from '../settings/settings.service.js';
 import {
@@ -1528,11 +1529,15 @@ export class WorktreeService {
     });
     if (existing) return existing.id;
 
+    const discoveredBin =
+      agentKind === 'gemini_cli'
+        ? (discoverGeminiBinary() ?? 'gemini')
+        : (discoverClaudeBinary() ?? 'claude');
     const created = await this.prisma.cliAgent.create({
       data: {
         tenantId,
         type,
-        binPath: agentKind === 'gemini_cli' ? 'gemini' : 'claude',
+        binPath: discoveredBin,
         isDefault: type === 'CLAUDE_CLI',
         authMode: 'subscription_login',
       },

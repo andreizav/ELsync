@@ -33,8 +33,11 @@ import { RedisService } from '../redis/redis.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { WorktreeService } from '../worktrees/worktree.service.js';
 import { CliAgentRunner, type CliRunOutcome } from './cli-agent-runner.service.js';
+import { isAgyBinary } from './cli-agents.service.js';
 import {
   buildAgentSystemPrompt,
+  buildAgyCliArgs,
+  buildAgyWorkspaceMcpConfig,
   buildClaudeCliArgs,
   buildGeminiCliArgs,
   buildGeminiPolicyToml,
@@ -289,8 +292,27 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
       });
 
       let cliArgs: string[];
-      if (isGemini) {
-        // MCP-шлюз elsync и политика инструментов — в файлах worktree (вне git).
+      if (isGemini && isAgyBinary(job.cliAgent.binPath)) {
+        // Antigravity CLI (`agy`): MCP-шлюз в `.agents/mcp_config.json` (вне git через exclude),
+        // политика инструментов — сессионный `--settings`.
+        await this.worktrees.ensureWorktreeGitExclude(job.worktree.path, '.agents/mcp_config.json');
+        const agentsDir = path.join(job.worktree.path, '.agents');
+        await mkdir(agentsDir, { recursive: true });
+        await writeFile(
+          path.join(agentsDir, 'mcp_config.json'),
+          buildAgyWorkspaceMcpConfig({ mcpBinPath, apiUrl, jobToken }),
+          { encoding: 'utf8', mode: 0o600 },
+        );
+        cliArgs = buildAgyCliArgs({
+          prompt: data.promptText,
+          systemPrompt,
+          cwd: job.worktree.path,
+          authMode: job.cliAgent.authMode,
+          modelId: explicitModelId,
+          resumeSessionId: data.mode === 'resume' ? job.cliSessionId : null,
+        });
+      } else if (isGemini) {
+        // Legacy Gemini CLI (`gemini`): MCP-шлюз и политика инструментов в файлах worktree (вне git).
         await this.worktrees.ensureWorktreeGitExclude(job.worktree.path, '.gemini/');
         const geminiDir = path.join(job.worktree.path, '.gemini');
         await mkdir(geminiDir, { recursive: true });

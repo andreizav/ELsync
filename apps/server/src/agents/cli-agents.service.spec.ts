@@ -7,10 +7,12 @@ import type { AuditService } from '../audit/audit.service.js';
 import type { PrismaService } from '../database/prisma.service.js';
 import {
   CliAgentsService,
+  discoverAgyBinary,
   discoverClaudeBinary,
   discoverCliBinary,
   discoverGeminiBinary,
   extractCliVersion,
+  isAgyBinary,
   type CliVersionExecutor,
 } from './cli-agents.service.js';
 
@@ -56,6 +58,83 @@ describe('CliAgentsService', () => {
       expect(found).toBe(path.join(realpathSync(installBin), 'gemini'));
       expect(found).not.toContain('fnm_multishells');
       expect(discoverCliBinary('gemini', path.join(dir, 'nope'))).toBeNull();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('discoverGeminiBinary предпочитает Antigravity CLI (agy) над устаревшим gemini', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'elsync-cli-agy-'));
+    try {
+      const { mkdir } = await import('node:fs/promises');
+      const geminiDir = path.join(dir, 'fnm');
+      const agyDir = path.join(dir, 'local-bin');
+      await mkdir(geminiDir, { recursive: true });
+      await mkdir(agyDir, { recursive: true });
+      const gemini = path.join(geminiDir, 'gemini');
+      const agy = path.join(agyDir, 'agy');
+      await writeFile(gemini, '#!/bin/sh\n', 'utf8');
+      await writeFile(agy, '#!/bin/sh\n', 'utf8');
+      await chmod(gemini, 0o755);
+      await chmod(agy, 0o755);
+
+      // Даже если каталог с legacy gemini идёт раньше в PATH, выбирается agy.
+      const combinedPath = `${geminiDir}${path.delimiter}${agyDir}`;
+      expect(discoverAgyBinary(combinedPath)).toBe(path.join(realpathSync(agyDir), 'agy'));
+      expect(discoverGeminiBinary(combinedPath)).toBe(path.join(realpathSync(agyDir), 'agy'));
+      expect(isAgyBinary('/Users/test/.local/bin/agy')).toBe(true);
+      expect(isAgyBinary('/tmp/fake-agy.mjs')).toBe(true);
+      expect(isAgyBinary('/usr/local/bin/gemini')).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ensureDiscovered автоматически обновляет устаревший binPath=gemini на agy при subscription_login', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'elsync-cli-upg-'));
+    try {
+      const agy = path.join(dir, 'agy');
+      await writeFile(agy, '#!/bin/sh\necho 1.5.20\n', 'utf8');
+      await chmod(agy, 0o755);
+
+      const updates: Array<Record<string, unknown>> = [];
+      const prisma = {
+        cliAgent: {
+          findFirst: vi.fn(async ({ where }: { where: { type: string } }) =>
+            where.type === 'GEMINI_CLI'
+              ? {
+                  id: 'gem-1',
+                  binPath: '/opt/fnm/bin/gemini',
+                  authMode: 'subscription_login',
+                }
+              : {
+                  id: 'cl-1',
+                  binPath: '/usr/local/bin/claude',
+                  authMode: 'subscription_login',
+                },
+          ),
+          update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+            updates.push(data);
+            return data;
+          }),
+        },
+      } as unknown as PrismaService;
+      const audit = { record: vi.fn(async () => {}) } as unknown as AuditService;
+
+      vi.stubEnv('PATH', dir);
+      try {
+        const svc = new CliAgentsService(prisma, audit);
+        await svc.ensureDiscovered('owner');
+        expect(updates).toEqual([
+          expect.objectContaining({
+            binPath: path.join(realpathSync(dir), 'agy'),
+            version: null,
+            lastCheckOk: null,
+          }),
+        ]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

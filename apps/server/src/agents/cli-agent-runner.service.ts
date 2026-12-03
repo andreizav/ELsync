@@ -322,10 +322,95 @@ function asRecord(val: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function parseAgyStreamJsonObj(obj: Record<string, unknown>): StreamJsonEvent {
+  const event = typeof obj['event'] === 'string' ? obj['event'] : 'unknown';
+
+  switch (event) {
+    case 'init': {
+      const init = asRecord(obj['init']);
+      return {
+        kind: 'init',
+        sessionId: typeof obj['conversation_id'] === 'string' ? obj['conversation_id'] : null,
+        model: typeof init?.['model'] === 'string' ? init['model'] : null,
+      };
+    }
+    case 'step_update': {
+      const step = asRecord(obj['step_update']);
+      if (!step) return { kind: 'ignore' };
+      const stepType = step['step_type'];
+      if (stepType === 'agent_response') {
+        const delta = step['text_delta'];
+        return typeof delta === 'string' && delta.length > 0
+          ? { kind: 'assistant_delta', text: delta }
+          : { kind: 'ignore' };
+      }
+      if (stepType === 'tool' && step['state'] === 'DONE') {
+        const toolInfo = asRecord(step['tool_info']);
+        const name =
+          (typeof toolInfo?.['name'] === 'string' && toolInfo['name']) ||
+          (typeof step['tool_name'] === 'string' ? step['tool_name'] : null);
+        if (!name) return { kind: 'ignore' };
+        return {
+          kind: 'assistant',
+          sessionId: typeof step['conversation_id'] === 'string' ? step['conversation_id'] : null,
+          blocks: [
+            {
+              type: 'tool_use',
+              ...(typeof step['step_index'] === 'number' && { id: `step-${step['step_index']}` }),
+              name,
+              ...(toolInfo?.['parameters'] !== undefined && { input: toolInfo['parameters'] }),
+            },
+          ],
+        };
+      }
+      return { kind: 'ignore' };
+    }
+    case 'result': {
+      const res = asRecord(obj['result']) ?? {};
+      const usage = asRecord(res['usage']) ?? {};
+      const status = typeof res['status'] === 'string' ? res['status'] : 'ERROR';
+      const isError = status !== 'SUCCESS';
+      const rawResponse = typeof res['response'] === 'string' ? res['response'].trim() : '';
+      return {
+        kind: 'result',
+        sessionId: typeof res['conversation_id'] === 'string' ? res['conversation_id'] : null,
+        isError,
+        resultText: isError
+          ? typeof res['error'] === 'string' && res['error'].trim()
+            ? res['error'].trim()
+            : 'Antigravity CLI завершился с ошибкой'
+          : rawResponse || null,
+        modelId: null,
+        totalCostUsd: null,
+        inputTokens: nonNegInt(usage['input_tokens']),
+        outputTokens: nonNegInt(usage['output_tokens']),
+        cacheReadTokens: nonNegInt(usage['cache_read_tokens']),
+        cacheWriteTokens: 0,
+      };
+    }
+    default:
+      return { kind: 'unknown', eventType: event };
+  }
+}
+
+/** Разбор одной строки `--output-format stream-json` Antigravity CLI (`agy` ≥ 1.5). */
+export function parseAgyStreamJsonLine(line: string): StreamJsonEvent {
+  const trimmed = line.trim();
+  if (!trimmed) return { kind: 'ignore' };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { kind: 'invalid_json', raw: trimmed.slice(0, 500) };
+  }
+  const obj = asRecord(parsed);
+  if (!obj) return { kind: 'unknown', eventType: typeof parsed };
+  return parseAgyStreamJsonObj(obj);
+}
+
 /**
- * V3-11c: строка `-o stream-json` Gemini CLI (≥ 0.70): `init { session_id, model }`,
- * `message { role, content, delta? }`, `tool_use { tool_name, tool_id, parameters }`,
- * `tool_result`, `error { severity, message }`, `result { status, error?, stats }`.
+ * V3-11c: строка `stream-json` для `GEMINI_CLI` — поддерживает и Antigravity CLI (`agy`, поле
+ * `event`), и legacy `@google/gemini-cli` ≥ 0.70 (поле `type`).
  */
 export function parseGeminiStreamJsonLine(line: string): StreamJsonEvent {
   const trimmed = line.trim();
@@ -338,6 +423,9 @@ export function parseGeminiStreamJsonLine(line: string): StreamJsonEvent {
   }
   const obj = asRecord(parsed);
   if (!obj) return { kind: 'unknown', eventType: typeof parsed };
+  if (typeof obj['event'] === 'string') {
+    return parseAgyStreamJsonObj(obj);
+  }
   const type = typeof obj['type'] === 'string' ? obj['type'] : 'unknown';
 
   switch (type) {
@@ -399,12 +487,12 @@ export function parseGeminiStreamJsonLine(line: string): StreamJsonEvent {
 const GEMINI_LOGIN_UNSUPPORTED_RE = /no longer supported for Gemini Code Assist|antigravity/i;
 
 /**
- * V3-11c: вход в Gemini CLI через аккаунт Google (Code Assist для физлиц) больше не поддерживается —
- * подсказываем рабочий путь: ключ AI Studio в режиме «API-ключ».
+ * V3-11c: вход в legacy `gemini` через аккаунт Google (Code Assist для физлиц) больше не
+ * поддерживается — подсказываем переход на Antigravity CLI (`agy`) или режим «API-ключ».
  */
 export function withGeminiAuthHint(message: string): string {
   if (!GEMINI_LOGIN_UNSUPPORTED_RE.test(message)) return message;
-  return `${message}\n\nВход Gemini CLI через аккаунт Google не поддерживается: в Настройках → CLI-агенты переключите Gemini CLI на «API-ключ» (GEMINI_API_KEY из Google AI Studio).`;
+  return `${message}\n\nВход старого Gemini CLI (gemini) через аккаунт Google больше не поддерживается: установите Antigravity CLI (agy) для входа через Google либо в Настройках → CLI-агенты переключите Gemini CLI на «API-ключ» (GEMINI_API_KEY из Google AI Studio).`;
 }
 
 /** Разбор строки потока по типу CLI-агента. */

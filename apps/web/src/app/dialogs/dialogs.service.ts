@@ -1,5 +1,5 @@
-import { Injectable, inject } from '@angular/core';
-import { MatDialog } from '@angular/material/dialog';
+import { Injectable, Injector, inject } from '@angular/core';
+import type { MatDialog } from '@angular/material/dialog';
 import type { GraphNodeV3, NodeCatalogItem } from '@elsync/shared';
 import { TranslateService } from '@ngx-translate/core';
 import { firstValueFrom } from 'rxjs';
@@ -10,55 +10,78 @@ import { ShellStoreService } from '../core/shell-store.service';
 import type { AddNodeDialogData } from './add-node-dialog.component';
 import type { CreateWorkflowDialogData } from './create-workflow-dialog.component';
 
-/** Координация диалогов оболочки на базе Material MDC с ленивой загрузкой компонентов. */
+/** Координация диалогов оболочки на базе Material MDC с ленивой загрузкой компонентов и MatDialog. */
 @Injectable({ providedIn: 'root' })
 export class DialogsService {
-  private readonly dialog = inject(MatDialog);
+  private readonly injector = inject(Injector);
   private readonly api = inject(ApiService);
   private readonly store = inject(ShellStoreService);
   private readonly i18n = inject(I18nService);
   private readonly translate = inject(TranslateService);
 
+  private async getDialog(): Promise<MatDialog> {
+    const { MatDialog } = await import('@angular/material/dialog');
+    return this.injector.get(MatDialog);
+  }
+
   async openCreateFolder(): Promise<void> {
-    const { CreateFolderDialogComponent } = await import('./create-folder-dialog.component');
-    this.dialog.open(CreateFolderDialogComponent, { width: '400px' });
+    const [dialog, { CreateFolderDialogComponent }] = await Promise.all([
+      this.getDialog(),
+      import('./create-folder-dialog.component'),
+    ]);
+    dialog.open(CreateFolderDialogComponent, { width: '400px' });
   }
 
   async openCreateWorkflow(data?: CreateWorkflowDialogData): Promise<void> {
-    const { CreateWorkflowDialogComponent } = await import('./create-workflow-dialog.component');
-    this.dialog.open(CreateWorkflowDialogComponent, {
+    const [dialog, { CreateWorkflowDialogComponent }] = await Promise.all([
+      this.getDialog(),
+      import('./create-workflow-dialog.component'),
+    ]);
+    dialog.open(CreateWorkflowDialogComponent, {
       width: '460px',
       data: data ?? null,
     });
   }
 
   async openRenameWorkflow(id: string, name: string): Promise<void> {
-    const { RenameWorkflowDialogComponent } = await import('./rename-workflow-dialog.component');
-    this.dialog.open(RenameWorkflowDialogComponent, {
+    const [dialog, { RenameWorkflowDialogComponent }] = await Promise.all([
+      this.getDialog(),
+      import('./rename-workflow-dialog.component'),
+    ]);
+    dialog.open(RenameWorkflowDialogComponent, {
       width: '400px',
       data: { id, name },
     });
   }
 
   async openImportWorkflow(folderId?: string): Promise<void> {
-    const { ImportWorkflowDialogComponent } = await import('./import-workflow-dialog.component');
-    this.dialog.open(ImportWorkflowDialogComponent, {
+    const [dialog, { ImportWorkflowDialogComponent }] = await Promise.all([
+      this.getDialog(),
+      import('./import-workflow-dialog.component'),
+    ]);
+    dialog.open(ImportWorkflowDialogComponent, {
       width: '440px',
       data: folderId,
     });
   }
 
   async openAddNode(data?: AddNodeDialogData): Promise<void> {
-    const { AddNodeDialogComponent } = await import('./add-node-dialog.component');
-    this.dialog.open(AddNodeDialogComponent, {
+    const [dialog, { AddNodeDialogComponent }] = await Promise.all([
+      this.getDialog(),
+      import('./add-node-dialog.component'),
+    ]);
+    dialog.open(AddNodeDialogComponent, {
       width: '480px',
       data: data ?? null,
     });
   }
 
   async openCatalog(): Promise<void> {
-    const { CatalogDialogComponent } = await import('./catalog-dialog.component');
-    const ref = this.dialog.open(CatalogDialogComponent, { width: '640px' });
+    const [dialog, { CatalogDialogComponent }] = await Promise.all([
+      this.getDialog(),
+      import('./catalog-dialog.component'),
+    ]);
+    const ref = dialog.open(CatalogDialogComponent, { width: '640px' });
     const selected = (await firstValueFrom(ref.afterClosed())) as NodeCatalogItem | undefined;
     if (selected) {
       await this.addNodeToDraftOrInspect(selected);
@@ -66,8 +89,11 @@ export class DialogsService {
   }
 
   async openNodeDetail(item: NodeCatalogItem): Promise<void> {
-    const { NodeDetailDialogComponent } = await import('./catalog-dialog.component');
-    const ref = this.dialog.open(NodeDetailDialogComponent, {
+    const [dialog, { NodeDetailDialogComponent }] = await Promise.all([
+      this.getDialog(),
+      import('./catalog-dialog.component'),
+    ]);
+    const ref = dialog.open(NodeDetailDialogComponent, {
       width: '460px',
       data: item,
     });

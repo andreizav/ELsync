@@ -28,6 +28,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const FAKE_GEMINI_PATH = fileURLToPath(new URL('./fixtures/fake-gemini.mjs', import.meta.url));
+const FAKE_AGY_PATH = fileURLToPath(new URL('./fixtures/fake-agy.mjs', import.meta.url));
 
 interface FakeGeminiReport {
   argv: string[];
@@ -349,5 +350,93 @@ describe('V3-11c: Gemini CLI как CLI-оркестратор', () => {
     });
     expect(viaCompat.status).toBe(400);
     expect(viaCompat.json).toMatchObject({ error: { code: 'LOCAL_PROVIDER_INVALID' } });
+  });
+
+  it('Antigravity CLI (agy): read-only чат и инструкция worktree (.agents/mcp_config.json вне git)', async () => {
+    const geminiRow = await prisma.cliAgent.findFirstOrThrow({
+      where: { tenantId: LOCAL_TENANT_ID, type: 'GEMINI_CLI' },
+    });
+    const patched = await api('PATCH', `/cli-agents/${geminiRow.id}`, {
+      binPath: FAKE_AGY_PATH,
+    });
+    expect(patched.status).toBe(200);
+
+    const thread = ChatThreadSchema.parse(
+      (
+        await api('POST', '/chat/threads', {
+          title: 'Antigravity CLI чат',
+          target: { type: 'cli', agent: 'gemini_cli' },
+        })
+      ).json,
+    );
+    const posted = PostChatMessageResponseSchema.parse(
+      (await api('POST', `/chat/threads/${thread.id}/messages`, { text: 'Проверка agy' })).json,
+    );
+    let reply: z.infer<typeof ChatMessageSchema> | undefined;
+    await waitUntil(async () => {
+      const msgs = z
+        .array(ChatMessageSchema)
+        .parse((await api('GET', `/chat/threads/${thread.id}/messages`)).json);
+      reply = msgs.find((m) => m.id === posted.reply?.id && m.status !== 'QUEUED');
+      return reply !== undefined;
+    });
+    expect(reply?.status).toBe('COMPLETED');
+    expect(reply?.content).toContain('Ответ от Antigravity CLI (agy)');
+
+    const chatReport = JSON.parse(
+      await readFile(path.join(repoDir, '.elsync', 'fake-agy-report.json'), 'utf8'),
+    ) as {
+      mode: string | null;
+      mcpConfig: unknown;
+      sessionSettings: { permissions: { deny: string[] } };
+    };
+    expect(chatReport.mode).toBeNull();
+    expect(chatReport.mcpConfig).toBeNull();
+    expect(chatReport.sessionSettings.permissions.deny).toContain('command(*)');
+    expect(chatReport.sessionSettings.permissions.deny).toContain('write_file(*)');
+
+    const created = await api('POST', '/agent-instructions', {
+      scopeType: 'PROJECT',
+      chatSessionId: thread.id,
+      promptText: 'Добавь заметку через agy',
+      targetOrchestrator: 'gemini_cli',
+      modelId: 'gemini-4-carbon-medium',
+    });
+    expect(created.status).toBe(201);
+    const inst = AgentInstructionViewSchema.parse(created.json);
+
+    await waitUntil(async () => {
+      const cur = AgentInstructionViewSchema.parse(
+        (await api('GET', `/agent-instructions/${inst.id}`)).json,
+      );
+      return cur.status === 'DEMO_READY' || cur.status === 'FAILED';
+    });
+    const done = AgentInstructionViewSchema.parse(
+      (await api('GET', `/agent-instructions/${inst.id}`)).json,
+    );
+    expect(done.status).toBe('DEMO_READY');
+
+    const row = await prisma.agentInstruction.findUniqueOrThrow({ where: { id: inst.id } });
+    const wtPath = row.worktreePath ?? '';
+    const wtReport = JSON.parse(
+      await readFile(path.join(wtPath, '.elsync', 'fake-agy-report.json'), 'utf8'),
+    ) as {
+      mode: string | null;
+      model: string | null;
+      mcpConfig: { serverNames: string[]; jobTokenLength: number } | null;
+      sessionSettings: { permissions: { allow: string[]; deny: string[] } };
+    };
+    expect(wtReport.mode).toBe('accept-edits');
+    expect(wtReport.model).toBe('gemini-4-carbon-medium');
+    expect(wtReport.mcpConfig?.serverNames).toEqual(['elsync']);
+    expect(wtReport.mcpConfig?.jobTokenLength ?? 0).toBeGreaterThan(20);
+    expect(wtReport.sessionSettings.permissions.allow).toContain('mcp(elsync/*)');
+    expect(wtReport.sessionSettings.permissions.deny).toContain('command(git push)');
+
+    await expect(git(wtPath, 'check-ignore', '.agents/mcp_config.json')).resolves.toBe(
+      '.agents/mcp_config.json',
+    );
+    expect(await git(wtPath, 'status', '--porcelain')).toBe('');
+    expect(await git(wtPath, 'log', '-1', '--format=%s')).toBe('docs: agy note');
   });
 });
