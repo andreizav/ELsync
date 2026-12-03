@@ -14,7 +14,9 @@ import {
 import {
   CHAT_ATTACHMENT_MAX_FILES,
   CHAT_ATTACHMENT_MAX_TOTAL_BYTES,
+  ChatReplyLengthSchema,
   type ChatAttachment,
+  type ChatReplyLength,
 } from '@elsync/shared';
 import { estimateTokens } from '@elsync/shared/console-core';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
@@ -104,7 +106,7 @@ function formatSize(bytes: number): string {
         (compositionend)="lastCompositionEndAt = $event.timeStamp"
         (keydown)="onKeydown($event)"
         [placeholder]="placeholder() || ('CHAT.COMPOSER_PLACEHOLDER' | translate)"
-        class="max-h-48 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-sm leading-relaxed text-[var(--el-text)] outline-none placeholder:text-[var(--el-text-muted)]"
+        class="max-h-48 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-relaxed text-[var(--el-text)] outline-none placeholder:text-[var(--el-text-muted)]"
       ></textarea>
 
       <div class="flex items-center gap-1 px-2 pb-2">
@@ -140,6 +142,20 @@ function formatSize(bytes: number): string {
           (selectTarget)="selectTarget.emit($event)"
           (connectModels)="connectModels.emit()"
         />
+
+        <select
+          class="h-8 cursor-pointer rounded-full bg-transparent px-2 text-[11px] text-[var(--el-text-muted)] outline-none hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)] focus-visible:ring-1 focus-visible:ring-[var(--el-accent)]"
+          data-testid="composer-reply-length"
+          [attr.aria-label]="'CHAT.REPLY_LENGTH' | translate"
+          [attr.title]="'CHAT.REPLY_LENGTH' | translate"
+          (change)="onReplyLength($event)"
+        >
+          @for (opt of replyLengthOptions; track opt.value) {
+            <option [value]="opt.value" [selected]="opt.value === replyLength()">
+              {{ opt.label | translate }}
+            </option>
+          }
+        </select>
 
         <span class="flex-1"></span>
 
@@ -230,6 +246,8 @@ export class ChatComposerComponent {
   /** Токены уже занятого контекста (последний ответ: вход + выход), без черновика. */
   readonly usedTokens = input(0);
   readonly placeholder = input('');
+  /** Желаемая длина ответа ассистента (сохраняется родителем между сообщениями). */
+  readonly replyLength = model<ChatReplyLength>('normal');
 
   readonly send = output<ComposerSubmit>();
   readonly selectTarget = output<ChatTargetOption>();
@@ -242,6 +260,11 @@ export class ChatComposerComponent {
   readonly inputId = `chat-composer-input-${++composerSeq}`;
   readonly accept = ATTACHMENT_ACCEPT;
   readonly maxFiles = CHAT_ATTACHMENT_MAX_FILES;
+  readonly replyLengthOptions: readonly { value: ChatReplyLength; label: string }[] = [
+    { value: 'short', label: 'CHAT.REPLY_LENGTH_SHORT' },
+    { value: 'normal', label: 'CHAT.REPLY_LENGTH_NORMAL' },
+    { value: 'long', label: 'CHAT.REPLY_LENGTH_LONG' },
+  ];
   readonly maxKb = CHAT_ATTACHMENT_MAX_TOTAL_BYTES / 1024;
   readonly ringLength = 2 * Math.PI * 8;
   lastCompositionEndAt: number | null = null;
@@ -301,6 +324,11 @@ export class ChatComposerComponent {
 
   onInput(event: Event): void {
     this.text.set((event.target as HTMLTextAreaElement | null)?.value ?? '');
+  }
+
+  onReplyLength(event: Event): void {
+    const parsed = ChatReplyLengthSchema.safeParse((event.target as HTMLSelectElement).value);
+    if (parsed.success) this.replyLength.set(parsed.data);
   }
 
   onVoice(value: string): void {
