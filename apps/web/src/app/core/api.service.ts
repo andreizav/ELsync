@@ -66,6 +66,9 @@ import type {
   UpdateAiProviderRequest,
   UpdateChatThreadRequest,
   UpdateWorkflowRequest,
+  TokenBudgetListResponse,
+  TokenBudgetStatus,
+  UpsertTokenBudgetRequest,
   UsageSummaryQuery,
   UsageSummaryResponse,
   UserInputAnswer,
@@ -492,6 +495,20 @@ export class ApiService {
       if (value !== undefined) params = params.set(key, String(value));
     }
     return firstValueFrom(this.http.get<UsageSummaryResponse>(`${BASE}/usage/summary`, { params }));
+  }
+
+  // ── Бюджеты токенов (V3-17) ─────────────────────────────────────────
+
+  listTokenBudgets(): Promise<TokenBudgetListResponse> {
+    return firstValueFrom(this.http.get<TokenBudgetListResponse>(`${BASE}/token-budgets`));
+  }
+
+  putTokenBudget(body: UpsertTokenBudgetRequest): Promise<TokenBudgetStatus> {
+    return firstValueFrom(this.http.put<TokenBudgetStatus>(`${BASE}/token-budgets`, body));
+  }
+
+  deleteTokenBudget(id: string): Promise<void> {
+    return firstValueFrom(this.http.delete(`${BASE}/token-budgets/${id}`)).then(() => undefined);
   }
 
   // ── CLI-агенты ──────────────────────────────────────────────────────

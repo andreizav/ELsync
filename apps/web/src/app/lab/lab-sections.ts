@@ -48,6 +48,7 @@ export const LAB_SECTIONS: readonly LabSection[] = [
     states: ['populated', 'empty'],
   },
   { id: 'quickjs-sandbox', ticket: 'V3-16', source: 'inputs', states: ['populated', 'empty'] },
+  { id: 'token-budgets', ticket: 'V3-17', source: 'inputs', states: ['populated', 'empty'] },
 ];
 
 export function labSectionKey(id: string): string {

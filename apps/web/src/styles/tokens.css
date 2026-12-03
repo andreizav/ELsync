@@ -11,6 +11,8 @@
   --el-accent: #2f81f7;
   --el-success: #2ea043;
   --el-demo: #d29922;
+  /* V3-17: предупреждение порога (бюджет токенов ≥ warnRatio). */
+  --el-warning: #d29922;
   --el-danger: #f85149;
   --el-radius: 8px;
   --el-gap: 8px;

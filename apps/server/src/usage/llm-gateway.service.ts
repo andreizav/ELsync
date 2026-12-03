@@ -24,27 +24,35 @@ import type {
   LlmMessage,
 } from '../nodes/node-handler.js';
 
+import {
+  AnthropicAdapter,
+  ANTHROPIC_BASE,
+  ANTHROPIC_VERSION,
+} from './adapters/anthropic.adapter.js';
+import { GEMINI_BASE, GeminiInteractionsAdapter } from './adapters/gemini-interactions.adapter.js';
+import {
+  estimateInputTokens,
+  FallbackableLlmError,
+  llmFetch,
+  requireProviderBaseUrl,
+  trimBase,
+  type AdapterCompleteResult,
+} from './adapters/llm-adapter.js';
+import { OllamaAdapter } from './adapters/ollama.adapter.js';
+import { OpenAiCompatAdapter } from './adapters/openai-compat.adapter.js';
 import { LLM_HTTP_FETCH, type HttpFetchLike } from './llm-http.js';
+import { TokenBudgetService, type BudgetCheck } from './token-budget.service.js';
 
 export { LLM_HTTP_FETCH, type HttpFetchLike };
 
-class FallbackableLlmError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly details?: unknown,
-  ) {
-    super(message);
-  }
-}
-
-const DEFAULT_TIMEOUT_MS = 60_000;
-const ANTHROPIC_BASE = 'https://api.anthropic.com';
-const ANTHROPIC_VERSION = '2023-06-01';
+const LOCAL_PROVIDER_TYPES = ['OLLAMA', 'LM_STUDIO'] as const satisfies readonly ProviderType[];
 
 /**
- * Единый шлюз ИИ-провайдеров (§11.1, T08a):
+ * Единый шлюз ИИ-провайдеров (§11.1, T08a → V3-17, spec §13):
  * - маршрутизация `primary -> fallbacks` при 429 / 5xx / timeout / refusal;
+ * - адаптеры `usage/adapters/*`: Anthropic (`cache_control` + `count_tokens`), Gemini — только
+ *   Interactions API, Ollama (`/api/chat`, `/api/embed`), OpenAI-compat, LM Studio;
+ * - бюджеты `TokenBudgetService`: прогноз до вызова, факт после, 80 % / 100 % (pause | local);
  * - список моделей из API провайдера (`GET /providers/:id/models`) и проверка (`POST /providers/:id/check`);
  * - запись `TokenUsage` + расчёт `costUsd` по `ModelPrice` (`computed` или `unknown`, Ollama = `0`).
  */
@@ -53,6 +61,10 @@ export class LlmGatewayService implements LlmGateway {
   private readonly logger = new Logger(LlmGatewayService.name);
   private readonly fetchImpl: HttpFetchLike;
   private readonly lmStudioProvider: LmStudioProviderService;
+  private readonly anthropic: AnthropicAdapter;
+  private readonly gemini: GeminiInteractionsAdapter;
+  private readonly ollama: OllamaAdapter;
+  private readonly openAiCompat: OpenAiCompatAdapter;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -61,9 +73,18 @@ export class LlmGatewayService implements LlmGateway {
     private readonly realtime: RealtimeService,
     @Optional() @Inject(LLM_HTTP_FETCH) fetchImpl?: HttpFetchLike | null,
     @Optional() @Inject(LmStudioProviderService) lmStudioProvider?: LmStudioProviderService | null,
+    @Optional() @Inject(TokenBudgetService) private readonly budgets?: TokenBudgetService | null,
   ) {
     this.fetchImpl = fetchImpl ?? fetch;
     this.lmStudioProvider = lmStudioProvider ?? new LmStudioProviderService(this.fetchImpl);
+    this.anthropic = new AnthropicAdapter(this.fetchImpl);
+    this.gemini = new GeminiInteractionsAdapter(this.fetchImpl);
+    this.ollama = new OllamaAdapter(this.fetchImpl);
+    this.openAiCompat = new OpenAiCompatAdapter(this.fetchImpl);
+  }
+
+  private fetchUpstream(url: string, init: RequestInit = {}): Promise<Response> {
+    return llmFetch(this.fetchImpl, url, init);
   }
 
   async listProviderModels(tenantId: string, providerId: string): Promise<ProviderModelInfo[]> {
@@ -84,8 +105,8 @@ export class LlmGatewayService implements LlmGateway {
       : null;
 
     if (provider.type === 'ANTHROPIC') {
-      const base = (provider.baseUrl ?? ANTHROPIC_BASE).replace(/\/+$/, '');
-      const res = await this.safeFetch(`${base}/v1/models`, {
+      const base = trimBase(provider.baseUrl, ANTHROPIC_BASE);
+      const res = await this.fetchUpstream(`${base}/v1/models`, {
         headers: {
           'x-api-key': apiKey ?? '',
           'anthropic-version': ANTHROPIC_VERSION,
@@ -104,8 +125,8 @@ export class LlmGatewayService implements LlmGateway {
     }
 
     if (provider.type === 'OLLAMA') {
-      const base = requireProviderBaseUrl(provider.baseUrl, 'OLLAMA').replace(/\/+$/, '');
-      const res = await this.safeFetch(`${base}/api/tags`, {});
+      const base = requireProviderBaseUrl(provider.baseUrl, 'OLLAMA');
+      const res = await this.fetchUpstream(`${base}/api/tags`);
       await assertUpstreamOk(res, provider.type);
       const body = (await res.json()) as {
         models?: Array<{ name?: string; model?: string }>;
@@ -121,8 +142,8 @@ export class LlmGatewayService implements LlmGateway {
     }
 
     if (provider.type === 'OPENAI_COMPAT') {
-      const base = requireProviderBaseUrl(provider.baseUrl, 'OPENAI_COMPAT').replace(/\/+$/, '');
-      const res = await this.safeFetch(`${base}/v1/models`, {
+      const base = requireProviderBaseUrl(provider.baseUrl, 'OPENAI_COMPAT');
+      const res = await this.fetchUpstream(`${base}/v1/models`, {
         headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
       });
       await assertUpstreamOk(res, provider.type);
@@ -132,14 +153,14 @@ export class LlmGatewayService implements LlmGateway {
         .map((m) => ({ id: m.id }));
     }
 
-    // GEMINI (через адаптер / Gemini REST models list)
-    const base = (provider.baseUrl ?? 'https://generativelanguage.googleapis.com').replace(
-      /\/+$/,
-      '',
+    // GEMINI: список моделей (`models.list`); генерация — только Interactions API (адаптер).
+    // Ключ — заголовком `x-goog-api-key`, не в query (не попадает в логи URL).
+    const res = await this.fetchUpstream(
+      `${trimBase(provider.baseUrl, GEMINI_BASE)}/v1beta/models`,
+      {
+        headers: apiKey ? { 'x-goog-api-key': apiKey } : {},
+      },
     );
-    const url = new URL(`${base}/v1beta/models`);
-    if (apiKey) url.searchParams.set('key', apiKey);
-    const res = await this.safeFetch(url.toString(), {});
     await assertUpstreamOk(res, provider.type);
     const body = (await res.json()) as {
       models?: Array<{ name?: string; displayName?: string }>;
@@ -249,6 +270,7 @@ export class LlmGatewayService implements LlmGateway {
         ...(request.routineId !== undefined && { routineId: request.routineId }),
         ...(request.runId !== undefined && { runId: request.runId }),
         ...(request.nodeId !== undefined && { nodeId: request.nodeId }),
+        ...(request.budget !== undefined && { budget: request.budget }),
       },
       source,
     );
@@ -256,11 +278,40 @@ export class LlmGatewayService implements LlmGateway {
 
   private async executeCandidates(
     tenantId: string,
-    candidates: readonly ModelRef[],
+    initialCandidates: readonly ModelRef[],
     request: LlmCompleteRequest,
     source: string,
   ): Promise<LlmCompleteResult> {
     let lastFallbackErr: FallbackableLlmError | null = null;
+    let candidates: readonly ModelRef[] = initialCandidates;
+
+    // V3-17: бюджет — прогноз до вызова (pause → 429, switch_to_local → только локальные).
+    const budgetCheck = this.budgets
+      ? await this.budgets.prepare(tenantId, {
+          jobId: request.budget?.jobId ?? request.runId,
+          sessionId: request.budget?.sessionId,
+        })
+      : null;
+    if (budgetCheck && this.budgets) {
+      const estimated = await this.estimateTokens(tenantId, candidates[0], request.messages);
+      const decision = this.budgets.decide(budgetCheck, estimated);
+      if (decision.kind === 'local_only') {
+        candidates = await this.localCandidates(tenantId, candidates);
+        if (candidates.length === 0) {
+          throw new ElsyncError(
+            'TOKEN_BUDGET_EXCEEDED',
+            'Бюджет токенов исчерпан, а локальная модель (Ollama/LM Studio) недоступна',
+            { budgetIds: decision.budgetIds, reason: 'NO_LOCAL_MODEL' },
+            { status: 429 },
+          );
+        }
+        const switched =
+          candidates.length !== initialCandidates.length ||
+          candidates.some((c, i) => c !== initialCandidates[i]);
+        // Уже локальные кандидаты — не дублировать событие на каждом вызове.
+        if (switched) this.budgets.notifyLocalSwitch(budgetCheck, decision.budgetIds, estimated);
+      }
+    }
 
     for (const ref of candidates) {
       const provider = await this.prisma.aiProvider.findFirst({
@@ -310,6 +361,7 @@ export class LlmGatewayService implements LlmGateway {
           },
         });
 
+        this.afterBudget(budgetCheck, raw.usage, cost.costUsd);
         this.realtime.publish(tenantId, 'usage.updated', {
           provider: provider.type,
           modelId: ref.modelId,
@@ -354,167 +406,107 @@ export class LlmGatewayService implements LlmGateway {
     apiKey: string | null;
     modelId: string;
     messages: readonly LlmMessage[];
-    schema?: JsonSchema;
-  }): Promise<{
-    text: string;
-    data?: unknown;
-    usage: LlmCompleteResult['usage'];
-  }> {
-    if (params.providerType === 'ANTHROPIC') {
-      const base = (params.baseUrl ?? ANTHROPIC_BASE).replace(/\/+$/, '');
-      const systemMsgs = params.messages.filter((m) => m.role === 'system').map((m) => m.content);
-      const chatMsgs = params.messages
-        .filter((m) => m.role !== 'system')
-        .map((m) => ({ role: m.role, content: m.content }));
+    schema?: JsonSchema | undefined;
+  }): Promise<AdapterCompleteResult> {
+    switch (params.providerType) {
+      case 'ANTHROPIC':
+        return this.anthropic.complete(params);
+      case 'GEMINI':
+        return this.gemini.complete(params);
+      case 'OLLAMA':
+        return this.ollama.complete(params);
+      case 'OPENAI_COMPAT':
+        return this.openAiCompat.complete(params);
+      case 'LM_STUDIO':
+        return this.lmStudioProvider.complete({
+          baseUrl: params.baseUrl,
+          apiKey: params.apiKey,
+          modelId: params.modelId,
+          messages: params.messages,
+          schema: params.schema,
+        });
+    }
+  }
 
-      const res = await this.safeFetch(`${base}/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': params.apiKey ?? '',
-          'anthropic-version': ANTHROPIC_VERSION,
-        },
-        body: JSON.stringify({
-          model: params.modelId,
-          max_tokens: 4096,
-          ...(systemMsgs.length > 0 && { system: systemMsgs.join('\n\n') }),
-          messages: chatMsgs,
-          ...(params.schema && {
-            output_config: {
-              format: { type: 'json_schema', schema: params.schema },
-            },
-          }),
-        }),
+  private afterBudget(
+    check: BudgetCheck | null,
+    usage: AdapterCompleteResult['usage'],
+    costUsd: number | null,
+  ): void {
+    if (check && this.budgets) this.budgets.afterCall(check, usage, costUsd);
+  }
+
+  /**
+   * Прогноз входных токенов для бюджета: Anthropic — точный `count_tokens`,
+   * остальные (и сбой `count_tokens`) — эвристика ≈ 4 символа/токен.
+   */
+  private async estimateTokens(
+    tenantId: string,
+    ref: ModelRef | undefined,
+    messages: readonly LlmMessage[],
+  ): Promise<number> {
+    const heuristic = estimateInputTokens(messages);
+    if (!ref) return heuristic;
+    const provider = await this.prisma.aiProvider.findFirst({
+      where: { id: ref.providerId, tenantId },
+    });
+    if (provider?.type !== 'ANTHROPIC' || !provider.enabled) return heuristic;
+    try {
+      const apiKey = provider.secretId
+        ? (await this.secrets.reveal(tenantId, provider.secretId)).reveal()
+        : null;
+      return await this.anthropic.countTokens({
+        baseUrl: provider.baseUrl,
+        apiKey,
+        modelId: ref.modelId,
+        messages,
       });
-      await assertAdapterHttpResponse(res);
+    } catch (error) {
+      this.logger.warn(`count_tokens недоступен, прогноз эвристикой: ${describeError(error)}`);
+      return heuristic;
+    }
+  }
 
-      const json = (await res.json()) as {
-        stop_reason?: string;
-        content?: Array<{ type?: string; text?: string }>;
-        usage?: {
-          input_tokens?: number;
-          output_tokens?: number;
-          cache_read_input_tokens?: number;
-          cache_creation_input_tokens?: number;
-        };
-      };
+  /**
+   * 100 % бюджета с `switch_to_local`: оставить только локальных кандидатов (Ollama/LM Studio);
+   * если их нет в профиле — первая модель первого включённого локального провайдера.
+   */
+  private async localCandidates(
+    tenantId: string,
+    candidates: readonly ModelRef[],
+  ): Promise<ModelRef[]> {
+    const local = await this.prisma.aiProvider.findMany({
+      where: { tenantId, enabled: true, type: { in: [...LOCAL_PROVIDER_TYPES] } },
+      orderBy: { name: 'asc' },
+    });
+    const localIds = new Set(local.map((p) => p.id));
+    const fromProfile = candidates.filter((c) => localIds.has(c.providerId));
+    if (fromProfile.length > 0) return fromProfile;
 
-      if (json.stop_reason === 'refusal') {
-        throw new FallbackableLlmError(
-          'LLM_REFUSAL',
-          `Anthropic вернул stop_reason=refusal для ${params.modelId}`,
+    for (const provider of local) {
+      try {
+        const [first] = await this.listProviderModels(tenantId, provider.id);
+        if (first) return [{ providerId: provider.id, modelId: first.id }];
+      } catch (error) {
+        this.logger.warn(
+          `Локальный провайдер ${provider.name} недоступен: ${describeError(error)}`,
         );
       }
-
-      const text = (json.content ?? [])
-        .filter((b) => b.type === 'text' && typeof b.text === 'string')
-        .map((b) => b.text)
-        .join('');
-
-      const data = params.schema ? tryParseJson(text) : undefined;
-      return {
-        text,
-        ...(data !== undefined && { data }),
-        usage: {
-          inputTokens: json.usage?.input_tokens ?? 0,
-          outputTokens: json.usage?.output_tokens ?? 0,
-          cacheReadTokens: json.usage?.cache_read_input_tokens ?? 0,
-          cacheWriteTokens: json.usage?.cache_creation_input_tokens ?? 0,
-        },
-      };
     }
+    return [];
+  }
 
-    if (params.providerType === 'OLLAMA') {
-      const base = requireProviderBaseUrl(params.baseUrl, 'OLLAMA').replace(/\/+$/, '');
-      const res = await this.safeFetch(`${base}/api/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: params.modelId,
-          messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
-          stream: false,
-          ...(params.schema && { format: params.schema }),
-        }),
-      });
-      await assertAdapterHttpResponse(res);
-      const json = (await res.json()) as {
-        message?: { content?: string };
-        prompt_eval_count?: number;
-        eval_count?: number;
-      };
-      const text = json.message?.content ?? '';
-      const data = params.schema ? tryParseJson(text) : undefined;
-      return {
-        text,
-        ...(data !== undefined && { data }),
-        usage: {
-          inputTokens: json.prompt_eval_count ?? 0,
-          outputTokens: json.eval_count ?? 0,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        },
-      };
-    }
-
-    if (params.providerType === 'OPENAI_COMPAT') {
-      const base = requireProviderBaseUrl(params.baseUrl, 'OPENAI_COMPAT').replace(/\/+$/, '');
-      const res = await this.safeFetch(`${base}/v1/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(params.apiKey && { authorization: `Bearer ${params.apiKey}` }),
-        },
-        body: JSON.stringify({
-          model: params.modelId,
-          messages: params.messages,
-          ...(params.schema && {
-            response_format: {
-              type: 'json_schema',
-              json_schema: { name: 'output', schema: params.schema, strict: true },
-            },
-          }),
-        }),
-      });
-      await assertAdapterHttpResponse(res);
-      const json = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string; refusal?: string } }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
-      };
-      const choice = json.choices?.[0]?.message;
-      if (choice?.refusal) {
-        throw new FallbackableLlmError('LLM_REFUSAL', choice.refusal);
-      }
-      const text = choice?.content ?? '';
-      const data = params.schema ? tryParseJson(text) : undefined;
-      return {
-        text,
-        ...(data !== undefined && { data }),
-        usage: {
-          inputTokens: json.usage?.prompt_tokens ?? 0,
-          outputTokens: json.usage?.completion_tokens ?? 0,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        },
-      };
-    }
-
-    if (params.providerType === 'LM_STUDIO') {
-      return this.lmStudioProvider.complete({
-        baseUrl: params.baseUrl,
-        apiKey: params.apiKey,
-        modelId: params.modelId,
-        messages: params.messages,
-        schema: params.schema,
-      });
-    }
-
-    // GEMINI Interactions API adapter stub (Фаза 1 без реального SDK-вызова, §11.1)
-    throw new ElsyncError(
-      'GEMINI_ADAPTER_NOT_ENABLED',
-      'Адаптер Gemini Interactions API не активирован в Фазе 1 (§11.1, §17 #7)',
-      { modelId: params.modelId },
-      { status: 501 },
-    );
+  /**
+   * Эмбеддинги через Ollama `/api/embed` (локальное развёртывание, $0). Используется как
+   * запасной путь при недоступном ai-worker; размерность сверяется с коллекцией.
+   */
+  async embedWithOllama(params: {
+    baseUrl: string;
+    modelId: string;
+    texts: readonly string[];
+    expectedDim?: number;
+  }): Promise<number[][]> {
+    return this.ollama.embed(params);
   }
 
   private async computeCost(
@@ -543,29 +535,6 @@ export class LlmGatewayService implements LlmGateway {
 
     return { costUsd: Number(usd.toFixed(8)), costSource: 'computed' };
   }
-
-  private async safeFetch(url: string, init: RequestInit): Promise<Response> {
-    try {
-      return await this.fetchImpl(url, {
-        ...init,
-        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
-      });
-    } catch (error) {
-      throw new FallbackableLlmError('LLM_NETWORK_ERROR', describeError(error));
-    }
-  }
-}
-
-function requireProviderBaseUrl(baseUrl: string | null, type: string): string {
-  if (!baseUrl || baseUrl.trim() === '') {
-    throw new ElsyncError(
-      'PROVIDER_CONFIG_INVALID',
-      `Провайдер ${type} требует baseUrl`,
-      { type },
-      { status: 400 },
-    );
-  }
-  return baseUrl;
 }
 
 async function assertUpstreamOk(res: Response, provider: ProviderType): Promise<void> {
@@ -577,30 +546,4 @@ async function assertUpstreamOk(res: Response, provider: ProviderType): Promise<
     { status: res.status },
     { status: res.status === 401 || res.status === 403 ? 400 : 502 },
   );
-}
-
-async function assertAdapterHttpResponse(res: Response): Promise<void> {
-  if (res.ok) return;
-  const text = await res.text().catch(() => '');
-  if (res.status === 429 || res.status >= 500) {
-    throw new FallbackableLlmError(
-      res.status === 429 ? 'LLM_RATE_LIMITED' : 'LLM_UPSTREAM_5XX',
-      `HTTP ${res.status}: ${text.slice(0, 300)}`,
-      { status: res.status },
-    );
-  }
-  throw new ElsyncError(
-    'LLM_REQUEST_FAILED',
-    `Ошибка провайдера HTTP ${res.status}: ${text.slice(0, 300)}`,
-    { status: res.status },
-    { status: res.status >= 400 && res.status < 500 ? 400 : 502 },
-  );
-}
-
-function tryParseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
 }

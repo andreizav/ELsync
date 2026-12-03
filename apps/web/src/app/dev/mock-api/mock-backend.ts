@@ -14,6 +14,7 @@ import type {
   RealtimeEventType,
   RealtimeEvents,
   RunView,
+  TokenBudgetStatus,
   UserInputRequest,
   WorkflowRunProgress,
 } from '@elsync/shared';
@@ -41,6 +42,7 @@ import {
   MOCK_ME,
   MOCK_LOCAL_DISCOVERY,
   MOCK_MODEL_PRICES,
+  MOCK_TOKEN_BUDGETS,
   MOCK_MODEL_PROFILES,
   MOCK_PROVIDER_MODELS,
   MOCK_PROVIDERS,
@@ -160,6 +162,7 @@ export class MockBackend {
   private readonly messages: ChatMessage[] = [...MOCK_CHAT_MESSAGES];
   private readonly threads: ChatThread[] = MOCK_CHAT_THREADS.map((t) => ({ ...t }));
   private readonly inputRequests: UserInputRequest[] = [{ ...MOCK_USER_INPUT }];
+  private readonly budgets: TokenBudgetStatus[] = MOCK_TOKEN_BUDGETS.map((b) => ({ ...b }));
   private readonly routes: Route[] = this.buildRoutes();
 
   // ── Realtime ────────────────────────────────────────────────────
@@ -590,6 +593,22 @@ export class MockBackend {
           buckets: [],
         }),
       },
+      { method: 'GET', pattern: /^\/token-budgets$/, populated: () => this.budgets },
+      {
+        method: 'PUT',
+        pattern: /^\/token-budgets$/,
+        populated: (_m, req) => this.putBudget(json(req)),
+      },
+      {
+        method: 'DELETE',
+        pattern: /^\/token-budgets\/([^/]+)$/,
+        populated: (m) => {
+          const index = this.budgets.findIndex((b) => b.budget.id === m[1]);
+          if (index < 0) return notFound('бюджет');
+          this.budgets.splice(index, 1);
+          return null;
+        },
+      },
       { method: 'GET', pattern: /^\/cli-agents$/, populated: () => MOCK_CLI_AGENTS },
       {
         method: 'GET',
@@ -639,6 +658,44 @@ export class MockBackend {
         empty: () => ({ hits: [], mode: 'fallback' }),
       },
     ];
+  }
+
+  /** Upsert бюджета по (scope, scopeId); расход новой записи — 0. */
+  private putBudget(body: Record<string, unknown>): TokenBudgetStatus {
+    const now = new Date().toISOString();
+    const scope = (body['scope'] as TokenBudgetStatus['budget']['scope'] | undefined) ?? 'daily';
+    const scopeId = typeof body['scopeId'] === 'string' ? body['scopeId'] : null;
+    const limits = {
+      maxTokens: typeof body['maxTokens'] === 'number' ? body['maxTokens'] : null,
+      maxCostUsd: typeof body['maxCostUsd'] === 'string' ? body['maxCostUsd'] : null,
+      warnRatio: typeof body['warnRatio'] === 'number' ? body['warnRatio'] : 0.8,
+      onLimitAction: body['onLimitAction'] === 'switch_to_local' ? 'switch_to_local' : 'pause',
+    } as const;
+    const existing = this.budgets.find(
+      (b) => b.budget.scope === scope && b.budget.scopeId === scopeId,
+    );
+    if (existing) {
+      existing.budget = { ...existing.budget, ...limits, updatedAt: now };
+      return existing;
+    }
+    const created: TokenBudgetStatus = {
+      budget: {
+        id: mockId(++this.seq),
+        tenantId: TENANT,
+        scope,
+        scopeId,
+        ...limits,
+        createdAt: now,
+        updatedAt: now,
+      },
+      usedTokens: 0,
+      usedCostUsd: 0,
+      ratio: 0,
+      level: 'ok',
+      windowStart: scope === 'daily' ? `${now.slice(0, 10)}T00:00:00.000Z` : null,
+    };
+    this.budgets.push(created);
+    return created;
   }
 
   private createThread(body: Record<string, unknown>): ChatThread {

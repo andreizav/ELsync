@@ -130,6 +130,44 @@ export const UpsertTokenBudgetRequestSchema = z
   .superRefine(refineBudget);
 export type UpsertTokenBudgetRequest = z.infer<typeof UpsertTokenBudgetRequestSchema>;
 
+/** Уровень расхода бюджета: `< warnRatio` → ok, `≥ warnRatio` → warning, `≥ 1` → exceeded. */
+export const TokenBudgetLevelSchema = z.enum(['ok', 'warning', 'exceeded']);
+export type TokenBudgetLevel = z.infer<typeof TokenBudgetLevelSchema>;
+
+/**
+ * `GET /token-budgets` (V3-17): бюджет + факт расхода в его окне.
+ * `ratio` — максимум из долей по токенам и по $ (по заданным лимитам).
+ */
+export const TokenBudgetStatusSchema = z.strictObject({
+  budget: TokenBudgetSchema,
+  usedTokens: z.int().nonnegative(),
+  /** Сумма известных цен окна; null — в окне есть вызовы, и ни у одного цена не известна. */
+  usedCostUsd: z.number().nonnegative().nullable(),
+  ratio: z.number().nonnegative(),
+  level: TokenBudgetLevelSchema,
+  /** Начало окна для `daily` (UTC-полночь); для `job`/`session` — null. */
+  windowStart: IsoDateTimeSchema.nullable(),
+});
+export type TokenBudgetStatus = z.infer<typeof TokenBudgetStatusSchema>;
+
+export const TokenBudgetListResponseSchema = z.array(TokenBudgetStatusSchema);
+export type TokenBudgetListResponse = z.infer<typeof TokenBudgetListResponseSchema>;
+
+/** Действие в `budget.warning`/`budget.exceeded` по `onLimitAction`. */
+export function budgetEventAction(
+  level: TokenBudgetLevel,
+  onLimitAction: BudgetLimitAction,
+): 'warn' | 'pause' | 'local_model' {
+  if (level !== 'exceeded') return 'warn';
+  return onLimitAction === 'pause' ? 'pause' : 'local_model';
+}
+
+/** Уровень по доле расхода и порогу предупреждения. */
+export function tokenBudgetLevel(ratio: number, warnRatio: number): TokenBudgetLevel {
+  if (ratio >= 1) return 'exceeded';
+  return ratio >= warnRatio ? 'warning' : 'ok';
+}
+
 /** Уровень делегирования в `TokenUsage.tier` (U06): 1 — локальная, 2 — быстрая облачная, 3 — флагман/CLI. */
 export const DelegationTierSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 export type DelegationTier = z.infer<typeof DelegationTierSchema>;

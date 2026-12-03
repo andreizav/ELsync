@@ -1,15 +1,20 @@
-import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Put, Query } from '@nestjs/common';
 import {
   ModelPurposeSchema,
   ProviderTypeSchema,
   PutModelPriceRequestSchema,
   PutModelProfileRequestSchema,
+  IdSchema,
+  UpsertTokenBudgetRequestSchema,
   UsageSummaryQuerySchema,
   type ModelPriceView,
   type ModelProfile,
   type ProviderType,
   type PutModelPriceRequest,
   type PutModelProfileRequest,
+  type TokenBudgetListResponse,
+  type TokenBudgetStatus,
+  type UpsertTokenBudgetRequest,
   type UsageSummaryQuery,
   type UsageSummaryResponse,
 } from '@elsync/shared';
@@ -17,6 +22,7 @@ import { z } from 'zod';
 import type { RequestOrigin } from '../auth/auth.types.js';
 import { Origin, RequireAction } from '../auth/decorators.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { TokenBudgetService } from './token-budget.service.js';
 import { UsageService } from './usage.service.js';
 
 /** `/api/v1/model-profiles` (§8.2, T08a). */
@@ -78,5 +84,37 @@ export class UsageController {
     @Query(new ZodValidationPipe(UsageSummaryQuerySchema)) query: UsageSummaryQuery,
   ): Promise<UsageSummaryResponse> {
     return this.usage.getUsageSummary(origin.tenantId, query);
+  }
+}
+
+/** `/api/v1/token-budgets` (V3-17): бюджеты `job | session | daily` с фактом расхода. */
+@Controller('token-budgets')
+export class TokenBudgetsController {
+  constructor(private readonly budgets: TokenBudgetService) {}
+
+  @Get()
+  @RequireAction('view')
+  list(@Origin() origin: RequestOrigin): Promise<TokenBudgetListResponse> {
+    return this.budgets.list(origin.tenantId);
+  }
+
+  /** Upsert по `(scope, scopeId)`. */
+  @Put()
+  @RequireAction('admin')
+  put(
+    @Origin() origin: RequestOrigin,
+    @Body(new ZodValidationPipe(UpsertTokenBudgetRequestSchema)) body: UpsertTokenBudgetRequest,
+  ): Promise<TokenBudgetStatus> {
+    return this.budgets.upsert(origin.tenantId, body, { userId: origin.userId });
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @RequireAction('admin')
+  async remove(
+    @Origin() origin: RequestOrigin,
+    @Param('id', new ZodValidationPipe(IdSchema)) id: string,
+  ): Promise<void> {
+    await this.budgets.remove(origin.tenantId, id, { userId: origin.userId });
   }
 }

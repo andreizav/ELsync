@@ -107,11 +107,31 @@ const SCOPES: readonly ChatScopeTypeV3[] = ['PROJECT', 'WORKFLOW', 'NODE'];
         @if (tokenBudget(); as budget) {
           <a
             routerLink="/settings"
-            class="inline-flex items-center gap-1 rounded-full border border-[var(--el-border)] px-2 py-1 font-mono text-[11px] text-[var(--el-text-muted)] no-underline hover:text-[var(--el-text)]"
-            [attr.title]="'STATUS_STRIP.BUDGET_HINT' | translate"
+            [queryParams]="{ tab: 'usage' }"
+            class="inline-flex items-center gap-1 rounded-full border px-2 py-1 font-mono text-[11px] no-underline hover:text-[var(--el-text)]"
+            [class.border-[var(--el-border)]]="budgetLevel(budget) === 'ok'"
+            [class.text-[var(--el-text-muted)]]="budgetLevel(budget) === 'ok'"
+            [class.border-[var(--el-warning)]]="budgetLevel(budget) === 'warning'"
+            [class.text-[var(--el-warning)]]="budgetLevel(budget) === 'warning'"
+            [class.border-[var(--el-danger)]]="budgetLevel(budget) === 'exceeded'"
+            [class.text-[var(--el-danger)]]="budgetLevel(budget) === 'exceeded'"
+            [attr.title]="budgetHint(budget)"
+            [attr.data-level]="budgetLevel(budget)"
             data-testid="token-budget"
           >
             {{ formatTokens(budget.tokens) }} · {{ formatCost(budget.costUsd) }}
+            @if (budget.budget; as hot) {
+              <span
+                class="relative ml-1 inline-block h-1.5 w-10 overflow-hidden rounded-full bg-[var(--el-border)]"
+                aria-hidden="true"
+              >
+                <span
+                  class="absolute inset-y-0 left-0 rounded-full bg-current"
+                  [style.width.%]="percent(hot.ratio)"
+                ></span>
+              </span>
+              <span data-testid="token-budget-percent">{{ percent(hot.ratio) }}%</span>
+            }
           </a>
         }
 
@@ -510,6 +530,27 @@ export class TopBarComponent {
       notation: 'compact',
       maximumFractionDigits: 1,
     }).format(tokens);
+  }
+
+  budgetLevel(view: TokenBudgetView): 'ok' | 'warning' | 'exceeded' {
+    return view.budget?.level ?? 'ok';
+  }
+
+  /** Доля бюджета в процентах для полосы (0–100, «100+» обрезается полосой). */
+  percent(ratio: number): number {
+    return Math.min(999, Math.round(ratio * 100));
+  }
+
+  budgetHint(view: TokenBudgetView): string {
+    const base = this.translate.instant('STATUS_STRIP.BUDGET_HINT') as string;
+    const hot = view.budget;
+    if (!hot) return base;
+    const scope = this.translate.instant('BUDGET.SCOPE.' + hot.scope) as string;
+    const limit = this.translate.instant('STATUS_STRIP.BUDGET_LIMIT_HINT', {
+      scope,
+      percent: this.percent(hot.ratio),
+    }) as string;
+    return `${base} · ${limit}`;
   }
 
   formatCost(costUsd: number | null): string {

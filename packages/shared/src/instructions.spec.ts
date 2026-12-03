@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   CreateAgentInstructionRequestSchema,
+  TokenBudgetStatusSchema,
   UpsertTokenBudgetRequestSchema,
+  budgetEventAction,
+  tokenBudgetLevel,
 } from './instructions.js';
 
 describe('CreateAgentInstructionRequestSchema', () => {
@@ -62,5 +65,44 @@ describe('UpsertTokenBudgetRequestSchema', () => {
         onLimitAction: 'switch_to_local',
       }).success,
     ).toBe(true);
+  });
+});
+
+describe('TokenBudgetStatus (V3-17)', () => {
+  it('уровни по порогам: < warn → ok, ≥ warn → warning, ≥ 1 → exceeded', () => {
+    expect(tokenBudgetLevel(0.79, 0.8)).toBe('ok');
+    expect(tokenBudgetLevel(0.8, 0.8)).toBe('warning');
+    expect(tokenBudgetLevel(1, 0.8)).toBe('exceeded');
+    expect(tokenBudgetLevel(1.4, 0.5)).toBe('exceeded');
+  });
+
+  it('действие события: warn до 100 %, далее pause | local_model по onLimitAction', () => {
+    expect(budgetEventAction('warning', 'pause')).toBe('warn');
+    expect(budgetEventAction('exceeded', 'pause')).toBe('pause');
+    expect(budgetEventAction('exceeded', 'switch_to_local')).toBe('local_model');
+  });
+
+  it('статус daily-бюджета валиден, отрицательный расход — нет', () => {
+    const status = {
+      budget: {
+        id: '11111111-1111-4111-8111-111111111111',
+        tenantId: 'owner',
+        scope: 'daily',
+        scopeId: null,
+        maxTokens: 1000,
+        maxCostUsd: null,
+        warnRatio: 0.8,
+        onLimitAction: 'pause',
+        createdAt: '2026-12-03T10:00:00.000Z',
+        updatedAt: '2026-12-03T10:00:00.000Z',
+      },
+      usedTokens: 850,
+      usedCostUsd: 0.01,
+      ratio: 0.85,
+      level: 'warning',
+      windowStart: '2026-12-03T00:00:00.000Z',
+    };
+    expect(TokenBudgetStatusSchema.safeParse(status).success).toBe(true);
+    expect(TokenBudgetStatusSchema.safeParse({ ...status, usedTokens: -1 }).success).toBe(false);
   });
 });
