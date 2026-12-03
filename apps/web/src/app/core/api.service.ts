@@ -172,6 +172,11 @@ export class ApiService {
     return firstValueFrom(this.http.get<RunView[]>(`${BASE}/runs`, { params }));
   }
 
+  /** V2-вид запуска (`GET /runs/:id`) — карточка запуска в ленте пульта (V3-11). */
+  getRun(runId: string): Promise<RunView> {
+    return firstValueFrom(this.http.get<RunView>(`${BASE}/runs/${runId}`));
+  }
+
   listRunSteps(runId: string, query: Partial<RunStepsQuery> = {}): Promise<RunStepView[]> {
     let params = new HttpParams();
     if (query.status) params = params.set('status', query.status);
