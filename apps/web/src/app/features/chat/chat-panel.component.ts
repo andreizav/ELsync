@@ -34,6 +34,7 @@ import { JobPublishPanelComponent } from '../agent-job/job-publish-panel.compone
 import { apiErrorMessage } from '../../core/api-error';
 import { LocalProvidersBannerComponent } from '../settings/local-providers-banner.component';
 import { providerBadge } from '../settings/tabs/provider-models';
+import { WorkflowChatCardComponent } from '../command-chat/cards/workflow-chat-card.component';
 
 export interface ChatTargetOption {
   key: string;
@@ -72,6 +73,7 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
     VoiceButtonComponent,
     JobPublishPanelComponent,
     LocalProvidersBannerComponent,
+    WorkflowChatCardComponent,
   ],
   // FILE_WRITE: задача CHAT_FILE_WRITE треда — гейты, дифф и публикация прямо в чате (§3.7).
   providers: [AgentJobSession],
@@ -189,6 +191,17 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
               </div>
 
               <p class="whitespace-pre-wrap text-[var(--el-text)]">{{ msg.content }}</p>
+
+              @for (card of msg.cards ?? []; track $index) {
+                <div class="mt-3" data-testid="chat-card" [attr.data-card-type]="card.type">
+                  @if (card.type === 'workflow') {
+                    <els-workflow-chat-card
+                      [workflowId]="card.workflowId"
+                      (showGraph)="openWorkflowGraph.emit($event)"
+                    />
+                  }
+                </div>
+              }
 
               @if (msg.draftPrompt; as draft) {
                 <div
@@ -410,6 +423,8 @@ export class ChatPanelComponent {
   readonly closed = output();
   readonly threadUpdated = output<ChatThread>();
   readonly threadCreated = output<ChatThread>();
+  /** Карточка сценария просит выдвижной граф (V3-10). */
+  readonly openWorkflowGraph = output<string>();
 
   readonly targetOptions = signal<ChatTargetOption[]>([]);
   readonly selectedTarget = signal<ChatTarget | null>(null);
