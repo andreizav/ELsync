@@ -1,19 +1,27 @@
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import type { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
+import { mockApiInterceptor } from '../dev/mock-api/mock-api.interceptor';
 import { MockBackend } from '../dev/mock-api/mock-backend';
 import { provideWebTest } from '../testing/test-providers';
 import { LabPageComponent } from './lab-page.component';
 import { LAB_SECTIONS } from './lab-sections';
 
 describe('LabPageComponent (/lab, V3-01)', () => {
-  async function open(url: string, withMock = true) {
+  async function open(
+    url: string,
+    withMock = true,
+    extra: Provider[] | EnvironmentProviders[] = [],
+  ) {
     window.__ELSYNC_MOCK__ = { latencyMs: 0, simulateRuns: false };
     TestBed.configureTestingModule({
       providers: [
         ...provideWebTest(),
         provideRouter([{ path: 'lab', component: LabPageComponent }]),
         ...(withMock ? [MockBackend] : []),
+        ...extra,
       ],
     });
     const harness = await RouterTestingHarness.create();
@@ -68,6 +76,40 @@ describe('LabPageComponent (/lab, V3-01)', () => {
     await new Promise((r) => setTimeout(r));
     const badge = root.ownerDocument.querySelector('[data-testid="tenant-badge"]');
     expect(badge?.textContent?.trim()).toBe('tenant: owner');
+  });
+
+  it('V3-06: API V3 Probe — контракты V3 и Deprecation у алиасов V2', async () => {
+    // Проба ходит в HttpClient напрямую: подключаем перехватчик mock-API, как в `pnpm dev:ui`.
+    const { harness, root } = await open('/lab?ticket=V3-06', true, [
+      provideHttpClient(withInterceptors([mockApiInterceptor])),
+    ]);
+    expect(sectionsIn(root)).toEqual(['api-v3-probe']);
+    const rows = () => [...root.querySelectorAll('[data-testid="api-probe-row"]')];
+    for (let i = 0; i < 50 && rows().length < 6; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      harness.detectChanges();
+    }
+    const byPath = new Map(
+      rows().map((row) => [
+        row.getAttribute('data-path') ?? '',
+        {
+          contract: row.querySelector('[data-testid="api-probe-contract"]')?.textContent?.trim(),
+          deprecation: row
+            .querySelector('[data-testid="api-probe-deprecation"]')
+            ?.textContent?.trim(),
+        },
+      ]),
+    );
+    expect([...byPath.keys()]).toHaveLength(6);
+    expect(byPath.get('/workflows')).toEqual({ contract: 'V3 ✓', deprecation: '—' });
+    expect(byPath.get('/nodes')).toEqual({ contract: 'V3 ✓', deprecation: '—' });
+    expect(byPath.get('/elements')).toEqual({ contract: 'V2', deprecation: 'true' });
+    expect(
+      [...byPath.entries()].filter(([path]) => path.startsWith('/workflows/')).map(([, v]) => v),
+    ).toEqual([
+      { contract: 'V3 ✓', deprecation: '—' },
+      { contract: 'V3 ✓', deprecation: '—' },
+    ]);
   });
 
   it('без mock-API (pnpm dev) показывает предупреждение', async () => {

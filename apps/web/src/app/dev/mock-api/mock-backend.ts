@@ -15,6 +15,12 @@ import type {
   RunProgress,
   RunView,
 } from '@elsync/shared';
+import {
+  nodeCatalogItemFromElement,
+  workflowDetailFromRoutine,
+  workflowFromRoutine,
+  workflowRunFromRunView,
+} from '@elsync/shared';
 import { API_PREFIX } from '@elsync/shared/constants';
 import { NEVER, Observable, mergeMap, of, throwError, timer } from 'rxjs';
 import type { RealtimeSocketLike } from '../../core/realtime.service';
@@ -238,15 +244,20 @@ export class MockBackend {
     const url = new URL(req.urlWithParams, 'http://mock');
     const path = url.pathname.slice(BASE.length) || '/';
     const route = this.routes.find((r) => r.method === req.method && r.pattern.test(path));
+    const deprecated = /^\/(routines|elements)(\/|$)/.test(path);
     const match = route ? path.match(route.pattern) : null;
     const scenario = path === '/health' ? 'populated' : this.scenario();
 
     if (scenario === 'loading') return NEVER;
     if (scenario === 'error') {
-      return this.respond(req, {
-        status: 500,
-        body: { error: { code: 'MOCK_SERVER_ERROR', message: 'mock: сервер ответил ошибкой' } },
-      });
+      return this.respond(
+        req,
+        {
+          status: 500,
+          body: { error: { code: 'MOCK_SERVER_ERROR', message: 'mock: сервер ответил ошибкой' } },
+        },
+        deprecated,
+      );
     }
 
     let result: HandlerResult;
@@ -261,14 +272,19 @@ export class MockBackend {
     } else {
       result = route.populated(match, req);
     }
-    return this.respond(req, result);
+    return this.respond(req, result, deprecated);
   }
 
+  /** `deprecated` — V2-алиас (`/routines/*`, `/elements/*`): как сервер с V3-06, `Deprecation: true`. */
   private respond(
     req: HttpRequest<unknown>,
     result: HandlerResult,
+    deprecated = false,
   ): Observable<HttpEvent<unknown>> {
-    const headers = new HttpHeaders({ [MOCK_API_HEADER]: '1' });
+    const headers = new HttpHeaders({
+      [MOCK_API_HEADER]: '1',
+      ...(deprecated && { Deprecation: 'true' }),
+    });
     const url = req.urlWithParams;
     const delayed = <T>(factory: () => Observable<T>): Observable<T> =>
       this.config.latencyMs > 0 ? timer(this.config.latencyMs).pipe(mergeMap(factory)) : factory();
@@ -296,6 +312,30 @@ export class MockBackend {
       { method: 'GET', pattern: /^\/me$/, populated: () => MOCK_ME },
       { method: 'GET', pattern: /^\/folders\/tree$/, populated: () => FOLDER_TREE },
       { method: 'GET', pattern: /^\/elements$/, populated: () => CATALOG },
+      // V3-06: REST V3 поверх тех же фикстур (переходные представления из @elsync/shared).
+      {
+        method: 'GET',
+        pattern: /^\/workflows$/,
+        populated: () => [workflowFromRoutine(ROUTINE_DETAIL.routine)],
+      },
+      {
+        method: 'GET',
+        pattern: /^\/workflows\/([^/]+)$/,
+        populated: (m) =>
+          m[1] === routineId ? workflowDetailFromRoutine(ROUTINE_DETAIL) : notFound('сценарий'),
+        empty: () => notFound('сценарий'),
+      },
+      {
+        method: 'GET',
+        pattern: /^\/workflows\/([^/]+)\/runs$/,
+        populated: (m) =>
+          this.runs.filter((r) => r.routineId === m[1]).map((r) => workflowRunFromRunView(r, null)),
+      },
+      {
+        method: 'GET',
+        pattern: /^\/nodes$/,
+        populated: () => CATALOG.map(nodeCatalogItemFromElement),
+      },
       {
         method: 'GET',
         pattern: /^\/routines\/([^/]+)$/,

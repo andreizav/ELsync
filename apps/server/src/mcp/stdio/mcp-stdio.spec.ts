@@ -11,13 +11,21 @@ import {
 
 describe('elsync-mcp JSON-RPC stdio framing', () => {
   it('parseMcpCliArgs и normalizeApiBaseUrl разбирают аргументы и URL', () => {
-    expect(parseMcpCliArgs([])).toEqual({ elementKey: null });
+    expect(parseMcpCliArgs([])).toEqual({ nodeKey: null });
+    expect(parseMcpCliArgs(['--node', 'image.grayscale.action'])).toEqual({
+      nodeKey: 'image.grayscale.action',
+    });
+    expect(parseMcpCliArgs(['--node=image.grayscale.action'])).toEqual({
+      nodeKey: 'image.grayscale.action',
+    });
+    // Переходный алиас V2 (до V3-28).
     expect(parseMcpCliArgs(['--element', 'image.grayscale'])).toEqual({
-      elementKey: 'image.grayscale',
+      nodeKey: 'image.grayscale',
     });
     expect(parseMcpCliArgs(['--element=image.grayscale'])).toEqual({
-      elementKey: 'image.grayscale',
+      nodeKey: 'image.grayscale',
     });
+    expect(() => parseMcpCliArgs(['--node'])).toThrow();
     expect(() => parseMcpCliArgs(['--element'])).toThrow();
     expect(() => parseMcpCliArgs(['--unknown'])).toThrow();
 
@@ -29,7 +37,7 @@ describe('elsync-mcp JSON-RPC stdio framing', () => {
     const handler = createMcpJsonRpcHandler({
       apiUrl: 'http://127.0.0.1:3000',
       token: 'elsync_job_test',
-      elementKey: null,
+      nodeKey: null,
       httpPost: vi.fn(),
     });
 
@@ -118,7 +126,7 @@ describe('elsync-mcp JSON-RPC stdio framing', () => {
       stderr,
       apiUrl: 'http://127.0.0.1:4567',
       token: 'elsync_mcp_token_xyz',
-      elementKey: 'image.grayscale',
+      nodeKey: 'image.grayscale',
       httpPost,
     });
 
@@ -171,7 +179,7 @@ describe('elsync-mcp JSON-RPC stdio framing', () => {
     expect(calls[0]).toMatchObject({
       url: 'http://127.0.0.1:4567/api/v1/mcp/tools/list',
       headers: { authorization: 'Bearer elsync_mcp_token_xyz' },
-      body: JSON.stringify({ elementKey: 'image.grayscale' }),
+      body: JSON.stringify({ elementKey: 'image.grayscale.action' }),
     });
   });
 
@@ -184,7 +192,7 @@ describe('elsync-mcp JSON-RPC stdio framing', () => {
     const handler = createMcpJsonRpcHandler({
       apiUrl: 'http://127.0.0.1:3000',
       token: '',
-      elementKey: 'image.grayscale',
+      nodeKey: 'image.grayscale.action',
       httpPost,
     });
 

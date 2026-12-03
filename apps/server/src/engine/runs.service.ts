@@ -12,6 +12,8 @@ import {
   type RunView,
   type RunsQuery,
   triggerTypeFromV3,
+  workflowRunFromRunView,
+  type WorkflowRun,
 } from '@elsync/shared';
 import type { RequestOrigin } from '../auth/auth.types.js';
 import { AuditService, type AuditActor } from '../audit/audit.service.js';
@@ -20,8 +22,8 @@ import { PrismaService } from '../database/prisma.service.js';
 import { LOCAL_SERVER_DEVICE_ID } from '../database/seed-database.js';
 import { Prisma, type WorkflowRun as RunRow } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
-import { GraphValidatorService } from '../routines/graph-validator.service.js';
-import { routineDisabledError } from '../routines/routine-errors.js';
+import { GraphValidatorService } from '../workflows/graph-validator.service.js';
+import { routineDisabledError } from '../workflows/workflow-errors.js';
 import { toPayloadSnapshotView } from './payload-snapshot-view.js';
 import { RunExecutorService } from './run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from './runs-queue.service.js';
@@ -198,6 +200,22 @@ export class RunsService {
       take: query.limit,
     });
     return rows.map(toRunView);
+  }
+
+  /** RunView (V2) → WorkflowRun (V3): `triggerNodeId` = `trigger_states.node_key` запуска. */
+  async toWorkflowRuns(tenantId: string, runs: readonly RunView[]): Promise<WorkflowRun[]> {
+    const triggerIds = [...new Set(runs.flatMap((r) => (r.triggerId ? [r.triggerId] : [])))];
+    const states =
+      triggerIds.length === 0
+        ? []
+        : await this.prisma.triggerState.findMany({
+            where: { tenantId, id: { in: triggerIds } },
+            select: { id: true, nodeKey: true },
+          });
+    const nodeKeyOf = new Map(states.map((s) => [s.id, s.nodeKey]));
+    return runs.map((run) =>
+      workflowRunFromRunView(run, run.triggerId ? (nodeKeyOf.get(run.triggerId) ?? null) : null),
+    );
   }
 
   async getById(tenantId: string, runId: string): Promise<RunView> {

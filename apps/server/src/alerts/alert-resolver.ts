@@ -1,5 +1,5 @@
 import { AlertAiDecisionSchema, type AlertAiDecision } from '@elsync/shared';
-import type { LlmMessage } from '../elements/element-handler.js';
+import type { LlmMessage } from '../nodes/node-handler.js';
 import { EXTERNAL_DATA_SYSTEM_INSTRUCTION, wrapExternalData } from '../security/external-data.js';
 
 /** JSON Schema ответа резолвера (Structured Outputs), зеркало `AlertAiDecisionSchema`. */

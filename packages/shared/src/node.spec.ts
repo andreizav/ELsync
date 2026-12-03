@@ -10,6 +10,9 @@ import {
   nodeMcpToolName,
   nodeToolName,
   resolveNodeKey,
+  canonicalNodeKey,
+  guessElementKind,
+  nodeMcpToolNames,
   type NodeManifestInput,
 } from './node.js';
 
@@ -135,5 +138,31 @@ describe('ключи узлов V2 → V3', () => {
     expect(elementKindFromNodeKind('DESTINATION')).toBe('RECEIVER');
     expect(resolveNodeKey('custom.thing', 'SOURCE')).toBe('custom.thing.trigger');
     expect(nodeMcpToolName('flow.if-x.action')).toBe('node__flow_if_x_action');
+  });
+});
+
+describe('V3-06: каноничные ключи и имена MCP-инструментов', () => {
+  it('canonicalNodeKey: V2-алиас → V3, остальные ключи без изменений', () => {
+    expect(canonicalNodeKey('image.grayscale')).toBe('image.grayscale.action');
+    expect(canonicalNodeKey('ui.notify.receiver')).toBe('ui.notify.delivery');
+    expect(canonicalNodeKey('image.grayscale.action')).toBe('image.grayscale.action');
+    // Сгенерированный V2-узел вне таблицы не угадывается — ищется в каталоге как есть.
+    expect(canonicalNodeKey('custom.thing')).toBe('custom.thing');
+  });
+
+  it('nodeMcpToolNames: node__ основное + переходные element__ (V3 и V2)', () => {
+    expect(nodeMcpToolNames('image.grayscale.action')).toEqual([
+      'node__image_grayscale_action',
+      'element__image_grayscale_action',
+      'element__image_grayscale',
+    ]);
+    expect(nodeMcpToolNames('image.grayscale')[0]).toBe('node__image_grayscale_action');
+  });
+
+  it('guessElementKind понимает суффиксы V3', () => {
+    expect(guessElementKind('local.folder.trigger')).toBe('SOURCE');
+    expect(guessElementKind('gdrive.folder.destination')).toBe('RECEIVER');
+    expect(guessElementKind('ui.notify.delivery')).toBe('RECEIVER');
+    expect(guessElementKind('image.grayscale.action')).toBe('MANIPULATOR');
   });
 });

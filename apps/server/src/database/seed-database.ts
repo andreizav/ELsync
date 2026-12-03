@@ -5,8 +5,9 @@ import {
   type ModelPurpose,
   type SettingDefinition,
 } from '@elsync/shared';
-import { BUILTIN_ELEMENTS } from '../elements/index.js';
+import { BUILTIN_ELEMENTS } from '../nodes/index.js';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
+import { migrateBuiltinNodeKeys, type NodeKeyMigrationSummary } from './node-key-migration.js';
 
 /**
  * Единственный tenant (spec §8): `owner` с 🔒 V3-05 (переход с `local` — `tenant:migrate-owner`).
@@ -40,6 +41,8 @@ export interface SeedSummary {
   elementDefinitions: number;
   settingDefinitions: number;
   modelProfiles: number;
+  /** V3-06: ключи встроенных узлов V2 → V3 (повторный seed — нули). */
+  nodeKeys: NodeKeyMigrationSummary;
 }
 
 /**
@@ -100,6 +103,8 @@ export async function seedDatabase(
         },
         update: {},
       });
+
+      const nodeKeys = await migrateBuiltinNodeKeys(tx, LOCAL_TENANT_ID);
 
       for (const { manifest, implementationPath } of BUILTIN_ELEMENTS) {
         const exposure = elementExposure(manifest);
@@ -169,6 +174,7 @@ export async function seedDatabase(
         elementDefinitions: BUILTIN_ELEMENTS.length,
         settingDefinitions: options.settingDefinitions.length,
         modelProfiles: SEEDED_MODEL_PURPOSES.length,
+        nodeKeys,
       };
     },
     { timeout: 30_000 },

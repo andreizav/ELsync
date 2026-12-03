@@ -24,7 +24,7 @@ import {
 } from '../src/database/seed-database.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { MemoryService, QDRANT_CLIENT } from '../src/memory/memory.service.js';
-import { RoutinesService } from '../src/routines/routines.service.js';
+import { WorkflowsService } from '../src/workflows/workflows.service.js';
 import {
   DRIVE_CHANGES_CLIENT,
   TriggersService,
@@ -36,7 +36,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
   let app: INestApplication;
   let baseApi: string;
   let prisma: PrismaService;
-  let routines: RoutinesService;
+  let routines: WorkflowsService;
   let triggers: TriggersService;
   let fsRoot: string;
 
@@ -86,7 +86,7 @@ describe('Триггеры, анти-петля, дедуп, локальные 
     baseApi = `${await app.getUrl()}/api/v1`;
 
     prisma = app.get(PrismaService);
-    routines = app.get(RoutinesService);
+    routines = app.get(WorkflowsService);
     triggers = app.get(TriggersService);
   });
 

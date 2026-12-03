@@ -300,7 +300,8 @@ function toFileRef(ref: IBinaryFileRef): FileRef {
   };
 }
 
-function toExecutionOrigin(origin: OriginContext): ExecutionOriginContext {
+/** V2 `OriginContext` → V3 `ExecutionOriginContext` (переходный мост до V3-28). */
+export function executionOriginFromLegacy(origin: OriginContext): ExecutionOriginContext {
   return {
     tenantId: origin.tenantId,
     namespace: origin.namespace,
@@ -335,7 +336,7 @@ export function fromLegacyPayload(payload: PipelineDataPayload): INodeExecutionD
     itemKey: payload.itemKey,
     rootItemId: payload.lineage[0] ?? payload.payloadId,
     kind: payload.kind,
-    origin: toExecutionOrigin(payload.origin),
+    origin: executionOriginFromLegacy(payload.origin),
     lineage: [...payload.lineage],
     producedBy: {
       nodeId: payload.producedBy.nodeId,

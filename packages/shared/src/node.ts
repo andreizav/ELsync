@@ -190,6 +190,29 @@ export const NODE_KEY_ALIASES: Readonly<Record<string, NodeKey>> = {
   'ui.notify.receiver': 'ui.notify.delivery',
 };
 
+/**
+ * Каноничный ключ для поиска в каталоге/реестре: V2-ключ встроенного узла → V3 по
+ * `NODE_KEY_ALIASES`, любой другой ключ (V3 или сгенерированный) — без изменений.
+ */
+export function canonicalNodeKey(key: string): string {
+  return NODE_KEY_ALIASES[key] ?? key;
+}
+
+/**
+ * Все имена MCP-инструмента узла, принимаемые шлюзом: `node__<ключ V3>` (основное) и переходные
+ * `element__<ключ V3>` / `element__<ключ V2>` для встроенных узлов (до V3-28).
+ */
+export function nodeMcpToolNames(key: string): string[] {
+  const canonical = canonicalNodeKey(key);
+  const legacy = Object.entries(NODE_KEY_ALIASES)
+    .filter(([, to]) => to === canonical)
+    .map(([from]) => from);
+  return [
+    nodeMcpToolName(canonical),
+    ...[canonical, ...legacy].map((k) => `element__${k.replaceAll('.', '_')}`),
+  ];
+}
+
 const KIND_FROM_ELEMENT: Record<ElementKind, NodeKind> = {
   SOURCE: 'TRIGGER',
   MANIPULATOR: 'ACTION',
@@ -207,10 +230,10 @@ export function elementKindFromNodeKind(kind: NodeKind): ElementKind {
   return found ?? 'MANIPULATOR';
 }
 
-/** Вид узла V2 по ключу: `.source` → SOURCE, `.receiver` → RECEIVER, иначе MANIPULATOR. */
+/** Вид узла V2 по ключу: `.source`/`.trigger` → SOURCE, `.receiver`/`.destination`/`.delivery` → RECEIVER, иначе MANIPULATOR. */
 export function guessElementKind(elementKey: string): ElementKind {
-  if (elementKey.endsWith('.source')) return 'SOURCE';
-  if (elementKey.endsWith('.receiver')) return 'RECEIVER';
+  if (/\.(source|trigger)$/.test(elementKey)) return 'SOURCE';
+  if (/\.(receiver|destination|delivery)$/.test(elementKey)) return 'RECEIVER';
   return 'MANIPULATOR';
 }
 

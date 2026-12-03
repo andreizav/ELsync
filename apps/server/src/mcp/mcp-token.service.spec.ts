@@ -172,14 +172,15 @@ describe('McpTokenService', () => {
 
     expect(created.token.startsWith('elsync_mcp_')).toBe(true);
     expect(created.meta.kind).toBe('ELEMENT');
-    expect(created.meta.elementKeys).toEqual(['image.grayscale']);
+    // V2-ключ нормализуется в V3 (`NODE_KEY_ALIASES`).
+    expect(created.meta.elementKeys).toEqual(['image.grayscale.action']);
     expect(created.meta.last4).toBe(created.token.slice(-4));
     expect(auditRecords).toHaveLength(1);
     expect(auditRecords[0]?.['action']).toBe('mcp_token.create');
 
     const verified = await svc.verifyOrThrow(created.token);
     expect(verified.kind).toBe('ELEMENT');
-    expect(verified.elementKeys).toEqual(['image.grayscale']);
+    expect(verified.elementKeys).toEqual(['image.grayscale.action']);
     expect(verified.createdByUserId).toBe('00000000-0000-4000-8000-000000000001');
 
     const listed = await svc.listTokens('owner', 'ELEMENT');

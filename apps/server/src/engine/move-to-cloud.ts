@@ -1,5 +1,5 @@
 import { ElsyncError } from '../common/elsync-error.js';
-import type { ReceiverDeliveryResult, TransferReceipt } from '../elements/element-handler.js';
+import type { ReceiverDeliveryResult, TransferReceipt } from '../nodes/node-handler.js';
 
 /** Режим источника `local.folder.source` (§5.4, U03). */
 export type TransferMode = 'COPY' | 'MOVE_TO_CLOUD';

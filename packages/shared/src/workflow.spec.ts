@@ -3,8 +3,10 @@ import { RoutineExportSchema, RoutineGraphSchema, type RoutineGraph } from './ro
 import {
   WorkflowGraphSchema,
   WorkflowSchema,
+  GraphDowngradeError,
   findWorkflowGraphIssues,
   migrateGraphV1toV2,
+  migrateGraphV2toV1,
   parseWorkflowImport,
   type WorkflowGraph,
 } from './workflow.js';
@@ -257,5 +259,53 @@ describe('импорт сценария', () => {
     expect(parseWorkflowImport(JSON.parse(JSON.stringify(v2)))).toEqual(v2);
     expect(() => parseWorkflowImport({ format: 'other' })).toThrow();
     expect(() => parseWorkflowImport(null)).toThrow();
+  });
+});
+
+describe('migrateGraphV2toV1 (V3-06, запись через REST V3 до V3-13)', () => {
+  it('v1 → v2 → v1: ключи V3, ручной триггер и id триггера сохраняются, порты main опускаются', () => {
+    const back = migrateGraphV2toV1(migrateGraphV1toV2(V1), V1);
+    expect(back.schemaVersion).toBe(1);
+    expect(back.nodes.map((n) => n.elementKey)).toEqual([
+      'gdrive.folder.trigger',
+      'image.grayscale.action',
+      'gdrive.folder.destination',
+    ]);
+    expect(back.edges).toEqual(V1.edges);
+    expect(back.triggers).toEqual(V1.triggers);
+    // Повторная миграция v1 → v2 даёт тот же граф (идемпотентно).
+    expect(migrateGraphV1toV2(back)).toEqual(migrateGraphV1toV2(V1));
+  });
+
+  it('без previous: id триггера = id узла; schedule → CRON; webhook — GraphDowngradeError', () => {
+    const v2 = WorkflowGraphSchema.parse({
+      schemaVersion: 2,
+      nodes: [
+        {
+          ...v2Node(N_SRC, 'local.folder.trigger'),
+          activation: { mode: 'schedule', cron: '0 * * * *', tz: 'UTC' },
+        },
+      ],
+      edges: [],
+    });
+    expect(migrateGraphV2toV1(v2).triggers).toEqual([
+      {
+        id: N_SRC,
+        type: 'CRON',
+        enabled: true,
+        sourceNodeId: N_SRC,
+        config: { expr: '0 * * * *', tz: 'UTC' },
+      },
+    ]);
+    const hook = WorkflowGraphSchema.parse({
+      ...v2,
+      nodes: [
+        {
+          ...v2Node(N_SRC, 'webhook.http.trigger'),
+          activation: { mode: 'webhook', method: 'POST', path: 'x' },
+        },
+      ],
+    });
+    expect(() => migrateGraphV2toV1(hook)).toThrow(GraphDowngradeError);
   });
 });

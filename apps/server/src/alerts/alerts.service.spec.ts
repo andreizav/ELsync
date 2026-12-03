@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import type { PrismaService } from '../database/prisma.service.js';
-import type { LlmGateway } from '../elements/element-handler.js';
-import type { ElementRegistry } from '../elements/element-registry.service.js';
+import type { LlmGateway } from '../nodes/node-handler.js';
+import type { NodeRegistry } from '../nodes/node-registry.service.js';
 import type { RunExecutorService } from '../engine/run-executor.service.js';
 import type { RunsQueueService } from '../engine/runs-queue.service.js';
 import type { RunsService } from '../engine/runs.service.js';
@@ -77,7 +77,7 @@ function setup(options: { profile: unknown; llm?: LlmGateway }) {
   const realtime = { publish: vi.fn() } as unknown as RealtimeService;
   const svc = new AlertsService(
     prisma,
-    {} as ElementRegistry,
+    {} as NodeRegistry,
     {} as RunsQueueService,
     {} as RunExecutorService,
     {} as RunsService,

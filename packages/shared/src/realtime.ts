@@ -21,7 +21,7 @@ import {
   WorkflowRunProgressSchema,
 } from './run.js';
 import { ChatMessageSchema, ChatToolCallSchema } from './chat.js';
-import { WorkflowGraphSchema } from './workflow.js';
+import { WorkflowGraphSchema, migrateGraphV1toV2 } from './workflow.js';
 import { ProviderTypeSchema } from './settings.js';
 
 /** Socket.IO: namespace и путь (§9). */
@@ -45,6 +45,8 @@ export const RealtimeEventSchemas = {
     status: LifecycleStatusSchema,
     draftVersionId: IdSchema.optional(),
     publishedVersionId: IdSchema.optional(),
+    /** V3-06: для дубля `workflow.updated` (до V3-07). */
+    enabled: z.boolean().optional(),
   }),
   'routine.graph.updated': z.strictObject({
     routineId: IdSchema,
@@ -63,6 +65,8 @@ export const RealtimeEventSchemas = {
     status: StepStatusSchema,
     attempt: z.int().nonnegative(),
     error: ErrorBodySchema.optional(),
+    /** V3-06: item триггера (`run_items.id`) — для дубля `workflow.run.step.updated`. */
+    rootItemId: IdSchema.optional(),
   }),
   'run.step.awaiting_confirm': z.strictObject({
     runId: IdSchema,
@@ -70,6 +74,8 @@ export const RealtimeEventSchemas = {
     nodeId: IdSchema,
     itemLabel: z.string(),
     inputPreview: z.unknown(),
+    /** V3-06: item триггера — для дубля `workflow.run.step.awaiting_confirm`. */
+    rootItemId: IdSchema.optional(),
   }),
   'alert.created': AlertSchema,
   'alert.updated': AlertSchema,
@@ -173,8 +179,8 @@ export function parseRealtimeEnvelope(input: unknown): RealtimeEnvelope {
 export const RealtimeRoomSchema = z
   .string()
   .regex(
-    /^(routine|run|job|chat):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    'комната вида routine:<uuid>',
+    /^(workflow|routine|run|job|chat):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    'комната вида workflow:<uuid>',
   );
 export type RealtimeRoom = z.infer<typeof RealtimeRoomSchema>;
 
@@ -302,4 +308,94 @@ export function parseRealtimeEnvelopeV3(input: unknown): {
     })
     .parse(input);
   return { ...base, data: RealtimeEventSchemasV3[base.type].parse(base.data) };
+}
+
+/** V2-событие → его V3-дубль (V3-06, до V3-07) или `null`, если дубля нет / данных не хватает. */
+export type RealtimeV3Mirror = {
+  [K in RealtimeEventTypeV3]: { type: K; data: RealtimeEventsV3[K] };
+}[RealtimeEventTypeV3];
+
+/**
+ * Дубль V2-событий в словаре V3 (`routine.*` → `workflow.*`, `run.*` → `workflow.run.*`) на время
+ * перехода web (снимается в V3-07). Без `enabled`/`rootItemId` в V2-данных дубль не строится.
+ */
+export function realtimeEventToV3<K extends RealtimeEventType>(
+  type: K,
+  data: RealtimeEvents[K],
+): RealtimeV3Mirror | null {
+  const d = data as RealtimeEvents[RealtimeEventType];
+  switch (type) {
+    case 'routine.updated': {
+      const v = d as RealtimeEvents['routine.updated'];
+      return {
+        type: 'workflow.updated',
+        data: { workflowId: v.routineId, status: v.status, enabled: v.enabled ?? true },
+      };
+    }
+    case 'routine.graph.updated': {
+      const v = d as RealtimeEvents['routine.graph.updated'];
+      return {
+        type: 'workflow.graph.updated',
+        data: {
+          workflowId: v.routineId,
+          versionId: v.versionId,
+          graph: migrateGraphV1toV2(v.graph),
+        },
+      };
+    }
+    case 'run.queued':
+    case 'run.started':
+    case 'run.finished': {
+      const v = d as RealtimeEvents['run.queued'];
+      const map = {
+        'run.queued': 'workflow.run.queued',
+        'run.started': 'workflow.run.started',
+        'run.finished': 'workflow.run.finished',
+      } as const;
+      return {
+        type: map[type as 'run.queued' | 'run.started' | 'run.finished'],
+        data: {
+          workflowRunId: v.runId,
+          workflowId: v.routineId,
+          status: v.status,
+          target: v.target,
+        },
+      };
+    }
+    case 'run.progress': {
+      const { runId, ...rest } = d as RealtimeEvents['run.progress'];
+      return { type: 'workflow.run.progress', data: { workflowRunId: runId, ...rest } };
+    }
+    case 'run.step.updated': {
+      const v = d as RealtimeEvents['run.step.updated'];
+      if (v.rootItemId === undefined) return null;
+      return {
+        type: 'workflow.run.step.updated',
+        data: {
+          workflowRunId: v.runId,
+          stepId: v.stepId,
+          nodeId: v.nodeId,
+          rootItemId: v.rootItemId,
+          status: v.status,
+          attempt: v.attempt,
+          ...(v.error !== undefined && { error: v.error }),
+        },
+      };
+    }
+    case 'run.step.awaiting_confirm': {
+      const v = d as RealtimeEvents['run.step.awaiting_confirm'];
+      if (v.rootItemId === undefined) return null;
+      return {
+        type: 'workflow.run.step.awaiting_confirm',
+        data: {
+          workflowRunId: v.runId,
+          stepId: v.stepId,
+          nodeId: v.nodeId,
+          rootItemId: v.rootItemId,
+        },
+      };
+    }
+    default:
+      return null;
+  }
 }

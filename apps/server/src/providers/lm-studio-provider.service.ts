@@ -7,7 +7,7 @@ import {
 } from '@elsync/shared';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
-import type { LlmCompleteResult, LlmMessage } from '../elements/element-handler.js';
+import type { LlmCompleteResult, LlmMessage } from '../nodes/node-handler.js';
 import { LLM_HTTP_FETCH, type HttpFetchLike } from '../usage/llm-http.js';
 
 export interface LmStudioCompleteParams {

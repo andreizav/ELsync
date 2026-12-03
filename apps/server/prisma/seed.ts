@@ -24,7 +24,9 @@ async function main(): Promise<void> {
     const summary = await seedDatabase(prisma, { settingDefinitions, serverName: hostname() });
     console.log(
       `seed: tenant owner, OWNER, SERVER device, папка «Входящие»; элементов ${summary.elementDefinitions}, ` +
-        `настроек ${summary.settingDefinitions}, профилей моделей ${summary.modelProfiles}`,
+        `настроек ${summary.settingDefinitions}, профилей моделей ${summary.modelProfiles}; ` +
+        `ключи узлов V3: переименовано ${summary.nodeKeys.renamed}, слито ${summary.nodeKeys.merged}, ` +
+        `графов ${summary.nodeKeys.graphs}, MCP-токенов ${summary.nodeKeys.mcpTokens}`,
     );
   } finally {
     await prisma.$disconnect();

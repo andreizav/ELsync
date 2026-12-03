@@ -2,7 +2,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
+  ActionInvokeResponseSchema,
   AlertSchema,
+  NodeCatalogItemSchema,
+  WorkflowDetailSchema,
+  WorkflowRunSchema,
+  WorkflowSchema,
+  WorkflowVersionSchema,
   ElementInvokeResponseSchema,
   REALTIME_NAMESPACE,
   REALTIME_PATH,
@@ -29,16 +35,16 @@ import {
   LOCAL_TENANT_ID,
 } from '../src/database/seed-database.js';
 import { PrismaService } from '../src/database/prisma.service.js';
-import { defineElement } from '../src/elements/define-element.js';
-import type { ElementContext, LlmGateway } from '../src/elements/element-handler.js';
-import { LLM_GATEWAY } from '../src/elements/element-invoker.service.js';
-import { ElementRegistry } from '../src/elements/element-registry.service.js';
-import { ElementStateService } from '../src/elements/element-state.service.js';
+import { defineElement } from '../src/nodes/define-node.js';
+import type { ElementContext, LlmGateway } from '../src/nodes/node-handler.js';
+import { LLM_GATEWAY } from '../src/nodes/node-invoker.service.js';
+import { NodeRegistry } from '../src/nodes/node-registry.service.js';
+import { NodeStateService } from '../src/nodes/node-state.service.js';
 import { RunRecoveryService } from '../src/engine/run-recovery.service.js';
 import { RunsQueueService, computeRunPriority } from '../src/engine/runs-queue.service.js';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { MemoryService, QDRANT_CLIENT } from '../src/memory/memory.service.js';
-import { RoutinesService } from '../src/routines/routines.service.js';
+import { WorkflowsService } from '../src/workflows/workflows.service.js';
 
 function makePayload(
   ctx: ElementContext,
@@ -68,9 +74,9 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
   let baseHttp: string;
   let baseApi: string;
   let prisma: PrismaService;
-  let registry: ElementRegistry;
-  let routines: RoutinesService;
-  let elementState: ElementStateService;
+  let registry: NodeRegistry;
+  let routines: WorkflowsService;
+  let elementState: NodeStateService;
   let queue: RunsQueueService;
   let recovery: RunRecoveryService;
 
@@ -200,9 +206,9 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
     baseApi = `${baseHttp}/api/v1`;
 
     prisma = app.get(PrismaService);
-    registry = app.get(ElementRegistry);
-    routines = app.get(RoutinesService);
-    elementState = app.get(ElementStateService);
+    registry = app.get(NodeRegistry);
+    routines = app.get(WorkflowsService);
+    elementState = app.get(NodeStateService);
     queue = app.get(RunsQueueService);
     recovery = app.get(RunRecoveryService);
 
@@ -356,7 +362,11 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
       body: body === undefined ? null : JSON.stringify(body),
     });
     const text = await res.text();
-    return { status: res.status, json: text ? (JSON.parse(text) as unknown) : undefined };
+    return {
+      status: res.status,
+      headers: res.headers,
+      json: text ? (JSON.parse(text) as unknown) : undefined,
+    };
   }
 
   async function createThreeNodeRoutine(options: {
@@ -1208,6 +1218,128 @@ describe('Движок выполнения, BullMQ, Alert & Resume, Socket.IO �
 
     const persisted = await elementState.get(LOCAL_TENANT_ID, routineId, manipId, 'cursor');
     expect(persisted).toEqual({ page: 7 });
+  });
+
+  it('V3-06: REST V3 /workflows, /nodes, /actions; алиасы V2 с Deprecation; WS-дубль workflow.*', async () => {
+    const { routineId, manipId } = await createThreeNodeRoutine({ name: 'API V3', count: 3 });
+
+    // Алиасы V2 работают и помечены Deprecation; V3 — без него.
+    const legacy = await api('GET', `/routines/${routineId}`);
+    expect(legacy.status).toBe(200);
+    expect(legacy.headers.get('deprecation')).toBe('true');
+    expect(legacy.headers.get('link')).toContain('/api/v1/workflows');
+    const legacyElements = await api('GET', '/elements');
+    expect(legacyElements.headers.get('deprecation')).toBe('true');
+
+    const nodesRes = await api('GET', '/nodes?kind=ACTION');
+    expect(nodesRes.status).toBe(200);
+    expect(nodesRes.headers.get('deprecation')).toBeNull();
+    const nodes = z.array(NodeCatalogItemSchema).parse(nodesRes.json);
+    expect(nodes.every((n) => n.manifest.kind === 'ACTION')).toBe(true);
+    const nodeKeys = nodes.map((n) => n.manifest.key);
+    expect(nodeKeys).toEqual(
+      expect.arrayContaining(['image.grayscale.action', 'test.work.manip.action']),
+    );
+    const nodeVersion = await api('GET', '/nodes/test.work.manip.action/versions/1.0.0');
+    expect(nodeVersion.status).toBe(200);
+    expect(NodeCatalogItemSchema.parse(nodeVersion.json).manifest).toMatchObject({
+      key: 'test.work.manip.action',
+      inputPorts: [{ name: 'main' }],
+    });
+
+    const list = z.array(WorkflowSchema).parse((await api('GET', '/workflows')).json);
+    expect(list.find((w) => w.id === routineId)).toMatchObject({
+      namespace: 'default',
+      enabled: true,
+    });
+
+    const detail = WorkflowDetailSchema.parse((await api('GET', `/workflows/${routineId}`)).json);
+    const graph = detail.draftVersion?.graph;
+    if (!graph) throw new Error('нет черновика');
+    expect(graph.schemaVersion).toBe(2);
+    expect(graph.nodes.map((n) => n.nodeType)).toEqual([
+      'test.items.trigger',
+      'test.work.manip.action',
+      'test.sink.destination',
+    ]);
+
+    // Запись графа v2: движок хранит v1 с ключом строки каталога (`test.work.manip`).
+    const renamed = {
+      ...graph,
+      nodes: graph.nodes.map((n) => (n.id === manipId ? { ...n, label: 'Manip V3' } : n)),
+    };
+    const saved = await api('PUT', `/workflows/${routineId}/draft-graph`, renamed);
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(
+      WorkflowVersionSchema.parse(saved.json).graph.nodes.find((n) => n.id === manipId),
+    ).toMatchObject({
+      label: 'Manip V3',
+      nodeType: 'test.work.manip.action',
+    });
+    const legacyAfter = RoutineDetailSchema.parse(
+      (await api('GET', `/routines/${routineId}`)).json,
+    );
+    expect(legacyAfter.draftVersion?.graph.nodes.find((n) => n.id === manipId)?.elementKey).toBe(
+      'test.work.manip',
+    );
+    const webhook = await api('PUT', `/workflows/${routineId}/draft-graph`, {
+      ...graph,
+      nodes: graph.nodes.map((n) =>
+        n.nodeType === 'test.items.trigger'
+          ? { ...n, activation: { mode: 'webhook', method: 'POST', path: 'x' } }
+          : n,
+      ),
+    });
+    expect(webhook.status).toBe(400);
+    expect(webhook.json).toMatchObject({ error: { code: 'WORKFLOW_ACTIVATION_INVALID' } });
+
+    // Запуск через V3 и дубль события в комнату workflow:<id>.
+    const socket = await connectSocket();
+    try {
+      await new Promise<void>((resolve) => {
+        socket.emit('subscribe', { room: `workflow:${routineId}` }, () => resolve());
+      });
+      const finished = new Promise<{ workflowRunId: string; workflowId: string }>((resolve) => {
+        socket.on(
+          'workflow.run.finished',
+          (env: { data: { workflowRunId: string; workflowId: string } }) => resolve(env.data),
+        );
+      });
+      const started = await api('POST', `/workflows/${routineId}/runs`, {});
+      expect(started.status).toBe(201);
+      const run = WorkflowRunSchema.parse(started.json);
+      expect(run).toMatchObject({
+        workflowId: routineId,
+        triggerType: 'manual',
+        triggerNodeId: null,
+      });
+      expect(await finished).toMatchObject({ workflowRunId: run.id, workflowId: routineId });
+      const runs = z
+        .array(WorkflowRunSchema)
+        .parse((await api('GET', `/workflows/${routineId}/runs`)).json);
+      expect(runs.map((r) => r.id)).toContain(run.id);
+    } finally {
+      socket.disconnect();
+    }
+
+    // Action как Tool: inline item → NodeOutput V3; file:// → 403; artifactIds → 501.
+    const invoked = await api('POST', '/actions/test.work.manip.action/invoke', {
+      config: { suffix: '-v3' },
+      items: [{ json: { text: 'ping' } }],
+    });
+    expect(invoked.status, JSON.stringify(invoked.json)).toBe(200);
+    const out = ActionInvokeResponseSchema.parse(invoked.json);
+    if (!('outputs' in out)) throw new Error('ожидался синхронный ответ');
+    expect(out.outputs[0]?.[0]?.json).toEqual({ text: 'ping-v3' });
+    const fileRef = await api('POST', '/actions/test.work.manip.action/invoke', {
+      items: [{ json: { path: 'file:///etc/passwd' } }],
+    });
+    expect(fileRef.status).toBe(403);
+    expect(fileRef.json).toMatchObject({ error: { code: 'ARTIFACT_PATH_FORBIDDEN' } });
+    const byArtifact = await api('POST', '/actions/test.work.manip.action/invoke', {
+      artifactIds: [randomUUID()],
+    });
+    expect(byArtifact.status).toBe(501);
   });
 
   it('POST /elements/:key/invoke: один манипулятор в графе и через API (TokenUsage, 403/404)', async () => {
