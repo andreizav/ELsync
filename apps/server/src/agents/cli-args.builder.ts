@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   agentJobKindToV3,
   agentPathAllowlist,
@@ -408,12 +409,170 @@ export function buildGeminiReadOnlyChatArgs(input: CliReadOnlyChatArgsInput): st
   ];
 }
 
-/** Read-only аргументы чата по типу CLI-агента. */
+// ── Antigravity CLI (`agy` ≥ 1.5, headless `--prompt=...`, `--output-format stream-json`) ──
+
+function isAgyBinPath(binPath: string | null | undefined): boolean {
+  if (!binPath) return false;
+  const base = path.basename(binPath).toLowerCase();
+  return base === 'agy' || base.startsWith('agy.') || base.startsWith('fake-agy');
+}
+
+/** Содержимое `<worktree>/.agents/mcp_config.json` для Antigravity CLI (`agy`). */
+export function buildAgyWorkspaceMcpConfig(input: {
+  mcpBinPath: string;
+  apiUrl: string;
+  jobToken: string;
+}): string {
+  return JSON.stringify(
+    {
+      mcpServers: {
+        elsync: {
+          command: 'node',
+          args: [input.mcpBinPath],
+          env: { ELSYNC_API_URL: input.apiUrl, ELSYNC_JOB_TOKEN: input.jobToken },
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
+/**
+ * Сессионные `--settings` Antigravity CLI для задачи worktree (зеркало `CLAUDE_ALLOWED_TOOLS`
+ * и `buildGeminiPolicyToml`): allowlist shell-команд и MCP `elsync/*`, запрет push/reset/rm -rf,
+ * `.env*`, `secrets/**` и внешнего веба. В режиме `api_key` переключает `modelProvider = "gemini"`.
+ */
+export function buildAgyWorktreeSettings(input: {
+  cwd: string;
+  authMode?: string | null | undefined;
+}): string {
+  return JSON.stringify({
+    agentMode: 'accept-edits',
+    toolPermission: 'request-review',
+    artifactReviewPolicy: 'always-proceed',
+    trustedWorkspaces: [input.cwd],
+    ...(input.authMode === 'api_key' && { modelProvider: 'gemini' }),
+    permissions: {
+      allow: [...GEMINI_ALLOWED_SHELL_PREFIXES.map((cmd) => `command(${cmd})`), 'mcp(elsync/*)'],
+      deny: [
+        ...GEMINI_DENIED_SHELL_PREFIXES.map((cmd) => `command(${cmd})`),
+        'read_file(.env)',
+        'read_file(.env.*)',
+        'read_file(**/secrets/**)',
+        'write_file(.env)',
+        'write_file(.env.*)',
+        'write_file(**/secrets/**)',
+        'read_url(*)',
+        'execute_url(*)',
+      ],
+    },
+  });
+}
+
+/** Сессионные `--settings` Antigravity CLI для строго read-only чата (`CHAT_ONLY`, §3.7). */
+export function buildAgyReadOnlySettings(input: {
+  cwd?: string | null | undefined;
+  authMode?: string | null | undefined;
+}): string {
+  return JSON.stringify({
+    toolPermission: 'request-review',
+    artifactReviewPolicy: 'always-proceed',
+    ...(input.cwd ? { trustedWorkspaces: [input.cwd] } : {}),
+    ...(input.authMode === 'api_key' && { modelProvider: 'gemini' }),
+    permissions: {
+      deny: [
+        'command(*)',
+        'write_file(*)',
+        'mcp(*)',
+        'read_url(*)',
+        'execute_url(*)',
+        'read_file(.env)',
+        'read_file(.env.*)',
+        'read_file(**/secrets/**)',
+      ],
+    },
+  });
+}
+
+export interface AgyCliArgsBuildInput {
+  prompt: string;
+  systemPrompt: string;
+  cwd: string;
+  authMode?: string | null | undefined;
+  modelId?: string | null | undefined;
+  resumeSessionId?: string | null | undefined;
+}
+
+/** Аргументы Antigravity CLI (`agy`) для задачи worktree (§10.2). */
+export function buildAgyCliArgs(input: AgyCliArgsBuildInput): string[] {
+  const args: string[] = [
+    '--mode',
+    'accept-edits',
+    '--output-format',
+    'stream-json',
+    '--disable-slash-commands',
+    '--settings',
+    buildAgyWorktreeSettings({ cwd: input.cwd, authMode: input.authMode }),
+  ];
+  const trimmedModel = input.modelId?.trim();
+  if (trimmedModel) {
+    args.push('--model', trimmedModel);
+  }
+  const trimmedResume = input.resumeSessionId?.trim();
+  if (trimmedResume) {
+    args.push('--conversation', trimmedResume);
+  }
+  args.push(`--prompt=${geminiPromptWithContract(input.systemPrompt, input.prompt)}`);
+  return args;
+}
+
+export interface AgyReadOnlyChatArgsInput extends CliReadOnlyChatArgsInput {
+  cwd?: string | null | undefined;
+  authMode?: string | null | undefined;
+}
+
+/**
+ * Read-only чат через Antigravity CLI (`agy`): `--disable-slash-commands` (без раскрытия `/plan`)
+ * и явный запрет shell/write/MCP/web/секретов в `--settings`.
+ */
+export function buildAgyReadOnlyChatArgs(input: AgyReadOnlyChatArgsInput): string[] {
+  const args: string[] = [
+    '--output-format',
+    'stream-json',
+    '--disable-slash-commands',
+    '--settings',
+    buildAgyReadOnlySettings({ cwd: input.cwd, authMode: input.authMode }),
+  ];
+  const trimmedModel = input.modelId?.trim();
+  if (trimmedModel) {
+    args.push('--model', trimmedModel);
+  }
+  args.push(`--prompt=${geminiPromptWithContract(input.systemPrompt, input.prompt)}`);
+  return args;
+}
+
+export interface ReadOnlyChatArgsOptions {
+  binPath?: string | null | undefined;
+  cwd?: string | null | undefined;
+  authMode?: string | null | undefined;
+}
+
+/** Read-only аргументы чата по типу и бинарю CLI-агента (`claude`, `agy`, legacy `gemini`). */
 export function buildReadOnlyChatArgsFor(
   type: 'CLAUDE_CLI' | 'GEMINI_CLI',
   input: CliReadOnlyChatArgsInput,
+  options?: ReadOnlyChatArgsOptions,
 ): string[] {
-  return type === 'GEMINI_CLI'
-    ? buildGeminiReadOnlyChatArgs(input)
-    : buildClaudeReadOnlyChatArgs(input);
+  if (type === 'CLAUDE_CLI') {
+    return buildClaudeReadOnlyChatArgs(input);
+  }
+  if (isAgyBinPath(options?.binPath)) {
+    return buildAgyReadOnlyChatArgs({
+      ...input,
+      cwd: options?.cwd,
+      authMode: options?.authMode,
+    });
+  }
+  return buildGeminiReadOnlyChatArgs(input);
 }

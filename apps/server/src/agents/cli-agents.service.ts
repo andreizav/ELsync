@@ -68,17 +68,39 @@ export function discoverCliBinary(
   return null;
 }
 
+function defaultCliSearchPath(): string {
+  const base = process.env['PATH'] ?? '';
+  const localBin = path.join(homedir(), '.local', 'bin');
+  return base ? `${base}${path.delimiter}${localBin}` : localBin;
+}
+
 export function discoverClaudeBinary(
-  pathEnv: string | undefined = process.env['PATH'],
+  pathEnv: string | undefined = defaultCliSearchPath(),
 ): string | null {
   return discoverCliBinary('claude', pathEnv);
 }
 
-/** V3-11c: Gemini CLI (`gemini`, npm `@google/gemini-cli`). */
-export function discoverGeminiBinary(
-  pathEnv: string | undefined = process.env['PATH'],
+/** Antigravity CLI (`agy`) — официальная замена устаревшего `@google/gemini-cli` для входа Google. */
+export function discoverAgyBinary(
+  pathEnv: string | undefined = defaultCliSearchPath(),
 ): string | null {
-  return discoverCliBinary('gemini', pathEnv);
+  return discoverCliBinary('agy', pathEnv);
+}
+
+/** Распознаёт бинарь Antigravity CLI (`agy`, `fake-agy*`) в отличие от legacy `gemini`. */
+export function isAgyBinary(binPath: string): boolean {
+  const base = path.basename(binPath).toLowerCase();
+  return base === 'agy' || base.startsWith('agy.') || base.startsWith('fake-agy');
+}
+
+/**
+ * V3-11c: обнаружение Gemini CLI на `PATH` — сначала Antigravity CLI (`agy`), затем legacy
+ * `@google/gemini-cli` (`gemini`).
+ */
+export function discoverGeminiBinary(
+  pathEnv: string | undefined = defaultCliSearchPath(),
+): string | null {
+  return discoverAgyBinary(pathEnv) ?? discoverCliBinary('gemini', pathEnv);
 }
 
 const CLI_BINARY_DISCOVERY: Record<CliAgentType, () => string | null> = {
@@ -156,9 +178,33 @@ export class CliAgentsService {
   private async ensureTypeDiscovered(tenantId: string, type: CliAgentType): Promise<void> {
     const existing = await this.prisma.cliAgent.findFirst({
       where: { tenantId, type },
-      select: { id: true },
+      select: { id: true, binPath: true, authMode: true },
     });
-    if (existing) return;
+    if (existing) {
+      // Legacy `@google/gemini-cli` (`gemini`) отключён Google для `subscription_login` в пользу
+      // Antigravity CLI (`agy`): если запись указывает на старый `gemini`, автоматически переводим
+      // на установленный `agy` (не трогая кастомные пути/фикстуры вроде `fake-gemini.mjs`).
+      if (
+        type === 'GEMINI_CLI' &&
+        existing.authMode === 'subscription_login' &&
+        path.basename(existing.binPath).toLowerCase() === 'gemini'
+      ) {
+        const agyPath = discoverAgyBinary();
+        if (agyPath && agyPath !== existing.binPath) {
+          await this.prisma.cliAgent.update({
+            where: { id: existing.id },
+            data: {
+              binPath: agyPath,
+              version: null,
+              lastCheckAt: null,
+              lastCheckOk: null,
+              lastCheckOutput: null,
+            },
+          });
+        }
+      }
+      return;
+    }
 
     const discovered = CLI_BINARY_DISCOVERY[type]();
     if (!discovered) return;

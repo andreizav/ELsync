@@ -11,6 +11,7 @@ import type { UsageService } from '../usage/usage.service.js';
 import {
   CliAgentRunner,
   buildCliChildEnv,
+  parseAgyStreamJsonLine,
   parseCliStreamLine,
   parseGeminiStreamJsonLine,
   withGeminiAuthHint,
@@ -201,6 +202,96 @@ describe('parseGeminiStreamJsonLine (V3-11c)', () => {
     expect(parseCliStreamLine('CLAUDE_CLI', geminiInit)).toEqual({
       kind: 'unknown',
       eventType: 'init',
+    });
+  });
+
+  it('разбирает поток Antigravity CLI (agy): init, step_update (agent_response + tool) и result', () => {
+    const agyInit = JSON.stringify({
+      event: 'init',
+      conversation_id: 'conv-agy-1',
+      init: { cwd: '/tmp/wt', model: 'gemini-4-carbon-medium', permission_mode: 'request-review' },
+    });
+    const agyDelta = JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'conv-agy-1',
+        step_index: 1,
+        state: 'ACTIVE',
+        step_type: 'agent_response',
+        text_delta: 'Привет ',
+      },
+    });
+    const agyToolActive = JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'conv-agy-1',
+        step_index: 2,
+        state: 'ACTIVE',
+        step_type: 'tool',
+        tool_name: 'view_file',
+      },
+    });
+    const agyToolDone = JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'conv-agy-1',
+        step_index: 2,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'view_file',
+        tool_info: { name: 'view_file', parameters: { Path: 'README.md' }, output: 'ok' },
+      },
+    });
+    const agyResult = JSON.stringify({
+      event: 'result',
+      result: {
+        conversation_id: 'conv-agy-1',
+        status: 'SUCCESS',
+        response: 'Привет мир\n',
+        usage: {
+          input_tokens: 16200,
+          output_tokens: 45,
+          thinking_tokens: 20,
+          cache_read_tokens: 8100,
+          total_tokens: 16245,
+        },
+      },
+    });
+
+    expect(parseAgyStreamJsonLine(agyInit)).toEqual({
+      kind: 'init',
+      sessionId: 'conv-agy-1',
+      model: 'gemini-4-carbon-medium',
+    });
+    expect(parseCliStreamLine('GEMINI_CLI', agyDelta)).toEqual({
+      kind: 'assistant_delta',
+      text: 'Привет ',
+    });
+    // ACTIVE у tool пропускается, чтобы не дублировать сообщение при приходе DONE.
+    expect(parseCliStreamLine('GEMINI_CLI', agyToolActive)).toEqual({ kind: 'ignore' });
+    expect(parseCliStreamLine('GEMINI_CLI', agyToolDone)).toEqual({
+      kind: 'assistant',
+      sessionId: 'conv-agy-1',
+      blocks: [
+        {
+          type: 'tool_use',
+          id: 'step-2',
+          name: 'view_file',
+          input: { Path: 'README.md' },
+        },
+      ],
+    });
+    expect(parseCliStreamLine('GEMINI_CLI', agyResult)).toEqual({
+      kind: 'result',
+      sessionId: 'conv-agy-1',
+      isError: false,
+      resultText: 'Привет мир',
+      modelId: null,
+      totalCostUsd: null,
+      inputTokens: 16200,
+      outputTokens: 45,
+      cacheReadTokens: 8100,
+      cacheWriteTokens: 0,
     });
   });
 });
