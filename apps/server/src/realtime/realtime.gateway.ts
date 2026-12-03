@@ -7,6 +7,7 @@ import type { Namespace, Socket } from 'socket.io';
 import type { ElsyncRequest } from '../auth/auth.types.js';
 import { AUTH_IDENTITY_RESOLVER, type AuthIdentityResolver } from '../auth/identity-resolver.js';
 import { describeError } from '../common/timeout.js';
+import { isMainRole } from '../app/process-role.js';
 import { RedisService } from '../redis/redis.service.js';
 import { RealtimeService } from './realtime.service.js';
 
@@ -28,6 +29,7 @@ export class RealtimeGateway
   private adapterReady = false;
   private adapterAttached = false;
   private namespace: Namespace | null = null;
+  private readonly mainRole = isMainRole();
 
   constructor(
     private readonly realtime: RealtimeService,
@@ -47,7 +49,8 @@ export class RealtimeGateway
   }
 
   async onModuleInit(): Promise<void> {
-    if (!this.redis.isConfigured) return;
+    // Процесс worker не поднимает HTTP/WS (V3-12): адаптер ему подключает WorkerRealtimeBridge.
+    if (!this.redis.isConfigured || !this.mainRole) return;
     const pub = this.redis.createConnection();
     const sub = this.redis.createConnection();
     if (!pub || !sub) return;

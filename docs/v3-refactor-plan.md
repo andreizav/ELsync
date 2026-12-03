@@ -149,7 +149,7 @@
   - *Приёмка:* компонентные тесты карточек, e2e алерта.
 
 ### Фаза 2 — Ядро в стиле n8n
-- [ ] **V3-12 — Queue Mode: роли процессов и очереди** (`feat/v3-p2-queue-mode`)
+- [x] **V3-12 — Queue Mode: роли процессов и очереди** (`feat/v3-p2-queue-mode`)
   - `ELSYNC_PROCESS_ROLE = all | main | worker` (default `all`); main — HTTP/WS/вебхуки/слушатели триггеров/постановка; worker — потребители `workflow_runs`, `chat_realtime`, `ingestion_pipeline`, `rag_compaction`; `agent_worktree` — в main (репозиторий, `lock:git`, превью). Очередь `runs` → `workflow_runs` (дренаж: `RunRecoveryService` переставляет `QUEUED/RUNNING` из БД, старая очередь очищается после пустого дренажа). Graceful shutdown воркера.
   - `docker-compose.yml`: сервисы `server` (`role=main`) и `worker` (`role=worker`, без публикации портов).
   - *Что увидеть:* статусная полоса — «main ● / workers 2 ●», падение воркера → жёлтый статус.

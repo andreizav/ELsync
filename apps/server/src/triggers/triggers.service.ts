@@ -31,6 +31,7 @@ import { NodeRegistry } from '../nodes/node-registry.service.js';
 import { RunsQueueService, computeRunPriority } from '../engine/runs-queue.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { isMainRole } from '../app/process-role.js';
 import { RedisService } from '../redis/redis.service.js';
 import { WorkflowsService } from '../workflows/workflows.service.js';
 import { routineDisabledError } from '../workflows/workflow-errors.js';
@@ -91,6 +92,7 @@ const TRIGGERS_QUEUE_NAME = 'triggers-maintenance';
 @Injectable()
 export class TriggersService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TriggersService.name);
+  private readonly mainRole = isMainRole();
   private readonly prefix = process.env['BULLMQ_PREFIX']?.trim() || 'elsync';
   private readonly watchesByRoutine = new Map<string, ActiveWatchHandle[]>();
   private readonly pollsByRoutine = new Map<string, ActivePollHandle[]>();
@@ -117,7 +119,8 @@ export class TriggersService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    if (process.env['ELSYNC_MODE'] === 'preview') return;
+    // Слушатели триггеров — только main/all (V3-12): воркер их не держит.
+    if (process.env['ELSYNC_MODE'] === 'preview' || !this.mainRole) return;
 
     this.routines.onRoutineLifecycleChanged((tenantId, routineId) =>
       this.syncRoutineTriggers(tenantId, routineId),

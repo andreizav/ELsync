@@ -38,6 +38,7 @@ export const LAB_SECTIONS: readonly LabSection[] = [
   { id: 'command-chat-shell', ticket: 'V3-09', source: 'api', states: LAB_STATES },
   { id: 'workflow-graph-drawer', ticket: 'V3-10', source: 'api', states: LAB_STATES },
   { id: 'chat-interactive-cards', ticket: 'V3-11', source: 'api', states: LAB_STATES },
+  { id: 'queue-mode-status', ticket: 'V3-12', source: 'inputs', states: ['populated', 'empty'] },
 ];
 
 export function labSectionKey(id: string): string {

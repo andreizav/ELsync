@@ -20,6 +20,7 @@ import type {
   JsonSchema,
   NodeCatalogItem,
   WorkflowGraph,
+  WorkersHealth,
   WorkflowRunProgress,
 } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
@@ -37,6 +38,7 @@ import { WorkflowCanvasComponent } from '../features/workflows/workflow-canvas.c
 import { RunStepLogComponent } from '../features/workflows/run-step-log.component';
 import { WorkflowTreeComponent } from '../layout/workflow-tree/workflow-tree.component';
 import { TopBarComponent } from '../layout/top-bar/top-bar.component';
+import { QueueModeBadgeComponent } from '../layout/top-bar/queue-mode-badge.component';
 import { NodeCardComponent } from '../shared/node-card/node-card.component';
 import { ApiProbeComponent } from './api-probe.component';
 import { LabInteractiveCardsComponent } from './lab-interactive-cards.component';
@@ -108,6 +110,7 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     RouterLink,
     TranslatePipe,
     TopBarComponent,
+    QueueModeBadgeComponent,
     WorkflowTreeComponent,
     WorkflowCanvasComponent,
     NodeConfigFormComponent,
@@ -375,6 +378,20 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                       }
                     </div>
                   }
+                  @case ('queue-mode-status') {
+                    <div class="flex flex-col gap-2 text-xs" data-testid="queue-mode-status">
+                      <els-queue-mode-badge
+                        [workers]="filled(s) ? workersHealthy : workersDegraded"
+                        processRole="main"
+                      />
+                      <p class="text-[var(--el-text-muted)]">
+                        {{
+                          (filled(s) ? 'LAB.QUEUE_MODE.HEALTHY' : 'LAB.QUEUE_MODE.DEGRADED')
+                            | translate
+                        }}
+                      </p>
+                    </div>
+                  }
                   @case ('tenant-status') {
                     <dl
                       class="grid max-w-xl grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs"
@@ -541,6 +558,15 @@ export class LabPageComponent implements OnDestroy {
   readonly nodeCards = NODE_CARDS;
   readonly tenantId = DEFAULT_TENANT_ID;
   readonly defaultNamespace = DEFAULT_NAMESPACE;
+  /** V3-12: Queue Mode — 2 живых воркера / падение воркеров (жёлтый degraded). */
+  readonly workersHealthy: WorkersHealth = { status: 'ok', alive: 2, busy: 1, role: 'main' };
+  readonly workersDegraded: WorkersHealth = {
+    status: 'degraded',
+    message: 'нет живых воркеров workflow_runs',
+    alive: 0,
+    busy: 0,
+    role: 'main',
+  };
   /** V3-05: переименования миграции `v3_domain_rename` (spec §8.1). */
   readonly dbRenames: ReadonlyArray<readonly [string, string]> = [
     ['routines', 'workflows'],

@@ -604,6 +604,10 @@
       "CHAT_INTERACTIVE_CARDS": {
         "TITLE": "Interactive feed cards",
         "DESC": "Alert, run, workflow and every agent request kind (API)"
+      },
+      "QUEUE_MODE_STATUS": {
+        "TITLE": "Queue Mode: roles and workers",
+        "DESC": "main ● · workers N ● indicator and degradation without workers"
       }
     },
     "WORKTREE_V3": {
@@ -629,6 +633,10 @@
       "SUMMARY": "Summary",
       "ALIAS": "V2 alias",
       "EMPTY": "No responses"
+    },
+    "QUEUE_MODE": {
+      "HEALTHY": "main enqueues workflow_runs, 2 workers execute",
+      "DEGRADED": "Workers are down: runs wait in the queue (yellow status)"
     }
   },
   "EXEC_DATA": {
@@ -753,5 +761,12 @@
   "INPUT_REQUEST_CARD": {
     "ANSWERED": "answer sent",
     "NOT_FOUND": "Agent request not found"
+  },
+  "QUEUE_MODE": {
+    "WORKERS": "workers {{count}}",
+    "BUSY": "({{count}} busy)",
+    "DEGRADED": "no workers",
+    "HINT": "Queue Mode: main enqueues runs, workers execute them",
+    "ARIA": "Core role {{role}}, {{alive}} live workers, {{busy}} busy, status {{status}}"
   }
 }

@@ -11,8 +11,15 @@ import {
   viewChild,
 } from '@angular/core';
 import { MatMenuModule, type MatMenuTrigger } from '@angular/material/menu';
+import { QueueModeBadgeComponent } from './queue-mode-badge.component';
 import { RouterLink, RouterLinkActive } from '@angular/router';
-import type { ChatScopeTypeV3, NodeCatalogItem, NodeKind } from '@elsync/shared';
+import type {
+  ChatScopeTypeV3,
+  NodeCatalogItem,
+  NodeKind,
+  ProcessRole,
+  WorkersHealth,
+} from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { I18nService } from '../../core/i18n.service';
 import type {
@@ -32,7 +39,7 @@ const SCOPES: readonly ChatScopeTypeV3[] = ['PROJECT', 'WORKFLOW', 'NODE'];
  */
 @Component({
   selector: 'els-top-bar',
-  imports: [MatMenuModule, RouterLink, RouterLinkActive, TranslatePipe],
+  imports: [MatMenuModule, QueueModeBadgeComponent, RouterLink, RouterLinkActive, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header
@@ -61,6 +68,8 @@ const SCOPES: readonly ChatScopeTypeV3[] = ['PROJECT', 'WORKFLOW', 'NODE'];
           ></span>
           <span>{{ coreStatusKey() | translate }}</span>
         </span>
+
+        <els-queue-mode-badge [workers]="workers()" [processRole]="processRole()" />
 
         @if (tenantId(); as tenant) {
           <span
@@ -395,6 +404,9 @@ export class TopBarComponent {
   readonly workflowOptions = input<WorkflowOption[]>([]);
   readonly contextNodes = input<ContextNodeOption[]>([]);
   readonly activeModel = input<string | null>(null);
+  /** V3-12: живые воркеры `workflow_runs` и роль процесса ядра (Queue Mode). */
+  readonly workers = input<WorkersHealth | null>(null);
+  readonly processRole = input<ProcessRole | null>(null);
 
   readonly exportCurrent = output();
   readonly importWorkflow = output();

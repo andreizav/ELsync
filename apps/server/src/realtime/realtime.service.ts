@@ -34,9 +34,17 @@ export class RealtimeService implements OnModuleDestroy {
 
   constructor(private readonly health: HealthService) {}
 
-  attachNamespace(namespace: Namespace): void {
+  /**
+   * `coreStatus: false` — процесс `worker` (V3-12): публикует события через Redis-адаптер,
+   * но `core.status` рассылает только `main`/`all`.
+   */
+  attachNamespace(namespace: Namespace, options: { coreStatus?: boolean } = {}): void {
     this.namespace = namespace;
-    this.startCoreStatusHeartbeat();
+    if (options.coreStatus !== false) this.startCoreStatusHeartbeat();
+  }
+
+  get isAttached(): boolean {
+    return this.namespace !== null;
   }
 
   onModuleDestroy(): void {
@@ -107,7 +115,11 @@ export class RealtimeService implements OnModuleDestroy {
     try {
       const h: HealthResponse = await this.health.check();
       const status = h.publishing ? 'restarting' : h.status === 'ok' ? 'active' : 'degraded';
-      this.publish(LOCAL_TENANT_ID, 'core.status', { status, components: h.components });
+      this.publish(LOCAL_TENANT_ID, 'core.status', {
+        status,
+        ...(h.processRole && { processRole: h.processRole }),
+        components: h.components,
+      });
     } catch (error) {
       this.logger.warn(
         `core.status error: ${error instanceof Error ? error.message : String(error)}`,

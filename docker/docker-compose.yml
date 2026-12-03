@@ -129,6 +129,8 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: '3000'
+      # Queue Mode (§2.1, V3-12): main — HTTP/WS, триггеры, постановка задач, agent_worktree.
+      ELSYNC_PROCESS_ROLE: main
       ELSYNC_BIND_HOST: ${ELSYNC_BIND_HOST:-127.0.0.1}
       ELSYNC_MASTER_KEY: ${ELSYNC_MASTER_KEY:?ELSYNC_MASTER_KEY is not set - run scripts/bootstrap.sh}
       ELSYNC_MASTER_KEY_PREVIOUS: ${ELSYNC_MASTER_KEY_PREVIOUS:-}
@@ -170,6 +172,62 @@ services:
       start_period: 15m
       start_interval: 3s
     stop_grace_period: 30s
+    networks: [elsync]
+
+  # Исполнитель workflow_runs (§2.1, §17, V3-12): тот же образ и код, без HTTP/WS и без ports.
+  # Масштабирование: docker compose up -d --scale worker=N. Код собирает server (entrypoint),
+  # воркер ждёт сборку HEAD и перезапускается после публикации (код 75).
+  worker:
+    image: elsync/server:local
+    user: '${ELSYNC_UID:?ELSYNC_UID is not set}:${ELSYNC_GID:?ELSYNC_GID is not set}'
+    restart: unless-stopped
+    command: ['worker']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    environment:
+      ELSYNC_PROCESS_ROLE: worker
+      ELSYNC_WORKER_HEALTH_PORT: '3001'
+      ELSYNC_MASTER_KEY: ${ELSYNC_MASTER_KEY:?ELSYNC_MASTER_KEY is not set - run scripts/bootstrap.sh}
+      ELSYNC_MASTER_KEY_PREVIOUS: ${ELSYNC_MASTER_KEY_PREVIOUS:-}
+      ELSYNC_MASTER_KEY_VERSION: ${ELSYNC_MASTER_KEY_VERSION:-1}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://elsync:${POSTGRES_PASSWORD}@postgres:5432/elsync
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+      AI_WORKER_URL: http://ai-worker:8001
+      AI_WORKER_TOKEN: ${AI_WORKER_TOKEN}
+      ELSYNC_REPO_DIR: /srv/elsync/repo
+      ELSYNC_ARTIFACTS_DIR: /srv/elsync/artifacts
+      ELSYNC_FS_ROOTS: ${ELSYNC_FS_ROOTS:-/srv/elsync/files}
+    volumes:
+      - ${ELSYNC_REPO_DIR:?ELSYNC_REPO_DIR is not set - run scripts/bootstrap.sh}:/srv/elsync/repo:ro
+      - artifacts:/srv/elsync/artifacts
+      - cache:/srv/elsync/cache
+      - ${ELSYNC_FS_ROOTS:-/srv/elsync/files}:${ELSYNC_FS_ROOTS:-/srv/elsync/files}
+    tmpfs:
+      - /tmp
+    healthcheck:
+      # Loopback /healthz воркера: 200, пока жив heartbeat proc:worker:* в Redis.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15m
+      start_interval: 3s
+    # Graceful shutdown: дождаться активных шагов ≤ 60 с (§2.1).
+    stop_grace_period: 75s
     networks: [elsync]
 
   web:

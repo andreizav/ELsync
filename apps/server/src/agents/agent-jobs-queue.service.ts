@@ -28,6 +28,7 @@ import { MemoryService } from '../memory/memory.service.js';
 import { isPreviewMode } from '../preview/preview-build.js';
 import { PreviewInstanceManager } from '../preview/preview-instance.manager.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { isMainRole } from '../app/process-role.js';
 import { RedisService } from '../redis/redis.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { WorktreeService } from '../worktrees/worktree.service.js';
@@ -52,6 +53,7 @@ export interface AgentQueueJobData {
 @Injectable()
 export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AgentJobsQueueService.name);
+  private readonly mainRole = isMainRole();
   private readonly prefix = process.env['BULLMQ_PREFIX']?.trim() || 'elsync';
   private readonly concurrency = Math.max(
     1,
@@ -75,7 +77,8 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    if (isPreviewMode() || !this.redis.isConfigured) return;
+    // agent_worktree потребляется в main (репозиторий, lock:git, превью-прокси — §2.1).
+    if (isPreviewMode() || !this.redis.isConfigured || !this.mainRole) return;
     const qConn = this.redis.createConnection();
     const wConn = this.redis.createConnection();
     if (!qConn || !wConn) return;
