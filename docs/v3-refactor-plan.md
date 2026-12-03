@@ -2,7 +2,7 @@
 
 > Нормативная спецификация: [docs/spec.md](./spec.md). Правила: [.agents/rules/elsync-core.md](../.agents/rules/elsync-core.md).
 > Архив V2: [docs/archive/spec-v2.md](./archive/spec-v2.md), [docs/archive/upgrade-plan-v2.md](./archive/upgrade-plan-v2.md).
-> Дата: 2026-12-03. Статус: **Фаза 0 — ждёт утверждения**.
+> Дата: 2026-12-03. Статус: **Фаза 0 утверждена (2026-12-03), идёт Фаза 1**.
 
 ---
 
@@ -75,10 +75,10 @@
 Общий гейт каждого тикета: `pnpm format && pnpm build && pnpm typecheck && pnpm test && pnpm lint && pnpm format:check` + `test:int` / `test:e2e` / `test:e2e:full` при изменении БД/API/UI; коммит `feat(scope): V3-NN — …`; `[x]` здесь.
 
 ### Фаза 0 — Документация и база
-- [ ] **V3-00 — Спецификация, правила и план V3** (`feat/v3-p0-spec`)
+- [x] **V3-00 — Спецификация, правила и план V3** (`feat/v3-p0-spec`)
   `docs/spec.md` (V3), `.agents/rules/elsync-core.md`, `CLAUDE.md`, переходные пометки в `.claude/skills/core/**`, этот план; V2-документы → `docs/archive/`.
   *Приёмка:* утверждение пользователем («Утверждаю, начинай Фазу 1»).
-- [ ] **V3-00G — Консолидация Git** (см. §0) 🔒
+- [x] **V3-00G — Консолидация Git** (см. §0) 🔒
 
 ### Фаза 1 — UI-First стенд, словарь и контракты
 - [ ] **V3-01 — UI-First стенд** (`feat/v3-p1-ui-first-bench`)
@@ -107,7 +107,7 @@
 - [ ] **V3-05 — Prisma: доменная модель V3 + tenant `owner`** (`feat/v3-p1-db-rename`) 🔒
   - Миграция `v3_domain_rename` (без потери данных): `routines→workflows`, `routine_versions→workflow_versions`, `element_definitions→node_definitions`, `element_states→node_states`, `payload_snapshots→execution_snapshots`, `triggers→trigger_states`; enum `element_kind` → `node_kind` (`SOURCE→TRIGGER`, `MANIPULATOR→ACTION`, `RECEIVER→DESTINATION`), `worktree_kind`, `chat_scope_type`; колонки `routine_id→workflow_id` и т.п.
   - Новые колонки: `namespace text not null default 'default'` в `workflows`, `chat_threads`, `secrets`, `node_definitions`; `node_definitions.visibility` (`private|marketplace`, default `private`), `expose_api/expose_mcp` (default `false`), `mcp_tool_name`, `scopes`.
-  - Data-migration в одной транзакции: `workflow_versions.graph` v1 → v2 (ключи узлов по таблице выше), tenant `local` → `owner` во всех `tenant_id`; `pnpm --filter server tenant:migrate-owner [--dry-run]` для Qdrant payload `tenant_id`. Seed — `owner`, идемпотентно.
+  - SQL-миграция — **только DDL** (без `UPDATE tenant_id`); data-migration графа: `workflow_versions.graph` v1 → v2 (ключи узлов по таблице выше); tenant `local` → `owner` во всех `tenant_id` — только Node-транзакцией (см. spec §8.3); `pnpm --filter server tenant:migrate-owner [--dry-run]` для Qdrant payload `tenant_id`. Seed — `owner`, идемпотентно.
   - **Секреты:** AAD = `tenantId:secretId:keyVersion` (`crypto.service.ts:25`), поэтому смена tenant без перешифровки сломает расшифровку. `tenant:migrate-owner` перешифровывает все `secrets` через `CryptoService` (расшифровка с AAD `local` → шифрование с AAD `owner`, новый IV) в одной транзакции с `UPDATE tenant_id`, печатает только счётчики, пишет `tenant.migrate_owner` в `AuditLog`. Чистый SQL для `secrets` запрещён.
   - Prisma-модели и репозитории — новые имена; сервисы пока под старыми именами классов (меняются в V3-06).
   - *Что увидеть:* `pnpm dev` на реальном стеке — существующие сценарии/узлы на месте, в статусной полосе tenant `owner`.

@@ -489,11 +489,17 @@ model ContactDossier {    // contact_dossiers
 - Новые: `raw_archive_entries`, `contact_dossiers` (§7.2), `ingestion_dedup` не нужна (уникальный индекс Tier 2 + Redis).
 - `token_usage.tier smallint null` (есть с U02), `routine_id → workflow_id`.
 
-### 8.3 Data-migration (в одной транзакции с `RENAME`)
-1. `tenant_id: 'local' → 'owner'` во всех таблицах (вставка `tenants('owner')`, `UPDATE … SET tenant_id='owner'`, удаление `'local'`); Qdrant — скрипт `tenant:migrate-owner` (`set_payload` по фильтру, `--dry-run`).
+### 8.3 Data-migration (SQL — только DDL; tenant — Node-транзакцией)
+> **Поправка безопасности (утверждено, V3-00G).** `CryptoService` шифрует секреты с AAD = `tenantId:secretId:keyVersion` (`apps/server/src/secrets/crypto.service.ts:25`). Голый `UPDATE secrets SET tenant_id = 'owner'` в SQL-миграции мгновенно делает все GCM-теги невалидными (расшифровка падает до запуска любого Node-скрипта). Поэтому:
+> - SQL-миграция `v3_domain_rename` (`prisma migrate deploy`) выполняет **только DDL**: `ALTER TABLE/TYPE … RENAME`, `ALTER TYPE … RENAME VALUE`, `ADD COLUMN … DEFAULT`, индексы. Она **не меняет** `tenant_id` ни в одной таблице (в т.ч. в `secrets`) и не вставляет/удаляет строки `tenants`.
+> - Переход `tenant_id: 'local' → 'owner'` выполняет **идемпотентная Node-команда** `pnpm --filter server tenant:migrate-owner [--dry-run]` (по образцу `src/cli/secrets-rotate.ts`) в **одной транзакции PostgreSQL**: вставка `tenants('owner')` → перешифровка каждой записи `secrets` через `CryptoService` (`decrypt(aad = local:<id>:<kv>)` → `encrypt(aad = owner:<id>:<kv>)`, новый случайный IV 12 байт) → `UPDATE … SET tenant_id = 'owner'` во всех таблицах → удаление `tenants('local')` → запись `tenant.migrate_owner` в `AuditLog`. Выводит только счётчики (без значений). Повторный запуск — no-op. Затем — Qdrant (`set_payload` по фильтру `tenant_id = 'local'`).
+> - Накат миграции БД — только после отдельного подтверждения пользователя (🔒 V3-05).
+
+1. `tenant_id: 'local' → 'owner'` во всех таблицах — **только** командой `tenant:migrate-owner` (см. выше), не SQL-миграцией; Qdrant — тем же скриптом (`set_payload` по фильтру, `--dry-run`).
 2. `workflow_versions.graph`: `migrateGraphV1toV2` (SQL-функция или Node-скрипт миграции Prisma с идемпотентной проверкой `schemaVersion`).
 3. `node_definitions.key` и `node_instances.node_definition_id` — по `NODE_KEY_ALIASES` для встроенных узлов.
-4. Перед накатом — `pg_dump`; миграция проверяется на копии dev-БД с данными.
+4. Порядок наката: `pg_dump` → `prisma migrate deploy` (DDL) → `tenant:migrate-owner --dry-run` → `tenant:migrate-owner` → старт сервера.
+5. Перед накатом — `pg_dump`; миграция проверяется на копии dev-БД с данными.
 
 ---
 
