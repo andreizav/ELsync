@@ -2,16 +2,21 @@ import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
 import { PrismaService } from '../database/prisma.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { describeError } from '../common/timeout.js';
+import { isMainRole } from '../app/process-role.js';
 import { RunsQueueService } from './runs-queue.service.js';
 
 /**
  * Восстановление незавершённых запусков после рестарта сервера (§4.4):
  * возвращает `RUNNING`/`QUEUED`-запуски без живого воркера в очередь, сбрасывая прерванные
  * шаги (`RUNNING` → `PENDING` с сохранением `inputSnapshotId`).
+ *
+ * Queue Mode (V3-12): работает только в `main`/`all`; запуск, который сейчас исполняет другой
+ * процесс (маркер `run-active` в Redis), не трогается. Перед этим дренируется старая очередь `runs`.
  */
 @Injectable()
 export class RunRecoveryService implements OnApplicationBootstrap {
   private readonly logger = new Logger(RunRecoveryService.name);
+  private readonly mainRole = isMainRole();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -20,10 +25,19 @@ export class RunRecoveryService implements OnApplicationBootstrap {
   ) {}
 
   onApplicationBootstrap(): void {
-    if (!this.redis.isConfigured) return;
-    void this.recoverOrphanedRuns().catch((error: unknown) => {
+    if (!this.redis.isConfigured || !this.mainRole) return;
+    void this.recoverAfterStart().catch((error: unknown) => {
       this.logger.warn(`RunRecoveryService: ${describeError(error)}`);
     });
+  }
+
+  /** Дренаж очереди `runs` (до V3-12) и перестановка незавершённых запусков в `workflow_runs`. */
+  async recoverAfterStart(): Promise<number> {
+    const drained = await this.queue.drainLegacyRunsQueue();
+    if (drained > 0) {
+      this.logger.log(`Старая очередь runs: снято задач ${drained}, перестановка в workflow_runs`);
+    }
+    return this.recoverOrphanedRuns();
   }
 
   async recoverOrphanedRuns(): Promise<number> {
@@ -39,7 +53,10 @@ export class RunRecoveryService implements OnApplicationBootstrap {
       select: { id: true, tenantId: true, workflowId: true, previewJobId: true, status: true },
     });
 
-    const orphaned = candidates.filter((r) => !this.queue.isRunActiveLocally(r.id));
+    const orphaned: typeof candidates = [];
+    for (const candidate of candidates) {
+      if (!(await this.queue.isRunActiveAnywhere(candidate.id))) orphaned.push(candidate);
+    }
     if (orphaned.length === 0) return 0;
 
     const orphanedIds = orphaned.map((r) => r.id);

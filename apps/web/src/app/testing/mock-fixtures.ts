@@ -104,7 +104,9 @@ export const MOCK_HEALTH: HealthResponse = HealthResponseSchema.parse({
     qdrant: { status: 'ok' },
     aiWorker: { status: 'ok' },
     claudeCli: { status: 'degraded', message: 'mock: CLI не установлен' },
+    workers: { status: 'ok', alive: 2, busy: 1, role: 'main' },
   },
+  processRole: 'main',
 });
 
 export const MOCK_RUNS: RunView[] = [

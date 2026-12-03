@@ -604,6 +604,10 @@
       "CHAT_INTERACTIVE_CARDS": {
         "TITLE": "Интерактивные карточки ленты",
         "DESC": "Алерт, запуск, сценарий и все виды запросов агента (API)"
+      },
+      "QUEUE_MODE_STATUS": {
+        "TITLE": "Queue Mode: роли и воркеры",
+        "DESC": "Индикатор main ● · workers N ● и деградация без воркеров"
       }
     },
     "WORKTREE_V3": {
@@ -629,6 +633,10 @@
       "SUMMARY": "Сводка",
       "ALIAS": "алиас V2",
       "EMPTY": "Нет ответов"
+    },
+    "QUEUE_MODE": {
+      "HEALTHY": "main ставит задачи в workflow_runs, 2 воркера исполняют",
+      "DEGRADED": "Воркеры упали: запуски ждут в очереди (жёлтый статус)"
     }
   },
   "EXEC_DATA": {
@@ -753,5 +761,12 @@
   "INPUT_REQUEST_CARD": {
     "ANSWERED": "ответ отправлен",
     "NOT_FOUND": "Запрос агента не найден"
+  },
+  "QUEUE_MODE": {
+    "WORKERS": "воркеры {{count}}",
+    "BUSY": "(в работе {{count}})",
+    "DEGRADED": "нет воркеров",
+    "HINT": "Queue Mode: main ставит запуски, воркеры их исполняют",
+    "ARIA": "Роль ядра {{role}}, живых воркеров {{alive}}, в работе {{busy}}, статус {{status}}"
   }
 }

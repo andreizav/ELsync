@@ -85,6 +85,9 @@ export class ShellStoreService {
   readonly usage = signal<UsageSummaryResponse | null>(null);
   readonly toastMessage = signal<{ text: string; kind: 'info' | 'error' } | null>(null);
 
+  /** V3-12: Queue Mode — живые воркеры и роль процесса (из health / `core.status`). */
+  readonly workers = computed(() => this.health()?.components.workers ?? null);
+  readonly processRole = computed(() => this.health()?.processRole ?? null);
   readonly triggers = computed(() => this.nodesByKind('TRIGGER'));
   readonly actions = computed(() => this.nodesByKind('ACTION'));
   readonly destinations = computed(() => this.nodesByKind('DESTINATION'));
@@ -118,7 +121,11 @@ export class ShellStoreService {
         this.coreStatus.set(statusEvent.status);
         const prev = this.health();
         if (prev) {
-          this.health.set({ ...prev, components: statusEvent.components });
+          this.health.set({
+            ...prev,
+            ...(statusEvent.processRole && { processRole: statusEvent.processRole }),
+            components: statusEvent.components,
+          });
         }
       });
 

@@ -185,6 +185,26 @@ describe.skipIf(!hasCompose)('docker/docker-compose.yml', () => {
     ]);
   });
 
+  it('Queue Mode (V3-12): server — main, worker — без ports, со своим healthcheck и ожиданием server', () => {
+    const config = composeConfig();
+    const server = service(config, 'server');
+    const worker = service(config, 'worker');
+
+    expect(server.environment?.['ELSYNC_PROCESS_ROLE']).toBe('main');
+    expect(worker.environment?.['ELSYNC_PROCESS_ROLE']).toBe('worker');
+    expect(worker.ports).toBeUndefined();
+    expect(worker.expose).toBeUndefined();
+    expect(JSON.stringify(worker.healthcheck)).toContain('127.0.0.1:3001/healthz');
+    expect(Object.keys(worker.depends_on ?? {}).sort()).toEqual([
+      'postgres',
+      'qdrant',
+      'redis',
+      'server',
+    ]);
+    // Секреты агентов воркеру не нужны: нет Claude-home и каталога worktree.
+    expect(worker.environment?.['ELSYNC_WORKTREES_DIR']).toBeUndefined();
+  });
+
   it('ai-worker по умолчанию CPU/int8/small, GPU-override включает cuda', () => {
     const cpu = service(composeConfig(), 'ai-worker');
     expect(cpu.environment).toMatchObject({

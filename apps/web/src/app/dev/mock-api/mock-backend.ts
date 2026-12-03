@@ -169,7 +169,11 @@ export class MockBackend {
     this.socket = socket;
     // Слушатели RealtimeService вешаются после фабрики — статус ядра шлём следующей задачей.
     setTimeout(() => {
-      this.emit('core.status', { status: 'active', components: MOCK_HEALTH.components });
+      this.emit('core.status', {
+        status: 'active',
+        processRole: 'main',
+        components: MOCK_HEALTH.components,
+      });
     }, 0);
     return socket;
   }

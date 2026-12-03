@@ -8,7 +8,7 @@ import {
   UserInputRequestSchema,
 } from './agent.js';
 import { AlertSchema } from './alert.js';
-import { ErrorBodySchema, HealthComponentsSchema } from './api.js';
+import { ErrorBodySchema, HealthComponentsSchema, ProcessRoleSchema } from './api.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { REALTIME_NAMESPACE, REALTIME_PATH } from './constants.js';
 import { LifecycleStatusSchema } from './element.js';
@@ -128,7 +128,11 @@ export const REALTIME_V3_EVENT_ROOMS = {
 
 /** Схемы `data` событий server → client (§9). Ключ — `type` конверта. */
 export const RealtimeEventSchemas = {
-  'core.status': z.strictObject({ status: CoreStatusSchema, components: HealthComponentsSchema }),
+  'core.status': z.strictObject({
+    status: CoreStatusSchema,
+    processRole: ProcessRoleSchema.optional(),
+    components: HealthComponentsSchema,
+  }),
   'alert.created': AlertSchema,
   'alert.updated': AlertSchema,
   'agent.job.status': z.strictObject({

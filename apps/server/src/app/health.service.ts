@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { Injectable } from '@nestjs/common';
-import type { HealthComponents, HealthResponse } from '@elsync/shared';
+import type { HealthComponents, HealthResponse, WorkersHealth } from '@elsync/shared';
+import { describeError, withTimeout } from '../common/timeout.js';
 import { AiWorkerService } from '../ai-worker/ai-worker.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { MemoryService } from '../memory/memory.service.js';
 import { RedisService } from '../redis/redis.service.js';
+import { ProcessHeartbeatService } from './process-heartbeat.service.js';
 
 // src/app → dist/app: в обоих случаях package.json сервера на два уровня выше.
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
@@ -24,6 +26,7 @@ export class HealthService {
     private readonly redis: RedisService,
     private readonly memory: MemoryService,
     private readonly aiWorker: AiWorkerService,
+    private readonly heartbeat: ProcessHeartbeatService,
   ) {}
 
   /**
@@ -31,13 +34,22 @@ export class HealthService {
    * (healthcheck контейнера не должен перезапускать сервер из-за упавшего Qdrant).
    */
   async check(): Promise<HealthResponse> {
-    const [db, redis, qdrant, aiWorker] = await Promise.all([
+    const [db, redis, qdrant, aiWorker, workers] = await Promise.all([
       this.prisma.health(HEALTH_CHECK_TIMEOUT_MS),
       this.redis.health(HEALTH_CHECK_TIMEOUT_MS),
       this.memory.health(HEALTH_CHECK_TIMEOUT_MS),
       this.aiWorker.health(HEALTH_CHECK_TIMEOUT_MS),
+      withTimeout(this.heartbeat.workersHealth(), HEALTH_CHECK_TIMEOUT_MS, 'workers').catch(
+        (error: unknown): WorkersHealth => ({
+          status: 'down',
+          message: describeError(error),
+          alive: 0,
+          busy: 0,
+          role: this.heartbeat.role,
+        }),
+      ),
     ]);
-    const components: HealthComponents = { db, redis, qdrant, aiWorker };
+    const components: HealthComponents = { db, redis, qdrant, aiWorker, workers };
     const allOk = Object.values(components).every((component) => component?.status === 'ok');
     return {
       status: allOk ? 'ok' : 'degraded',
@@ -45,6 +57,7 @@ export class HealthService {
       gitCommit: this.gitCommit,
       // Флаг публикации появится вместе с publish в T08a.
       publishing: false,
+      processRole: this.heartbeat.role,
       components,
     };
   }

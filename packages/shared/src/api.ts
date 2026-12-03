@@ -25,7 +25,24 @@ export const ComponentHealthSchema = z.object({
 });
 export type ComponentHealth = z.infer<typeof ComponentHealthSchema>;
 
-/** Компоненты добавляются в своих тикетах (db/qdrant — T02, aiWorker — T07, claudeCli — T08b). */
+/** Роль процесса сервера в Queue Mode (§2.1, V3-12): `all` совмещает `main` и `worker`. */
+export const PROCESS_ROLES = ['all', 'main', 'worker'] as const;
+export const ProcessRoleSchema = z.enum(PROCESS_ROLES);
+export type ProcessRole = z.infer<typeof ProcessRoleSchema>;
+
+/**
+ * Живые исполнители `workflow_runs` по Redis-heartbeat `proc:<role>:<hostname>:<pid>` (V3-12):
+ * `alive` — процессы `worker`/`all`, `busy` — сколько запусков исполняется сейчас,
+ * `role` — роль процесса, ответившего на health. `degraded` — у `main` нет ни одного воркера.
+ */
+export const WorkersHealthSchema = ComponentHealthSchema.extend({
+  alive: z.int().nonnegative(),
+  busy: z.int().nonnegative(),
+  role: ProcessRoleSchema,
+});
+export type WorkersHealth = z.infer<typeof WorkersHealthSchema>;
+
+/** Компоненты добавляются в своих тикетах (db/qdrant — T02, aiWorker — T07, claudeCli — T08b, workers — V3-12). */
 export const HealthComponentsSchema = z
   .object({
     db: ComponentHealthSchema,
@@ -33,6 +50,7 @@ export const HealthComponentsSchema = z
     qdrant: ComponentHealthSchema,
     aiWorker: ComponentHealthSchema,
     claudeCli: ComponentHealthSchema,
+    workers: WorkersHealthSchema,
   })
   .partial()
   .strict();
@@ -48,6 +66,8 @@ export const HealthResponseSchema = z.object({
     .nullable(),
   /** Идёт публикация (merge в `main`) — `deploy.sh` не стартует, пока `true`. */
   publishing: z.boolean(),
+  /** Роль процесса, ответившего на health (V3-12). */
+  processRole: ProcessRoleSchema.optional(),
   components: HealthComponentsSchema,
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

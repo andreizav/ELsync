@@ -9,6 +9,7 @@ import { MemoryService, QDRANT_CLIENT } from '../memory/memory.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { AppModule } from './app.module.js';
 import { configureApp } from './configure-app.js';
+import { ProcessHeartbeatService } from './process-heartbeat.service.js';
 
 /** Реальные БД/Redis/Qdrant здесь не нужны: проверяется сборка ответа из компонентов. */
 const db = { health: vi.fn<(timeoutMs: number) => Promise<ComponentHealth>>() };
@@ -68,11 +69,14 @@ describe('GET /api/v1/health', () => {
       version: '0.1.0',
       gitCommit: '2ba2828',
       publishing: false,
+      processRole: 'all',
       components: {
         db: { status: 'ok' },
         redis: { status: 'ok' },
         qdrant: { status: 'ok' },
         aiWorker: { status: 'ok' },
+        // V3-12: роль all сама исполняет workflow_runs — один живой воркер даже без Redis.
+        workers: { status: 'ok', alive: 1, busy: 0, role: 'all' },
       },
     });
     expect(db.health).toHaveBeenCalledWith(expect.any(Number));
@@ -95,6 +99,24 @@ describe('GET /api/v1/health', () => {
     const { body } = await getHealth();
     expect(body.status).toBe('degraded');
     expect(body.components.qdrant?.status).toBe('degraded');
+  });
+
+  it('V3-12: роль main без живых воркеров → components.workers degraded', async () => {
+    const role = vi.spyOn(app.get(ProcessHeartbeatService), 'role', 'get').mockReturnValue('main');
+    try {
+      const { status, body } = await getHealth();
+      expect(status).toBe(200);
+      expect(body.processRole).toBe('main');
+      expect(body.status).toBe('degraded');
+      expect(body.components.workers).toMatchObject({
+        status: 'degraded',
+        alive: 0,
+        busy: 0,
+        role: 'main',
+      });
+    } finally {
+      role.mockRestore();
+    }
   });
 
   it('без префикса /api/v1 эндпоинта нет', async () => {

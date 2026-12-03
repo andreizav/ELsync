@@ -2,6 +2,7 @@
 # elsync server entrypoint (§15.1). Репозиторий примонтирован в $ELSYNC_REPO_DIR.
 #   start   (по умолчанию) — install+build при смене HEAD → prisma migrate deploy → seed → node
 #   prepare — только install+build (bootstrap.sh вызывает до первого `up`, без БД)
+#   worker  — процесс Queue Mode `worker` (V3-12): ждёт сборку HEAD (её делает server), без миграций
 #   <cmd>   — выполнить произвольную команду в окружении образа
 # Сборка запускается до миграций: если код не собрался, схема БД не трогается.
 # Выход сервера с кодом 75 = запрошенный перезапуск после публикации (restart: unless-stopped).
@@ -52,6 +53,21 @@ case "${1:-start}" in
     prepare
     migrate
     export ELSYNC_GIT_COMMIT="$HEAD_COMMIT"
+    export NODE_ENV=production
+    exec node --enable-source-maps apps/server/dist/main.js
+    ;;
+  worker)
+    # Сборку и миграции выполняет server; воркер только ждёт готовый dist текущего HEAD.
+    deadline=$((SECONDS + ${ELSYNC_WORKER_BUILD_WAIT_S:-900}))
+    until [[ -f "$MARKER" && "$(<"$MARKER")" == "$HEAD_COMMIT" && -f apps/server/dist/main.js ]]; do
+      if ((SECONDS >= deadline)); then
+        log "сборка ${HEAD_COMMIT:0:12} не появилась — выходим"
+        exit 1
+      fi
+      sleep 3
+    done
+    export ELSYNC_GIT_COMMIT="$HEAD_COMMIT"
+    export ELSYNC_PROCESS_ROLE=worker
     export NODE_ENV=production
     exec node --enable-source-maps apps/server/dist/main.js
     ;;

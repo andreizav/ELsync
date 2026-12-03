@@ -13,10 +13,25 @@ import type { Redis } from 'ioredis';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { ProcessHeartbeatService } from '../app/process-heartbeat.service.js';
+import { isWorkerRole } from '../app/process-role.js';
 import { RedisService } from '../redis/redis.service.js';
 import { RunExecutorService } from './run-executor.service.js';
 
-export const RUNS_QUEUE_NAME = 'runs';
+/** Очередь исполнения сценариев (§2.1, V3-12; до V3-12 — `runs`). */
+export const RUNS_QUEUE_NAME = 'workflow_runs';
+/** Старое имя очереди: `RunRecoveryService` дренирует её при старте `main` (V3-12). */
+export const LEGACY_RUNS_QUEUE_NAME = 'runs';
+
+/** Маркер «запуск исполняется живым воркером» (TTL продлевается, пока идёт `execute`). */
+export const RUN_ACTIVE_TTL_MS = 30_000;
+const RUN_ACTIVE_REFRESH_MS = 10_000;
+/** Graceful shutdown воркера: ждём активные шаги не дольше (§2.1). */
+export const WORKER_SHUTDOWN_GRACE_MS = 60_000;
+
+export function runActiveKey(prefix: string, runId: string): string {
+  return `${prefix}:run-active:${runId}`;
+}
 
 export function previewRunsPrefix(jobId: string): string {
   return `preview:${jobId}`;
@@ -48,13 +63,16 @@ export interface RunJobData {
 }
 
 /**
- * Очередь запусков BullMQ (`runs`) с приоритетами и контролем параллелизма на рутину (§4.1).
+ * Очередь запусков BullMQ (`workflow_runs`) с приоритетами и контролем параллелизма на рутину (§4.1).
  * Ожидающие запуски хранятся в PostgreSQL (`QUEUED`) и ставятся в BullMQ только при наличии
  * свободного слота (`active < routine.concurrency`) в порядке `(priority ASC, queuedAt ASC)`,
  * чтобы `manual` (1) всегда обгонял `cron` (10).
  *
  * В режиме `ELSYNC_MODE=preview` потребляет только префикс `preview:<jobId>` (§10.5);
  * на основном сервере DEMO-запуски с активным превью маршрутизируются в `preview:<jobId>`.
+ *
+ * Queue Mode (V3-12): ставить задачи может любой процесс, а потребитель `workflow_runs`
+ * поднимается только в ролях `worker`/`all` (и в превью) — `main` узлы сам не исполняет.
  */
 @Injectable()
 export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
@@ -83,7 +101,21 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
     private readonly redis: RedisService,
     @Inject(forwardRef(() => RunExecutorService))
     private readonly executor: RunExecutorService,
-  ) {}
+    private readonly heartbeat: ProcessHeartbeatService,
+  ) {
+    this.heartbeat.setBusyProvider(() => this.localActiveRuns.size);
+  }
+
+  /** Процесс потребляет `workflow_runs` (роль `worker`/`all` или превью-инстанс). */
+  readonly consumesRuns = this.previewModeJobId !== null || isWorkerRole();
+
+  get activeRunCount(): number {
+    return this.localActiveRuns.size;
+  }
+
+  get queuePrefix(): string {
+    return this.prefix;
+  }
 
   async onModuleInit(): Promise<void> {
     if (!this.redis.isConfigured) return;
@@ -104,6 +136,8 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
+    if (!this.consumesRuns) return;
+
     this.worker = new Worker<RunJobData>(
       RUNS_QUEUE_NAME,
       async (job: Job<RunJobData>) => {
@@ -122,11 +156,14 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await Promise.allSettled([...this.routineChains.values()]);
+    // Graceful shutdown (§2.1): перестать брать задачи → дождаться активных шагов ≤ 60 с →
+    // закрыть очереди. Недоделанное вернёт RunRecoveryService в main.
     if (this.worker) {
-      await this.worker.close().catch(() => {});
+      const worker = this.worker;
       this.worker = null;
+      await closeWorkerGracefully(worker, this.shutdownGraceMs()).catch(() => {});
     }
+    await Promise.allSettled([...this.routineChains.values()]);
     for (const previewQueue of this.previewQueues.values()) {
       await previewQueue.close().catch(() => {});
     }
@@ -147,6 +184,54 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
 
   isRunActiveLocally(runId: string): boolean {
     return this.localActiveRuns.has(runId);
+  }
+
+  /** Запуск исполняется в этом или другом процессе (маркер `run-active` в Redis). */
+  async isRunActiveAnywhere(runId: string): Promise<boolean> {
+    if (this.localActiveRuns.has(runId)) return true;
+    const client = this.redis.getClient();
+    if (!client) return false;
+    const exists = await client.exists(runActiveKey(this.prefix, runId)).catch(() => 0);
+    return exists > 0;
+  }
+
+  /**
+   * Дренаж очереди `runs` до V3-12: задачи из неё снимаются (их `QUEUED`/`RUNNING`-запуски
+   * переставит `RunRecoveryService` по БД), id убираются из множеств `dispatched`, после чего
+   * пустая старая очередь удаляется. Возвращает число снятых задач.
+   */
+  async drainLegacyRunsQueue(): Promise<number> {
+    const conn = this.queueConn;
+    const client = this.redis.getClient();
+    if (!conn || !client || this.previewModeJobId !== null) return 0;
+    const legacy = new Queue<RunJobData>(LEGACY_RUNS_QUEUE_NAME, {
+      connection: conn,
+      prefix: this.prefix,
+    });
+    try {
+      const jobs = await legacy.getJobs(['waiting', 'prioritized', 'delayed', 'wait']);
+      for (const job of jobs) {
+        await client.srem(`${this.prefix}:dispatched:${job.data.routineId}`, job.data.runId);
+        await job.remove().catch(() => undefined);
+      }
+      const counts = await legacy.getJobCounts('active', 'waiting', 'prioritized', 'delayed');
+      const pending = Object.values(counts).reduce((sum, n) => sum + n, 0);
+      if (pending === 0) {
+        await legacy.obliterate({ force: true }).catch(() => undefined);
+      } else {
+        this.logger.warn(
+          `Старая очередь ${LEGACY_RUNS_QUEUE_NAME} не пуста (${pending}) — оставлена`,
+        );
+      }
+      return jobs.length;
+    } finally {
+      await legacy.close().catch(() => undefined);
+    }
+  }
+
+  private shutdownGraceMs(): number {
+    const raw = Number(process.env['ELSYNC_WORKER_SHUTDOWN_GRACE_MS']);
+    return Number.isFinite(raw) && raw >= 0 ? raw : WORKER_SHUTDOWN_GRACE_MS;
   }
 
   /**
@@ -285,11 +370,22 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
   private async processJob(data: RunJobData): Promise<void> {
     const redisClient = this.redis.getClient();
     const dispatchedSetKey = `${this.prefix}:dispatched:${data.routineId}`;
+    const activeKey = runActiveKey(this.prefix, data.runId);
     this.localActiveRuns.add(data.runId);
+    let refresh: ReturnType<typeof setInterval> | null = null;
+    if (redisClient) {
+      await redisClient.set(activeKey, '1', 'PX', RUN_ACTIVE_TTL_MS).catch(() => undefined);
+      refresh = setInterval(() => {
+        void redisClient.pexpire(activeKey, RUN_ACTIVE_TTL_MS).catch(() => undefined);
+      }, RUN_ACTIVE_REFRESH_MS);
+      refresh.unref();
+    }
     try {
       await this.executor.execute(data.runId);
     } finally {
+      if (refresh) clearInterval(refresh);
       this.localActiveRuns.delete(data.runId);
+      if (redisClient) await redisClient.del(activeKey).catch(() => undefined);
       if (redisClient) {
         await redisClient.srem(dispatchedSetKey, data.runId).catch(() => {});
       }
@@ -323,4 +419,22 @@ export class RunsQueueService implements OnModuleInit, OnModuleDestroy {
     const script = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
     await client.eval(script, 1, key, token).catch(() => {});
   }
+}
+
+/**
+ * `worker.close()` ждёт активные задачи; дольше `graceMs` — принудительное закрытие
+ * (задача останется `RUNNING` в БД, её вернёт `RunRecoveryService`).
+ */
+export async function closeWorkerGracefully(
+  worker: { close(force?: boolean): Promise<void> },
+  graceMs: number,
+): Promise<'graceful' | 'forced'> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<'forced'>((resolve) => {
+    timer = setTimeout(() => resolve('forced'), graceMs);
+  });
+  const result = await Promise.race([worker.close().then(() => 'graceful' as const), timeout]);
+  if (timer) clearTimeout(timer);
+  if (result === 'forced') await worker.close(true).catch(() => undefined);
+  return result;
 }
