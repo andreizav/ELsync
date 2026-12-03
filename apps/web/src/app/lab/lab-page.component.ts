@@ -39,6 +39,7 @@ import { WorkflowTreeComponent } from '../layout/workflow-tree/workflow-tree.com
 import { TopBarComponent } from '../layout/top-bar/top-bar.component';
 import { NodeCardComponent } from '../shared/node-card/node-card.component';
 import { ApiProbeComponent } from './api-probe.component';
+import { LabInteractiveCardsComponent } from './lab-interactive-cards.component';
 import { NODE_CARDS } from '../testing/node-v3-fixtures';
 import { ExecutionDataViewerComponent } from '../shared/execution-data-viewer/execution-data-viewer.component';
 import { SimilarExperienceComponent } from '../shared/similar-experience/similar-experience.component';
@@ -115,6 +116,7 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
     CommandChatPageComponent,
     WorkflowChatCardComponent,
     WorkflowGraphDrawerComponent,
+    LabInteractiveCardsComponent,
     LocalProvidersBannerComponent,
     SimilarExperienceComponent,
     UserInputCardComponent,
@@ -343,6 +345,9 @@ function byKind(kind: NodeCatalogItem['manifest']['kind']): NodeCatalogItem[] {
                         <els-workflow-graph-drawer [workflowId]="workflowId" />
                       </div>
                     </div>
+                  }
+                  @case ('chat-interactive-cards') {
+                    <els-lab-interactive-cards />
                   }
                   @case ('local-providers') {
                     <els-local-providers-banner />

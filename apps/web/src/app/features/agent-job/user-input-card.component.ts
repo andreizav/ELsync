@@ -1,8 +1,17 @@
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import type { UserInputRequest } from '@elsync/shared';
-import { TranslatePipe } from '@ngx-translate/core';
+import type { UserInputAnswer, UserInputRequest } from '@elsync/shared';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
+import { apiErrorMessage } from '../../core/api-error';
 import { AgentJobSession } from './agent-job.session';
 import { FolderBrowserComponent } from './folder-browser.component';
 
@@ -207,16 +216,26 @@ import { FolderBrowserComponent } from './folder-browser.component';
           </div>
         }
       }
-      @if (session.error(); as message) {
+      @if (errorText(); as message) {
         <p class="mt-2 text-[var(--el-danger)]" role="alert">{{ message }}</p>
       }
     </article>
   `,
 })
 export class UserInputCardComponent {
-  readonly session = inject(AgentJobSession);
+  /**
+   * V3-11: сессия задачи необязательна. На `/jobs/:id` (и в чате FILE_WRITE) ответы идут через
+   * неё; в ленте пульта сессии нет — карточка сама вызывает API и сообщает `answered`.
+   */
+  private readonly session = inject(AgentJobSession, { optional: true });
   private readonly api = inject(ApiService);
+  private readonly translate = inject(TranslateService);
   readonly request = input.required<UserInputRequest>();
+  /** Ответ принят сервером (id запроса). */
+  readonly answered = output<string>();
+
+  private readonly localError = signal<string | null>(null);
+  readonly errorText = computed(() => (this.session ? this.session.error() : this.localError()));
 
   readonly folderProviders = ['local', 'gdrive'] as const;
   readonly folderProvider = signal<'local' | 'gdrive'>('local');
@@ -225,14 +244,34 @@ export class UserInputCardComponent {
   secret = '';
   driveFolderId = '';
 
-  async answer(answer: Parameters<AgentJobSession['answer']>[1]): Promise<void> {
-    await this.session.answer(this.request(), answer);
+  async answer(answer: Omit<UserInputAnswer, 'requestId'>): Promise<void> {
+    const req = this.request();
+    const ok = this.session
+      ? await this.session.answer(req, answer)
+      : await this.direct(() => this.api.answerUserInput(req.id, { requestId: req.id, ...answer }));
+    if (ok) this.answered.emit(req.id);
   }
 
   async submitSecret(): Promise<void> {
     const value = this.secret;
     this.secret = '';
-    await this.session.submitSecret(this.request(), value);
+    const req = this.request();
+    const ok = this.session
+      ? await this.session.submitSecret(req, value)
+      : await this.direct(() => this.api.submitUserInputSecret(req.id, value));
+    if (ok) this.answered.emit(req.id);
+  }
+
+  /** Без сессии задачи: прямой вызов API с локальной ошибкой (не молча). */
+  private async direct(call: () => Promise<unknown>): Promise<boolean> {
+    this.localError.set(null);
+    try {
+      await call();
+      return true;
+    } catch (error) {
+      this.localError.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
+      return false;
+    }
   }
 
   toggleChoice(id: string): void {

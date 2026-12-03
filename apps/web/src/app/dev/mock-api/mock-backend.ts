@@ -156,7 +156,7 @@ export class MockBackend {
   private socket: MockRealtimeSocket | null = null;
   private seq = 0;
   private readonly runs: RunView[] = [...MOCK_RUNS];
-  private readonly alerts: Alert[] = [...MOCK_ALERTS];
+  private readonly alerts: Alert[] = MOCK_ALERTS.map((a) => ({ ...a }));
   private readonly messages: ChatMessage[] = [...MOCK_CHAT_MESSAGES];
   private readonly threads: ChatThread[] = MOCK_CHAT_THREADS.map((t) => ({ ...t }));
   private readonly inputRequests: UserInputRequest[] = [{ ...MOCK_USER_INPUT }];
@@ -402,6 +402,12 @@ export class MockBackend {
         populated: (m) => this.startRun(m[1] ?? workflowId),
       },
       { method: 'GET', pattern: /^\/runs$/, populated: () => this.runs },
+      {
+        method: 'GET',
+        pattern: /^\/runs\/([^/]+)$/,
+        populated: (m) => this.runs.find((r) => r.id === m[1]) ?? notFound('запуск'),
+        empty: () => notFound('запуск'),
+      },
       { method: 'GET', pattern: /^\/runs\/([^/]+)\/steps$/, populated: () => MOCK_RUN_STEPS },
       {
         method: 'GET',
@@ -429,6 +435,32 @@ export class MockBackend {
         },
       },
       { method: 'GET', pattern: /^\/devices$/, populated: () => MOCK_DEVICES },
+      {
+        // V3-11: выбор папки (FOLDER_PICK) в карточках запросов агента.
+        method: 'GET',
+        pattern: /^\/fs\/browse$/,
+        populated: (_m, req) => {
+          const current = req.params.get('path') ?? '/Users/owner';
+          return {
+            deviceId: MOCK_DEVICES[0]?.id ?? mockId(0),
+            currentPath: current,
+            parentPath: current === '/' ? null : current.replace(/\/[^/]+$/, '') || '/',
+            roots: ['/Users/owner'],
+            entries: ['Pictures', 'Documents', 'Downloads'].map((name) => ({
+              name,
+              path: `${current.replace(/\/$/, '')}/${name}`,
+              kind: 'directory',
+            })),
+          };
+        },
+        empty: () => ({
+          deviceId: MOCK_DEVICES[0]?.id ?? mockId(0),
+          currentPath: '/Users/owner',
+          parentPath: null,
+          roots: ['/Users/owner'],
+          entries: [],
+        }),
+      },
       { method: 'GET', pattern: /^\/chat\/threads$/, populated: () => this.threads },
       {
         // Тело — строгое V2 (`routineId`), как `CreateChatThreadRequestSchema` до V3-18.

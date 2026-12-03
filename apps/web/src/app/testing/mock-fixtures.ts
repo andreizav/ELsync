@@ -503,3 +503,52 @@ export const MOCK_USER_INPUT: UserInputRequest = UserInputRequestSchema.parse({
   ],
   status: 'PENDING',
 });
+
+/** V3-11: по одному запросу ввода каждого вида — секция `/lab` «Интерактивные карточки». */
+export const MOCK_INPUT_KINDS: UserInputRequest[] = (
+  [
+    {
+      kind: 'QR',
+      title: 'Привяжите WhatsApp',
+      body: 'Отсканируйте код в приложении.',
+      qrPayload: 'elsync://pair/whatsapp/demo',
+    },
+    { kind: 'FOLDER_PICK', title: 'Папка с фото', body: 'Откуда брать фото для ч/б копий?' },
+    {
+      kind: 'SECRET',
+      title: 'Токен Telegram-бота',
+      body: 'Значение уйдёт прямо в хранилище секретов.',
+      settingKey: 'telegram.botToken',
+    },
+    {
+      kind: 'CONFIRM',
+      title: 'Изменения вне allowlist',
+      body: 'Агент хочет изменить файлы вне разрешённых путей.',
+      details: { pathsKey: 'nodes', paths: ['apps/server/src/main.ts'] },
+    },
+    {
+      kind: 'CHOICE',
+      title: MOCK_USER_INPUT.title,
+      body: MOCK_USER_INPUT.body,
+      options: MOCK_USER_INPUT.options,
+    },
+    {
+      kind: 'INSTRUCTIONS',
+      title: 'Создайте бота в @BotFather',
+      body: '1. /newbot\n2. Скопируйте токен\n3. Нажмите «Готово»',
+    },
+    { kind: 'TEXT', title: 'Подпись к копиям', body: 'Какой суффикс добавлять к имени файла?' },
+    {
+      kind: 'OAUTH_CONNECT',
+      title: 'Подключите Google Drive',
+      body: 'Нужен доступ drive.file к папке с фото.',
+    },
+  ] as const
+).map((r, i) =>
+  UserInputRequestSchema.parse({
+    ...r,
+    id: `01937a5e-0b10-7000-8000-00000000b0${(16 + i).toString(16).padStart(2, '0')}`,
+    jobId: MOCK_JOB_ID,
+    status: 'PENDING',
+  }),
+);

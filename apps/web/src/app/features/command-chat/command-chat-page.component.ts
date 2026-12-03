@@ -13,6 +13,7 @@ import { ApiService } from '../../core/api.service';
 import { ShellStoreService } from '../../core/shell-store.service';
 import { ChatPanelComponent } from '../chat/chat-panel.component';
 import { WorkflowChatCardComponent } from './cards/workflow-chat-card.component';
+import { ConsoleAttentionComponent } from './console-attention.component';
 import { WorkflowGraphDrawerComponent } from './workflow-graph-drawer.component';
 
 /**
@@ -26,6 +27,7 @@ import { WorkflowGraphDrawerComponent } from './workflow-graph-drawer.component'
     TranslatePipe,
     ChatPanelComponent,
     WorkflowChatCardComponent,
+    ConsoleAttentionComponent,
     WorkflowGraphDrawerComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -101,6 +103,7 @@ import { WorkflowGraphDrawerComponent } from './workflow-graph-drawer.component'
               </div>
             </div>
           }
+          <els-console-attention />
           <div class="min-h-0 flex-1">
             <els-chat-panel
               variant="console"

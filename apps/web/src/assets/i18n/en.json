@@ -600,6 +600,10 @@
       "WORKFLOW_GRAPH_DRAWER": {
         "TITLE": "Workflow graph drawer",
         "DESC": "Workflow card and graph next to the feed (API)"
+      },
+      "CHAT_INTERACTIVE_CARDS": {
+        "TITLE": "Interactive feed cards",
+        "DESC": "Alert, run, workflow and every agent request kind (API)"
       }
     },
     "WORKTREE_V3": {
@@ -701,7 +705,8 @@
     "HINT_SHOW_WORKFLOW": "Show the B/W photos workflow",
     "HINT_ALERTS": "Which alerts are open?",
     "HINT_DRAFT": "Draft a prompt for a new workflow",
-    "ATTACH_SOON": "Attachments arrive in V3-20/21"
+    "ATTACH_SOON": "Attachments arrive in V3-20/21",
+    "ATTENTION": "Needs attention"
   },
   "ARCHIVE": {
     "TITLE": "Archive & Memory",
@@ -728,5 +733,25 @@
     "LABEL": "Workflow graph",
     "CLOSE": "Close graph",
     "LOAD_ERROR": "Failed to load the workflow graph"
+  },
+  "ALERT_CARD": {
+    "STATUS": {
+      "OPEN": "Open",
+      "RESOLVING": "Resolving",
+      "RESOLVED": "Resolved"
+    },
+    "REPLY_LABEL": "Reply to the alert",
+    "REPLY_PLACEHOLDER": "Reply in text — the AI resolver will pick a decision…",
+    "REPLY_SEND": "Reply",
+    "NOT_FOUND": "Alert not found"
+  },
+  "RUN_CARD": {
+    "TITLE": "Run",
+    "FAILED": "failed: {{count}}",
+    "NOT_FOUND": "Run not found"
+  },
+  "INPUT_REQUEST_CARD": {
+    "ANSWERED": "answer sent",
+    "NOT_FOUND": "Agent request not found"
   }
 }

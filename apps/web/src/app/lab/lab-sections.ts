@@ -37,6 +37,7 @@ export const LAB_SECTIONS: readonly LabSection[] = [
   { id: 'agent-worktree-v3', ticket: 'V3-08', source: 'inputs', states: ['populated', 'empty'] },
   { id: 'command-chat-shell', ticket: 'V3-09', source: 'api', states: LAB_STATES },
   { id: 'workflow-graph-drawer', ticket: 'V3-10', source: 'api', states: LAB_STATES },
+  { id: 'chat-interactive-cards', ticket: 'V3-11', source: 'api', states: LAB_STATES },
 ];
 
 export function labSectionKey(id: string): string {

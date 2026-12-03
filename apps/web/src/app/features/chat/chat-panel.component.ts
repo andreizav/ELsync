@@ -35,6 +35,9 @@ import { apiErrorMessage } from '../../core/api-error';
 import { LocalProvidersBannerComponent } from '../settings/local-providers-banner.component';
 import { providerBadge } from '../settings/tabs/provider-models';
 import { WorkflowChatCardComponent } from '../command-chat/cards/workflow-chat-card.component';
+import { AlertChatCardComponent } from '../command-chat/cards/alert-chat-card.component';
+import { RunChatCardComponent } from '../command-chat/cards/run-chat-card.component';
+import { InputRequestChatCardComponent } from '../command-chat/cards/input-request-chat-card.component';
 
 export interface ChatTargetOption {
   key: string;
@@ -74,6 +77,9 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
     JobPublishPanelComponent,
     LocalProvidersBannerComponent,
     WorkflowChatCardComponent,
+    AlertChatCardComponent,
+    RunChatCardComponent,
+    InputRequestChatCardComponent,
   ],
   // FILE_WRITE: задача CHAT_FILE_WRITE треда — гейты, дифф и публикация прямо в чате (§3.7).
   providers: [AgentJobSession],
@@ -194,11 +200,25 @@ function cliAgentToKind(type: CliAgentType): 'claude_cli' | 'gemini_cli' {
 
               @for (card of msg.cards ?? []; track $index) {
                 <div class="mt-3" data-testid="chat-card" [attr.data-card-type]="card.type">
-                  @if (card.type === 'workflow') {
-                    <els-workflow-chat-card
-                      [workflowId]="card.workflowId"
-                      (showGraph)="openWorkflowGraph.emit($event)"
-                    />
+                  @switch (card.type) {
+                    @case ('workflow') {
+                      <els-workflow-chat-card
+                        [workflowId]="card.workflowId"
+                        (showGraph)="openWorkflowGraph.emit($event)"
+                      />
+                    }
+                    @case ('alert') {
+                      <els-alert-chat-card [alertId]="card.alertId" />
+                    }
+                    @case ('run') {
+                      <els-run-chat-card
+                        [workflowRunId]="card.workflowRunId"
+                        (showGraph)="openWorkflowGraph.emit($event)"
+                      />
+                    }
+                    @case ('input_request') {
+                      <els-input-request-chat-card [requestId]="card.requestId" />
+                    }
                   }
                 </div>
               }
