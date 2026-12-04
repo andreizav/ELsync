@@ -128,4 +128,36 @@ describe('MockBackend (стенд dev:ui, V3-01)', () => {
     expect(events.filter((e) => e === 'workflow.run.progress')).toHaveLength(12);
     expect(events.at(-1)).toBe('workflow.run.finished');
   });
+
+  it('удаляет сценарий (204), каскадно удаляет папку и очищает проект', async () => {
+    const b = backend();
+    const delWf = await body(
+      b.handle(new HttpRequest('DELETE', `/api/v1/workflows/${WORKFLOW_ID}`)),
+    );
+    expect(delWf.status).toBe(204);
+    await expect(
+      firstValueFrom(b.handle(get(`/api/v1/workflows/${WORKFLOW_ID}`))),
+    ).rejects.toMatchObject({ status: 404 });
+
+    const treeBefore = FolderTreeNodeSchema.array().parse(
+      (await body(b.handle(get('/api/v1/folders/tree')))).body,
+    );
+    const firstFolderId = treeBefore[0]?.id ?? '';
+    await expect(
+      firstValueFrom(b.handle(new HttpRequest('DELETE', `/api/v1/folders/${firstFolderId}`))),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const delFolder = await body(
+      b.handle(new HttpRequest('DELETE', `/api/v1/folders/${firstFolderId}?cascade=true`)),
+    );
+    expect(delFolder.status).toBe(204);
+
+    const reset = await body(b.handle(new HttpRequest('POST', '/api/v1/project/reset', {})));
+    expect(reset.body).toMatchObject({
+      deletedFolders: expect.any(Number),
+      deletedWorkflows: expect.any(Number),
+      deletedRuns: expect.any(Number),
+    });
+    expect((await body(b.handle(get('/api/v1/folders/tree')))).body).toEqual([]);
+  });
 });

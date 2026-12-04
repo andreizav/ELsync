@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { RoutineExportSchema, RoutineGraphSchema, type RoutineGraph } from './routine.js';
 import {
+  DeleteFolderQuerySchema,
+  ResetProjectResponseSchema,
   WorkflowGraphSchema,
   WorkflowSchema,
   GraphDowngradeError,
@@ -307,5 +309,35 @@ describe('migrateGraphV2toV1 (V3-06, запись через REST V3 до V3-13)
       ],
     });
     expect(() => migrateGraphV2toV1(hook)).toThrow(GraphDowngradeError);
+  });
+});
+
+describe('DeleteFolderQuerySchema и ResetProjectResponseSchema', () => {
+  it('cascade по умолчанию false, строки true/false/1/0 приводятся, мусор отклоняется', () => {
+    expect(DeleteFolderQuerySchema.parse({})).toEqual({ cascade: false });
+    expect(DeleteFolderQuerySchema.parse({ cascade: 'true' })).toEqual({ cascade: true });
+    expect(DeleteFolderQuerySchema.parse({ cascade: '1' })).toEqual({ cascade: true });
+    expect(DeleteFolderQuerySchema.parse({ cascade: 'false' })).toEqual({ cascade: false });
+    expect(DeleteFolderQuerySchema.parse({ cascade: '0' })).toEqual({ cascade: false });
+    expect(DeleteFolderQuerySchema.parse({ cascade: true })).toEqual({ cascade: true });
+    expect(DeleteFolderQuerySchema.safeParse({ cascade: 'yes' }).success).toBe(false);
+    expect(DeleteFolderQuerySchema.safeParse({ extra: '1' }).success).toBe(false);
+  });
+
+  it('ResetProjectResponseSchema проверяет неотрицательные счётчики', () => {
+    expect(
+      ResetProjectResponseSchema.parse({
+        deletedFolders: 3,
+        deletedWorkflows: 5,
+        deletedRuns: 12,
+      }),
+    ).toEqual({ deletedFolders: 3, deletedWorkflows: 5, deletedRuns: 12 });
+    expect(
+      ResetProjectResponseSchema.safeParse({
+        deletedFolders: -1,
+        deletedWorkflows: 0,
+        deletedRuns: 0,
+      }).success,
+    ).toBe(false);
   });
 });

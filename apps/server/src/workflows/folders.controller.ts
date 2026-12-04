@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   CreateFolderRequestSchema,
+  DeleteFolderQuerySchema,
   IdSchema,
   UpdateFolderRequestSchema,
   type CreateFolderRequest,
+  type DeleteFolderQuery,
   type Folder,
   type FolderTreeNode,
   type UpdateFolderRequest,
@@ -48,7 +50,11 @@ export class FoldersController {
   @Delete(':id')
   @HttpCode(204)
   @RequireAction('edit', { scopes: scopeFromParam('folder') })
-  async remove(@Origin() origin: RequestOrigin, @Param('id', idPipe) id: string): Promise<void> {
-    await this.folders.delete(origin.tenantId, id, { userId: origin.userId });
+  async remove(
+    @Origin() origin: RequestOrigin,
+    @Param('id', idPipe) id: string,
+    @Query(new ZodValidationPipe(DeleteFolderQuerySchema)) query: DeleteFolderQuery,
+  ): Promise<void> {
+    await this.folders.delete(origin.tenantId, id, { userId: origin.userId }, query);
   }
 }

@@ -67,12 +67,16 @@
     "CATALOG": "Каталог узлов",
     "CREATE_WORKFLOW": "+ Создать сценарий",
     "TOGGLE_FOLDER": "Развернуть или свернуть папку {{name}}",
+    "FOLDER_ACTIONS": "Действия для папки {{name}}",
     "WORKFLOW_ACTIONS": "Действия для сценария {{name}}",
     "RENAME": "Переименовать",
     "ARCHIVE": "Архивировать",
+    "DELETE": "Удалить",
+    "DELETE_FOLDER": "Удалить папку",
     "EXPORT_JSON": "Экспорт JSON",
     "NO_WORKFLOWS_IN_FOLDER": "Пусто",
     "IMPORT": "Импорт сценария из файла…",
+    "RESET_PROJECT": "Очистить проект…",
     "MORE_ACTIONS": "Ещё: папка, импорт, каталог"
   },
   "STATUS": {
@@ -171,7 +175,19 @@
     "NODE_DETAIL_TITLE": "Карточка узла",
     "NODE_INPUT_KINDS": "Входы",
     "NODE_OUTPUT_KINDS": "Выходы",
-    "NODE_ADD_TO_CANVAS": "Добавить на холст черновика"
+    "NODE_ADD_TO_CANVAS": "Добавить на холст черновика",
+    "DELETE_CONFIRM_ACTION": "Удалить",
+    "DELETE_WORKFLOW_TITLE": "Удалить сценарий",
+    "DELETE_WORKFLOW_BODY": "Удалить сценарий «{{name}}» вместе с его версиями и историей запусков? Это действие необратимо.",
+    "DELETE_WORKFLOW_DONE": "Сценарий «{{name}}» удалён",
+    "DELETE_FOLDER_TITLE": "Удалить папку",
+    "DELETE_FOLDER_EMPTY_BODY": "Удалить пустую папку «{{name}}»? Это действие необратимо.",
+    "DELETE_FOLDER_CASCADE_BODY": "В папке «{{name}}» есть вложенные элементы (папок: {{folders}}, сценариев: {{workflows}}). Удалить папку вместе со всем содержимым и историей запусков? Это действие необратимо.",
+    "DELETE_FOLDER_DONE": "Папка «{{name}}» удалена",
+    "RESET_PROJECT_TITLE": "Очистить проект",
+    "RESET_PROJECT_BODY": "Удалить все папки, сценарии и историю запусков текущего проекта? Настройки, провайдеры, секреты и диалоги чата сохранятся. Это действие необратимо.",
+    "RESET_PROJECT_ACTION": "Очистить проект",
+    "RESET_PROJECT_DONE": "Проект очищен (папок: {{folders}}, сценариев: {{workflows}}, запусков: {{runs}})"
   },
   "ALERTS": {
     "TITLE": "Алерты",
@@ -244,6 +260,9 @@
       "ACCESS_SAVED": "Права сохранены"
     },
     "DELETE": "Удалить",
+    "PROJECT_RESET_TITLE": "Очистка проекта",
+    "PROJECT_RESET_HINT": "Безвозвратно удаляет все папки, сценарии и историю запусков текущего проекта. Настройки, провайдеры и секреты не затрагиваются.",
+    "PROJECT_RESET_BUTTON": "Очистить проект…",
     "DISABLE": "Выключить",
     "ENABLE": "Включить",
     "GOOGLE": {
@@ -885,7 +904,8 @@
     "OPEN_CANVAS": "Открыть холст сценария",
     "LOAD_ERROR": "Не удалось загрузить сценарий",
     "RUN_STARTED": "Запуск поставлен в очередь",
-    "CLONED": "Создана копия «{{name}}»"
+    "CLONED": "Создана копия «{{name}}»",
+    "DELETE": "Удалить сценарий"
   },
   "GRAPH_DRAWER": {
     "LABEL": "Граф сценария",

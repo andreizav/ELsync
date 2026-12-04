@@ -58,6 +58,7 @@ import type {
   PutModelPriceRequest,
   PutModelProfileRequest,
   RebaseAgentJobResponse,
+  ResetProjectResponse,
   ExecutionSnapshotView,
   RunStepView,
   RunStepsQuery,
@@ -121,6 +122,12 @@ export class ApiService {
     return firstValueFrom(this.http.post<Folder>(`${BASE}/folders`, body));
   }
 
+  async deleteFolder(id: string, options: { cascade?: boolean } = {}): Promise<void> {
+    let params = new HttpParams();
+    if (options.cascade) params = params.set('cascade', 'true');
+    await firstValueFrom(this.http.delete(`${BASE}/folders/${id}`, { params }));
+  }
+
   listWorkflows(): Promise<Workflow[]> {
     return firstValueFrom(this.http.get<Workflow[]>(`${BASE}/workflows`));
   }
@@ -159,6 +166,14 @@ export class ApiService {
 
   archiveWorkflow(id: string): Promise<Workflow> {
     return firstValueFrom(this.http.post<Workflow>(`${BASE}/workflows/${id}/archive`, {}));
+  }
+
+  async deleteWorkflow(id: string): Promise<void> {
+    await firstValueFrom(this.http.delete(`${BASE}/workflows/${id}`));
+  }
+
+  resetProject(): Promise<ResetProjectResponse> {
+    return firstValueFrom(this.http.post<ResetProjectResponse>(`${BASE}/project/reset`, {}));
   }
 
   startWorkflowRun(workflowId: string, body: Partial<CreateRunRequest> = {}): Promise<WorkflowRun> {

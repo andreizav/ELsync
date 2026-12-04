@@ -62,25 +62,64 @@ import { TranslatePipe } from '@ngx-translate/core';
           <button mat-menu-item type="button" (click)="openCatalog.emit()">
             {{ 'TREE.CATALOG' | translate }}
           </button>
+          <button
+            mat-menu-item
+            type="button"
+            class="!text-[var(--el-danger)]"
+            data-testid="tree-reset-project"
+            (click)="resetProject.emit()"
+          >
+            {{ 'TREE.RESET_PROJECT' | translate }}
+          </button>
         </mat-menu>
       </div>
     </div>
 
     <ng-template #folderTpl let-folder let-depth="depth">
-      <li>
-        <button
-          type="button"
-          class="flex w-full items-center gap-1.5 rounded-[var(--el-radius)] px-2 py-1.5 text-left text-xs font-medium text-[var(--el-text)] hover:bg-[var(--el-bg-overlay)]"
+      <li [attr.data-folder-id]="folder.id">
+        <div
+          class="group flex items-center gap-1 rounded-[var(--el-radius)] pr-1 hover:bg-[var(--el-bg-overlay)]"
           [style.padding-inline-start.px]="8 + depth * 12"
-          [attr.aria-expanded]="!isCollapsed(folder.id)"
-          [attr.aria-label]="'TREE.TOGGLE_FOLDER' | translate: { name: folder.name }"
-          (click)="toggleFolder(folder.id)"
         >
-          <span aria-hidden="true" class="w-3 text-[var(--el-text-muted)]">
-            {{ isCollapsed(folder.id) ? '▸' : '▾' }}
-          </span>
-          <span class="truncate">{{ folder.name }}</span>
-        </button>
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-xs font-medium text-[var(--el-text)]"
+            [attr.aria-expanded]="!isCollapsed(folder.id)"
+            [attr.aria-label]="'TREE.TOGGLE_FOLDER' | translate: { name: folder.name }"
+            (click)="toggleFolder(folder.id)"
+            (contextmenu)="onContextMenu($event, folderMenuTrigger)"
+          >
+            <span aria-hidden="true" class="w-3 text-[var(--el-text-muted)]">
+              {{ isCollapsed(folder.id) ? '▸' : '▾' }}
+            </span>
+            <span class="truncate">{{ folder.name }}</span>
+          </button>
+
+          <button
+            #folderMenuTrigger="matMenuTrigger"
+            type="button"
+            [matMenuTriggerFor]="folderMenu"
+            [attr.aria-label]="'TREE.FOLDER_ACTIONS' | translate: { name: folder.name }"
+            data-testid="tree-folder-actions"
+            class="rounded px-1 py-0.5 text-xs text-[var(--el-text-muted)] opacity-75 hover:bg-[var(--el-bg-canvas)] hover:text-[var(--el-text)] hover:opacity-100"
+          >
+            ⋮
+          </button>
+          <mat-menu #folderMenu="matMenu">
+            <button mat-menu-item type="button" (click)="createWorkflowIn.emit(folder.id)">
+              {{ 'TREE.CREATE_WORKFLOW_HERE' | translate }}
+            </button>
+            <button
+              mat-menu-item
+              type="button"
+              class="!text-[var(--el-danger)]"
+              data-testid="tree-delete-folder"
+              (click)="deleteFolder.emit(folder)"
+            >
+              {{ 'TREE.DELETE_FOLDER' | translate }}
+            </button>
+          </mat-menu>
+        </div>
 
         @if (!isCollapsed(folder.id)) {
           <ul class="flex flex-col gap-0.5" role="list">
@@ -97,7 +136,7 @@ import { TranslatePipe } from '@ngx-translate/core';
                   class="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-xs"
                   [attr.aria-current]="selectedWorkflowId() === workflow.id ? 'page' : null"
                   (click)="selectWorkflow.emit(workflow.id)"
-                  (contextmenu)="onWorkflowContextMenu($event, workflowMenuTrigger)"
+                  (contextmenu)="onContextMenu($event, workflowMenuTrigger)"
                 >
                   <span aria-hidden="true" [class]="statusIconClass(workflow.status)">
                     {{ statusGlyph(workflow.status) }}
@@ -131,8 +170,14 @@ import { TranslatePipe } from '@ngx-translate/core';
                   <button mat-menu-item type="button" (click)="exportWorkflow.emit(workflow.id)">
                     {{ 'TREE.EXPORT_JSON' | translate }}
                   </button>
-                  <button mat-menu-item type="button" (click)="archiveWorkflow.emit(workflow.id)">
-                    {{ 'TREE.ARCHIVE' | translate }}
+                  <button
+                    mat-menu-item
+                    type="button"
+                    class="!text-[var(--el-danger)]"
+                    data-testid="tree-delete-workflow"
+                    (click)="deleteWorkflow.emit({ id: workflow.id, name: workflow.name })"
+                  >
+                    {{ 'TREE.DELETE' | translate }}
                   </button>
                 </mat-menu>
               </li>
@@ -181,7 +226,9 @@ export class WorkflowTreeComponent {
   /** Создать сценарий сразу в выбранной (обычно пустой) папке. */
   readonly createWorkflowIn = output<string>();
   readonly renameWorkflow = output<{ id: string; name: string }>();
-  readonly archiveWorkflow = output<string>();
+  readonly deleteWorkflow = output<{ id: string; name: string }>();
+  readonly deleteFolder = output<FolderTreeNode>();
+  readonly resetProject = output();
   readonly exportWorkflow = output<string>();
   readonly importWorkflow = output();
 
@@ -203,7 +250,7 @@ export class WorkflowTreeComponent {
     });
   }
 
-  onWorkflowContextMenu(event: MouseEvent, trigger: { openMenu(): void }): void {
+  onContextMenu(event: MouseEvent, trigger: { openMenu(): void }): void {
     event.preventDefault();
     trigger.openMenu();
   }

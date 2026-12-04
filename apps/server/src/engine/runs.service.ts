@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Optional, type OnModuleInit } from '@nestjs/common';
 import {
   OriginContextSchema,
   type ConfirmStepDecision,
@@ -23,13 +23,14 @@ import { LOCAL_SERVER_DEVICE_ID } from '../database/seed-database.js';
 import { Prisma, type WorkflowRun as RunRow } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { GraphValidatorService } from '../workflows/graph-validator.service.js';
+import { WorkflowDeletionService } from '../workflows/workflow-deletion.service.js';
 import { routineDisabledError } from '../workflows/workflow-errors.js';
 import { toExecutionSnapshotView } from './execution-snapshot-view.js';
 import { RunExecutorService } from './run-executor.service.js';
 import { RunsQueueService, computeRunPriority } from './runs-queue.service.js';
 
 @Injectable()
-export class RunsService {
+export class RunsService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly queue: RunsQueueService,
@@ -37,7 +38,24 @@ export class RunsService {
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
     @Optional() private readonly validator?: GraphValidatorService,
+    @Optional() private readonly deletion?: WorkflowDeletionService,
   ) {}
+
+  onModuleInit(): void {
+    this.deletion?.onBeforeWorkflowsDelete(async (tenantId, workflowIds) => {
+      const activeRuns = await this.prisma.workflowRun.findMany({
+        where: {
+          tenantId,
+          workflowId: { in: [...workflowIds] },
+          status: { in: ['QUEUED', 'RUNNING', 'AWAITING_CONFIRM', 'PAUSED_ALERT'] },
+        },
+        select: { id: true },
+      });
+      for (const run of activeRuns) {
+        this.executor.abortActiveRun(run.id);
+      }
+    });
+  }
 
   async startManualRun(
     origin: RequestOrigin,

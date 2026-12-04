@@ -291,6 +291,25 @@ export type UpdateWorkflowRequest = z.infer<typeof UpdateWorkflowRequestSchema>;
 export const CloneWorkflowRequestSchema = CloneRoutineRequestSchema;
 export type CloneWorkflowRequest = z.infer<typeof CloneWorkflowRequestSchema>;
 
+/** `DELETE /folders/:id?cascade=true` — каскадное удаление папки со вложенными папками и сценариями. */
+export const DeleteFolderQuerySchema = z.strictObject({
+  cascade: z
+    .preprocess(
+      (v) => (v === 'true' || v === '1' ? true : v === 'false' || v === '0' ? false : v),
+      z.boolean(),
+    )
+    .default(false),
+});
+export type DeleteFolderQuery = z.infer<typeof DeleteFolderQuerySchema>;
+
+/** `POST /project/reset` — полная очистка папок, сценариев и запусков текущего проекта. */
+export const ResetProjectResponseSchema = z.strictObject({
+  deletedFolders: z.int().min(0),
+  deletedWorkflows: z.int().min(0),
+  deletedRuns: z.int().min(0),
+});
+export type ResetProjectResponse = z.infer<typeof ResetProjectResponseSchema>;
+
 /** `POST /workflows/import`: `bundle` — `elsync.workflow` v2 или `elsync.routine` v1. */
 export const WorkflowImportRequestSchema = z.strictObject({
   folderId: IdSchema,

@@ -21,6 +21,7 @@ import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { GraphValidatorService } from './graph-validator.service.js';
 import { toWorkflowGraphV2 } from './stored-graph.js';
+import { WorkflowDeletionService } from './workflow-deletion.service.js';
 import { WorkflowsService, toRoutineDto } from './workflows.service.js';
 
 /**
@@ -33,6 +34,7 @@ export class WorkflowsV3Service {
     private readonly prisma: PrismaService,
     private readonly workflows: WorkflowsService,
     private readonly validator: GraphValidatorService,
+    private readonly deletion: WorkflowDeletionService,
   ) {}
 
   async list(tenantId: string): Promise<Workflow[]> {
@@ -175,6 +177,10 @@ export class WorkflowsV3Service {
   async archive(tenantId: string, id: string, actor: AuditActor): Promise<Workflow> {
     const routine = await this.workflows.archive(tenantId, id, actor);
     return workflowFromRoutine(routine, await this.namespaceOf(tenantId, id));
+  }
+
+  remove(tenantId: string, id: string, actor: AuditActor): Promise<void> {
+    return this.deletion.deleteWorkflow(tenantId, id, actor);
   }
 
   private async toImportResponse(

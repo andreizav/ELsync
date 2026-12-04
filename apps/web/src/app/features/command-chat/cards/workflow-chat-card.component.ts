@@ -14,6 +14,7 @@ import type { Workflow, WorkflowRun } from '@elsync/shared';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { RealtimeService } from '../../../core/realtime.service';
+import { DialogsService } from '../../../dialogs/dialogs.service';
 import { WorkflowActionsService } from '../workflow-actions.service';
 
 /**
@@ -108,6 +109,17 @@ import { WorkflowActionsService } from '../workflow-actions.service';
             [title]="'WORKFLOW_CARD.OPEN_CANVAS' | translate"
             >⤢</a
           >
+          <button
+            type="button"
+            class="ml-auto rounded-[var(--el-radius)] border border-[var(--el-border)] px-2.5 py-1 text-[var(--el-danger)] hover:border-[var(--el-danger)] disabled:opacity-50"
+            data-testid="workflow-card-delete"
+            [disabled]="busy()"
+            [attr.aria-label]="'WORKFLOW_CARD.DELETE' | translate"
+            [title]="'WORKFLOW_CARD.DELETE' | translate"
+            (click)="remove(w)"
+          >
+            {{ 'TREE.DELETE' | translate }}
+          </button>
         </div>
       } @else if (failed()) {
         <span class="text-[var(--el-danger)]" role="alert">{{
@@ -123,6 +135,7 @@ export class WorkflowChatCardComponent {
   private readonly api = inject(ApiService);
   private readonly realtime = inject(RealtimeService);
   private readonly actions = inject(WorkflowActionsService);
+  private readonly dialogs = inject(DialogsService);
 
   readonly workflowId = input.required<string>();
   readonly showGraph = output<string>();
@@ -177,6 +190,10 @@ export class WorkflowChatCardComponent {
     const res = await this.actions.clone(this.workflowId());
     if (res) this.cloned.emit(res.workflow.id);
     this.busy.set(false);
+  }
+
+  async remove(workflow: Workflow): Promise<void> {
+    await this.dialogs.confirmDeleteWorkflow(workflow.id, workflow.name);
   }
 
   private async load(workflowId: string): Promise<void> {

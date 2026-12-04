@@ -14,7 +14,6 @@ import { MatMenuModule } from '@angular/material/menu';
 import { ActivatedRoute, Router } from '@angular/router';
 import type {
   ConfirmStepDecision,
-  FolderTreeNode,
   GraphNodeV3,
   JsonSchema,
   RealtimeRoom,
@@ -36,16 +35,18 @@ import { WorkflowCanvasComponent, type CanvasEdgeCreate } from './workflow-canva
 import { WorkflowJobPanelComponent } from './workflow-job-panel.component';
 import { RunStepLogComponent } from './run-step-log.component';
 import { apiErrorMessage } from '../../core/api-error';
+import {
+  addPortCounts,
+  findFirstWorkflowId,
+  withAddedEdge,
+  withMovedNodes,
+  withUpdatedNodeConfig,
+  withoutEdge,
+  withoutNode,
+  workflowStatusBadgeClass,
+} from './workflow-graph-mutations';
 
-function findFirstWorkflowId(nodes: FolderTreeNode[]): string | null {
-  for (const folder of nodes) {
-    const first = (folder.workflows ?? folder.routines)[0];
-    if (first) return first.id;
-    const nested = findFirstWorkflowId(folder.children);
-    if (nested) return nested;
-  }
-  return null;
-}
+export { addPortCounts };
 
 interface PendingConfirm {
   stepId: string;
@@ -203,6 +204,15 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
                 (click)="exporter.exportToFile(current.workflow.id)"
               >
                 {{ 'TREE.EXPORT_JSON' | translate }}
+              </button>
+              <button
+                mat-menu-item
+                type="button"
+                class="!text-[var(--el-danger)]"
+                data-testid="workspace-delete-workflow"
+                (click)="dialogs.confirmDeleteWorkflow(current.workflow.id, current.workflow.name)"
+              >
+                {{ 'TREE.DELETE' | translate }}
               </button>
             </mat-menu>
           </div>
@@ -764,12 +774,7 @@ export class WorkflowWorkspaceComponent {
   async saveNodeConfig(nodeId: string, config: Record<string, unknown>): Promise<void> {
     const current = this.detail();
     if (!current || current.workflow.status !== 'DRAFT') return;
-    const graph = this.activeGraph();
-    const updatedGraph: WorkflowGraph = {
-      ...graph,
-      schemaVersion: 2,
-      nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, config } : node)),
-    };
+    const updatedGraph = withUpdatedNodeConfig(this.activeGraph(), nodeId, config);
     try {
       await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
       await this.store.loadWorkflow(current.workflow.id);
@@ -792,30 +797,8 @@ export class WorkflowWorkspaceComponent {
   async onEdgeCreated(edge: CanvasEdgeCreate): Promise<void> {
     const current = this.detail();
     if (!current || current.workflow.status !== 'DRAFT') return;
-    const graph = this.activeGraph();
-    const duplicate = graph.edges.some(
-      (e) =>
-        e.from === edge.from &&
-        e.to === edge.to &&
-        e.fromPort === edge.fromPort &&
-        e.toPort === edge.toPort,
-    );
-    if (duplicate) return;
-
-    const updatedGraph: WorkflowGraph = {
-      ...graph,
-      schemaVersion: 2,
-      edges: [
-        ...graph.edges,
-        {
-          id: crypto.randomUUID(),
-          from: edge.from,
-          fromPort: edge.fromPort,
-          to: edge.to,
-          toPort: edge.toPort,
-        },
-      ],
-    };
+    const updatedGraph = withAddedEdge(this.activeGraph(), edge);
+    if (!updatedGraph) return;
     try {
       await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
       await this.store.loadWorkflow(current.workflow.id);
@@ -827,12 +810,7 @@ export class WorkflowWorkspaceComponent {
   async removeEdge(edgeId: string): Promise<void> {
     const current = this.detail();
     if (!current || current.workflow.status !== 'DRAFT') return;
-    const graph = this.activeGraph();
-    const updatedGraph: WorkflowGraph = {
-      ...graph,
-      schemaVersion: 2,
-      edges: graph.edges.filter((edge) => edge.id !== edgeId),
-    };
+    const updatedGraph = withoutEdge(this.activeGraph(), edgeId);
     try {
       await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
       await this.store.loadWorkflow(current.workflow.id);
@@ -844,13 +822,7 @@ export class WorkflowWorkspaceComponent {
   async removeNode(nodeId: string): Promise<void> {
     const current = this.detail();
     if (!current || current.workflow.status !== 'DRAFT') return;
-    const graph = this.activeGraph();
-    const updatedGraph: WorkflowGraph = {
-      ...graph,
-      schemaVersion: 2,
-      nodes: graph.nodes.filter((node) => node.id !== nodeId),
-      edges: graph.edges.filter((edge) => edge.from !== nodeId && edge.to !== nodeId),
-    };
+    const updatedGraph = withoutNode(this.activeGraph(), nodeId);
     try {
       await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
       this.selectedNodeId.set(null);
@@ -865,18 +837,7 @@ export class WorkflowWorkspaceComponent {
   ): Promise<void> {
     const current = this.detail();
     if (!current || current.workflow.status !== 'DRAFT') return;
-
-    const moveMap = new Map(moves.map((m) => [m.id, m.position]));
-    const graph = this.activeGraph();
-    const updatedGraph: WorkflowGraph = {
-      ...graph,
-      schemaVersion: 2,
-      nodes: graph.nodes.map((node) => {
-        const nextPos = moveMap.get(node.id);
-        return nextPos ? { ...node, position: nextPos } : node;
-      }),
-    };
-
+    const updatedGraph = withMovedNodes(this.activeGraph(), moves);
     try {
       await this.api.saveDraftGraph(current.workflow.id, updatedGraph);
       await this.store.loadWorkflow(current.workflow.id);
@@ -888,14 +849,7 @@ export class WorkflowWorkspaceComponent {
   }
 
   workflowStatusClass(status: string): string {
-    switch (status) {
-      case 'DEMO':
-        return 'border border-dashed border-[var(--el-demo)] bg-[rgba(210,153,34,0.16)] text-[var(--el-demo)]';
-      case 'PUBLISHED':
-        return 'border border-[var(--el-success)] bg-[rgba(46,160,67,0.16)] text-[var(--el-success)]';
-      default:
-        return 'border border-[var(--el-border)] bg-[var(--el-bg-canvas)] text-[var(--el-text-muted)]';
-    }
+    return workflowStatusBadgeClass(status);
   }
 
   private async loadWorkflowAndRun(workflowId: string): Promise<void> {
@@ -946,15 +900,4 @@ export class WorkflowWorkspaceComponent {
     this.pendingConfirms.set([]);
     this.releaseRunRoom = this.realtime.joinRoom(`run:${runId}` as RealtimeRoom);
   }
-}
-
-/** Счётчики портов шага добавляются к накопленным за запуск (`nodeId → port → n`). */
-export function addPortCounts(
-  all: Readonly<Record<string, Record<string, number>>>,
-  nodeId: string,
-  ports: Readonly<Record<string, number>>,
-): Record<string, Record<string, number>> {
-  const current = { ...(all[nodeId] ?? {}) };
-  for (const [port, n] of Object.entries(ports)) current[port] = (current[port] ?? 0) + n;
-  return { ...all, [nodeId]: current };
 }

@@ -5,6 +5,7 @@ import { RealtimeModule } from '../realtime/realtime.module.js';
 import { RedisModule } from '../redis/redis.module.js';
 import { WorkflowsModule } from '../workflows/workflows.module.js';
 import { WORKTREE_COMMAND_RUNNER, WorktreeService } from './worktree.service.js';
+import { WorkflowWorktreeCleanupService } from './workflow-worktree-cleanup.service.js';
 import { WorktreesController } from './worktrees.controller.js';
 import { PublicationsController } from './publications.controller.js';
 import { PublicationsService } from './publications.service.js';
@@ -15,6 +16,7 @@ import { PublicationsService } from './publications.service.js';
   providers: [
     { provide: WORKTREE_COMMAND_RUNNER, useValue: null },
     WorktreeService,
+    WorkflowWorktreeCleanupService,
     PublicationsService,
   ],
   exports: [WorktreeService, PublicationsService],

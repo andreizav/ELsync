@@ -11,8 +11,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
-import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { ApiService } from './core/api.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import { RealtimeService } from './core/realtime.service';
 import { consoleContextFromUrl } from './core/console-context';
 import { PhoneConsoleService } from './core/phone-console.service';
@@ -22,7 +21,6 @@ import { DialogsService } from './dialogs/dialogs.service';
 import { PhoneConsoleComponent } from './features/phone/phone-console.component';
 import { WorkflowTreeComponent } from './layout/workflow-tree/workflow-tree.component';
 import { TopBarComponent } from './layout/top-bar/top-bar.component';
-import { apiErrorMessage } from './core/api-error';
 
 /** Пункт левого навигатора (§16.1, V3-11b): SVG-иконка (пути 24×24, обводка) + подпись + подсказка. */
 interface NavItem {
@@ -317,7 +315,9 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
                 (createWorkflow)="dialogs.openCreateWorkflow()"
                 (createWorkflowIn)="dialogs.openCreateWorkflow({ folderId: $event })"
                 (renameWorkflow)="dialogs.openRenameWorkflow($event.id, $event.name)"
-                (archiveWorkflow)="onArchiveWorkflow($event)"
+                (deleteWorkflow)="dialogs.confirmDeleteWorkflow($event.id, $event.name)"
+                (deleteFolder)="dialogs.confirmDeleteFolder($event)"
+                (resetProject)="dialogs.confirmResetProject()"
                 (exportWorkflow)="exportWorkflowById($event)"
                 (importWorkflow)="dialogs.openImportWorkflow()"
               />
@@ -450,9 +450,7 @@ export class App {
   readonly dialogs = inject(DialogsService);
   readonly phone = inject(PhoneConsoleService);
   private readonly exporter = inject(WorkflowExportService);
-  private readonly api = inject(ApiService);
   private readonly router = inject(Router);
-  private readonly translate = inject(TranslateService);
   private readonly doc = inject(DOCUMENT);
 
   private readonly destroyRef = inject(DestroyRef);
@@ -577,20 +575,5 @@ export class App {
 
   exportWorkflowById(workflowId: string): Promise<void> {
     return this.exporter.exportToFile(workflowId);
-  }
-
-  async onArchiveWorkflow(workflowId: string): Promise<void> {
-    try {
-      await this.api.archiveWorkflow(workflowId);
-      await this.store.refreshTree();
-      if (this.store.activeWorkflowId() === workflowId) {
-        await this.store.loadWorkflow(workflowId);
-      }
-    } catch (error) {
-      this.store.notify(
-        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
-        'error',
-      );
-    }
   }
 }
