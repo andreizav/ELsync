@@ -138,6 +138,26 @@ import { TranslatePipe } from '@ngx-translate/core';
               </li>
             }
 
+            @if ((folder.workflows ?? folder.routines).length === 0) {
+              <li
+                class="flex flex-col items-start gap-1 py-1"
+                [style.padding-inline-start.px]="20 + depth * 12"
+                data-testid="tree-folder-empty"
+              >
+                <span class="text-[11px] text-[var(--el-text-muted)]">
+                  {{ 'TREE.FOLDER_EMPTY' | translate }}
+                </span>
+                <button
+                  type="button"
+                  class="rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--el-accent)] hover:bg-[var(--el-bg-overlay)]"
+                  data-testid="tree-create-workflow-here"
+                  (click)="createWorkflowIn.emit(folder.id)"
+                >
+                  {{ 'TREE.CREATE_WORKFLOW_HERE' | translate }}
+                </button>
+              </li>
+            }
+
             @for (child of folder.children; track child.id) {
               <ng-container
                 [ngTemplateOutlet]="folderTpl"
@@ -158,6 +178,8 @@ export class WorkflowTreeComponent {
   readonly createFolder = output();
   readonly openCatalog = output();
   readonly createWorkflow = output();
+  /** Создать сценарий сразу в выбранной (обычно пустой) папке. */
+  readonly createWorkflowIn = output<string>();
   readonly renameWorkflow = output<{ id: string; name: string }>();
   readonly archiveWorkflow = output<string>();
   readonly exportWorkflow = output<string>();
