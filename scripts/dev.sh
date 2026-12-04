@@ -8,6 +8,7 @@
 #   scripts/dev.sh logs    <service>      # tail -n 50 (полные логи в репо/.ai/ не пишутся)
 #
 # Логи и pid-файлы живут в $ELSYNC_DEV_LOG_DIR (по умолчанию /tmp), никогда в репозитории.
+# Переменные из корневого .env (если есть) экспортируются в окружение сервисов.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,6 +31,16 @@ filter_of() {
       exit 1
       ;;
   esac
+}
+
+# Сервисы сами корневой .env не читают — экспортируем его в окружение процесса сервиса.
+load_env() {
+  if [[ -f "$ROOT/.env" ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    . "$ROOT/.env"
+    set +a
+  fi
 }
 
 log_file() { echo "$LOG_DIR/elsync-$1.log"; }
@@ -55,7 +66,11 @@ start_one() {
   # set -m: фоновая задача получает собственную группу процессов (pgid = pid),
   # чтобы stop гасил и дочерние процессы (tsc --watch, node --watch, ng serve, uvicorn).
   set -m
-  (cd "$ROOT" && exec pnpm --filter "$filter" dev) >>"$log" 2>&1 </dev/null &
+  (
+    cd "$ROOT"
+    load_env
+    exec pnpm --filter "$filter" dev
+  ) >>"$log" 2>&1 </dev/null &
   local pid=$!
   set +m
   echo "$pid" >"$(pid_file "$svc")"
