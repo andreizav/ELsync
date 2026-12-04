@@ -15,7 +15,10 @@ import type {
   ChatMessage,
   ChatScopeTypeV3,
   ChatThread,
+  ChatWorkSession,
+  CliAgentView,
   ErrorResponse,
+  PublicationView,
   LocalProviderDiscovery,
   ProviderModelInfo,
   ProviderType,
@@ -52,6 +55,7 @@ import {
   MOCK_CHAT_THREADS,
   MOCK_CLI_AGENTS,
   MOCK_DEVICES,
+  MOCK_PUBLICATIONS,
   MOCK_EXPERIENCE,
   MOCK_GOOGLE_ACCOUNTS,
   MOCK_HEALTH,
@@ -185,6 +189,10 @@ export class MockBackend {
     ...i,
     subagentRuns: [...i.subagentRuns],
   }));
+  /** Режим `/work`: открытая ветка треда (`feat/chat-*`). */
+  private readonly workSessions = new Map<string, ChatWorkSession>();
+  private readonly publications: PublicationView[] = MOCK_PUBLICATIONS.map((p) => ({ ...p }));
+  private readonly cliAgents: CliAgentView[] = MOCK_CLI_AGENTS.map((a) => ({ ...a }));
   private readonly routes: Route[] = this.buildRoutes();
 
   // ── Realtime ────────────────────────────────────────────────────
@@ -544,7 +552,8 @@ export class MockBackend {
           const thread = this.threads.find((t) => t.id === m[1]);
           if (!thread) return notFound('тред');
           Object.assign(thread, json(req), { updatedAt: new Date().toISOString() });
-          return thread;
+          // Копия, как ответ сервера: иначе сигнал треда получит ту же ссылку и не обновится.
+          return { ...thread };
         },
       },
       {
@@ -655,7 +664,40 @@ export class MockBackend {
           return null;
         },
       },
-      { method: 'GET', pattern: /^\/cli-agents$/, populated: () => MOCK_CLI_AGENTS },
+      { method: 'GET', pattern: /^\/cli-agents$/, populated: () => this.cliAgents },
+      {
+        method: 'PATCH',
+        pattern: /^\/cli-agents\/([^/]+)$/,
+        populated: (m, req) => {
+          const agent = this.cliAgents.find((a) => a.id === m[1]);
+          if (!agent) return notFound('cli-agent');
+          Object.assign(agent, json(req));
+          return agent;
+        },
+      },
+      {
+        method: 'GET',
+        pattern: /^\/chat\/threads\/([^/]+)\/work$/,
+        populated: (m) => ({ threadId: m[1], session: this.workSessions.get(m[1] ?? '') ?? null }),
+      },
+      { method: 'GET', pattern: /^\/publications$/, populated: () => this.publications },
+      {
+        method: 'POST',
+        pattern: /^\/publications\/([^/]+)\/revert$/,
+        populated: (m) => {
+          const pub = this.publications.find((p) => p.id === m[1]);
+          if (!pub) return notFound('публикация');
+          if (pub.revertCommit) {
+            return {
+              status: 409,
+              body: { error: { code: 'PUBLICATION_ALREADY_REVERTED', message: 'Уже откачена' } },
+            };
+          }
+          pub.revertCommit = `ee${String(++this.seq).padStart(5, '0')}`;
+          pub.revertedAt = new Date().toISOString();
+          return { publication: { ...pub }, revertCommit: pub.revertCommit };
+        },
+      },
       {
         method: 'GET',
         pattern: /^\/cli-agents\/([^/]+)\/models$/,
@@ -784,6 +826,7 @@ export class MockBackend {
           this.emit('agent.publish.progress', { jobId, stage: 'gates', ok: true });
           this.emit('agent.publish.progress', { jobId, stage: 'merge', ok: true });
           this.emit('agent.publish.progress', { jobId, stage: 'done', ok: true });
+          this.closeWorkSession(jobId, true);
           return { jobId, status: 'PUBLISHED', mergeCommit: 'mock777' };
         },
       },
@@ -798,6 +841,7 @@ export class MockBackend {
             inst.jobStatus = 'DISCARDED';
             this.emit('agent.instruction.updated', { ...inst });
           }
+          this.closeWorkSession(jobId, false);
           return { discarded: true };
         },
       },
@@ -909,7 +953,7 @@ export class MockBackend {
       updatedAt: now,
     };
     this.threads.unshift(thread);
-    return thread;
+    return { ...thread };
   }
 
   private createProvider(body: Record<string, unknown>): AiProvider {
@@ -943,9 +987,72 @@ export class MockBackend {
     return MOCK_LOCAL_DISCOVERY.find((d) => d.type === provider.type)?.models ?? [];
   }
 
+  /** Ветка WORK-сессии влита в main (публикация) или отменена — сессия треда закрыта. */
+  private closeWorkSession(jobId: string, published: boolean): void {
+    for (const [threadId, session] of this.workSessions) {
+      if (session.jobId !== jobId) continue;
+      this.workSessions.delete(threadId);
+      if (published) {
+        this.publications.unshift({
+          id: mockId(++this.seq),
+          jobId,
+          kind: 'CHAT',
+          jobKind: 'CHAT_WORK',
+          branch: session.branch,
+          title: 'Правки из чата',
+          mergeCommit: `aa${String(this.seq).padStart(5, '0')}`,
+          publishedAt: new Date().toISOString(),
+          revertCommit: null,
+          revertedAt: null,
+        });
+      }
+      this.emit('chat.work.updated', { threadId, session: null });
+    }
+  }
+
+  /** Ход в режиме `/work`: правки уходят в ветку треда, превью «собирается» и поднимается. */
+  private workTurn(threadId: string): ChatWorkSession {
+    const prev = this.workSessions.get(threadId);
+    const session: ChatWorkSession = prev
+      ? { ...prev, filesChanged: prev.filesChanged + 1, additions: prev.additions + 12 }
+      : {
+          threadId,
+          jobId: mockId(++this.seq),
+          branch: `feat/chat-work-${String(this.seq).padStart(3, '0')}`,
+          status: 'READY_FOR_REVIEW',
+          filesChanged: 1,
+          additions: 12,
+          deletions: 3,
+          previewStatus: 'building',
+          previewUrl: null,
+          previewError: null,
+        };
+    this.workSessions.set(threadId, { ...session, previewStatus: 'building', previewUrl: null });
+    setTimeout(() => {
+      const current = this.workSessions.get(threadId);
+      if (!current) return;
+      const ready: ChatWorkSession = {
+        ...current,
+        previewStatus: 'running',
+        previewUrl: `/preview/${current.jobId}/`,
+      };
+      this.workSessions.set(threadId, ready);
+      this.emit('chat.work.updated', { threadId, session: ready });
+    }, this.config.latencyMs + 1_200);
+    return session;
+  }
+
   private postChat(threadId: string, text: string, attachments: ChatAttachment[] = []): Json {
     const now = new Date().toISOString();
     const thread = this.threads.find((t) => t.id === threadId);
+    // `/work` и `/read`: только режим треда, в ленту ничего не пишется (как сервер).
+    const access = /^\/(work|read)$/i.exec(text.trim())?.[1]?.toLowerCase();
+    if (thread && (access === 'work' || access === 'read')) {
+      thread.accessMode = access;
+      return { thread: { ...thread } };
+    }
+    const work = thread?.accessMode === 'work' && thread.target.type === 'cli';
+    const workSession = work ? this.workTurn(threadId) : null;
     const modelUsed = thread
       ? thread.target.type === 'provider'
         ? thread.target.modelId
@@ -977,11 +1084,25 @@ export class MockBackend {
         ? `Запущено по команде ${slashCmd}: «${WORKFLOW_DETAIL.workflow.name}»`
         : showWorkflow
           ? `Сценарий «${WORKFLOW_DETAIL.workflow.name}» — карточка ниже: запуск, вкл/выкл, клон и граф.`
-          : docs
-            ? `mock: прочитал документы (${docs}) как данные. Пульт Read-Only — изменения пойдут через agent_instructions.`
-            : `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
+          : workSession
+            ? `mock: правки «${text.slice(0, 80)}» сделаны в ветке ${workSession.branch} — проверьте превью и опубликуйте в main.`
+            : docs
+              ? `mock: прочитал документы (${docs}) как данные. Пульт Read-Only — изменения пойдут через agent_instructions.`
+              : `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
       ...(cmdRun && { cards: [{ type: 'run' as const, workflowRunId: cmdRun.id }] }),
       ...(showWorkflow && { cards: [{ type: 'workflow' as const, workflowId: WORKFLOW_ID }] }),
+      ...(workSession && {
+        cards: [
+          {
+            type: 'work_change' as const,
+            jobId: workSession.jobId,
+            branch: workSession.branch,
+            filesChanged: 1,
+            additions: 12,
+            deletions: 3,
+          },
+        ],
+      }),
       status: 'COMPLETED',
       modelUsed,
       inputTokens:
@@ -1008,6 +1129,16 @@ export class MockBackend {
     };
     this.messages.push(queued);
     this.streamReply(queued, reply);
+    if (workSession) {
+      setTimeout(
+        () =>
+          this.emit('chat.work.updated', {
+            threadId,
+            session: this.workSessions.get(threadId) ?? null,
+          }),
+        this.config.latencyMs + 150,
+      );
+    }
     return { message, reply: queued };
   }
 

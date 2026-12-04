@@ -43,8 +43,10 @@
       "ALERTS": "Alerts: paused runs that need a decision",
       "DEVICES": "Devices: phones, computers and consoles",
       "ARCHIVE": "Archive: archived workflows",
-      "SETTINGS": "Settings: models, providers, tokens, integrations"
-    }
+      "SETTINGS": "Settings: models, providers, tokens, integrations",
+      "PUBLICATIONS": "Publications: what was merged into main, safe rollback"
+    },
+    "PUBLICATIONS": "Publications"
   },
   "TOPBAR": {
     "SEARCH_NODES": "Search nodes",
@@ -230,7 +232,14 @@
       "MAKE_DEFAULT": "Make default",
       "NO_LOCAL_MODELS": "No local models connected — connect LM Studio or Ollama in the AI providers tab",
       "TYPE": "Agent",
-      "VERSION": "Version"
+      "VERSION": "Version",
+      "ACCESS_TITLE": "Model permissions in chat",
+      "ACCESS_HINT": "WORK — the agent edits the project in its own branch (publishing to main is a button); Read-only — /work is unavailable.",
+      "ACCESS_DEFAULT": "Models without a rule",
+      "ACCESS_CLI_DEFAULT": "CLI default model",
+      "ACCESS_WORK": "WORK",
+      "ACCESS_READ": "Read-only",
+      "ACCESS_SAVED": "Permissions saved"
     },
     "DELETE": "Delete",
     "DISABLE": "Disable",
@@ -385,7 +394,28 @@
     "ACCESS": {
       "MENU": "Chat commands",
       "READ_HINT": "Read-only: the agent looks at the project, changes nothing",
-      "WORK_HINT": "Full control: the agent edits and deletes files and runs commands"
+      "WORK_HINT": "Work: the agent edits the project in a separate branch — check the preview and publish to main",
+      "READ_BADGE": "READ",
+      "WORK_BADGE": "WORK",
+      "WORK_DENIED": "This model is read-only — change it in Settings → CLI agents"
+    },
+    "WORK": {
+      "FILES": "files: {{count}}",
+      "NO_CHANGES": "no changes yet",
+      "STATE_RUNNING": "agent is working…",
+      "STATE_READY": "ready for review",
+      "STATE_PUBLISHING": "publishing…",
+      "STATE_FAILED": "failed — see Current tasks",
+      "PREVIEW": "Preview",
+      "PREVIEW_BUILDING": "preview is building…",
+      "PREVIEW_FAILED": "preview failed to start",
+      "PUBLISH": "Publish to main",
+      "PUBLISHING": "Publishing…",
+      "PUBLISH_HINT": "Gates (build, typecheck, test) → merge into main; the branch is deleted",
+      "DISCARD": "Discard branch",
+      "DISCARD_CONFIRM": "Really drop the changes?",
+      "PUBLISHED_TOAST": "Changes merged into main, branch deleted",
+      "DISCARDED_TOAST": "Branch discarded, main unchanged"
     }
   },
   "VOICE": {
@@ -467,7 +497,8 @@
       "CREATE_WORKFLOW": "Create workflow",
       "EDIT_NODE": "Edit node",
       "EDIT_ROUTINE": "Edit workflow",
-      "EDIT_WORKFLOW": "Edit workflow"
+      "EDIT_WORKFLOW": "Edit workflow",
+      "CHAT_WORK": "Chat changes (/work)"
     },
     "NODE_CHAT": "Node chat “{{label}}”",
     "NODE_DONE": "Done",
@@ -1073,5 +1104,24 @@
     "DISCARD": "Discard",
     "EMPTY": "No CLI orchestrator instructions yet.",
     "NOT_FOUND": "Instruction not found"
+  },
+  "PUBLICATIONS": {
+    "TITLE": "Publications",
+    "SUBTITLE": "Branches merged into main. A rollback is a new commit: it is built and checked by the gates separately and only then lands in main.",
+    "EMPTY": "No publications yet",
+    "LOAD_FAILED": "Could not load publications",
+    "COMMIT": "Commit",
+    "REVERT": "Roll back",
+    "REVERT_CONFIRM": "Roll back in main?",
+    "REVERTING": "Rolling back: gates…",
+    "REVERTED": "Rolled back",
+    "REVERTED_AT": "rolled back {{date}}",
+    "REVERTED_TOAST": "Publication rolled back, main updated",
+    "KIND": {
+      "WORKFLOW": "Workflow",
+      "NODE": "Node",
+      "SETTING": "Setting",
+      "CHAT": "Chat"
+    }
   }
 }

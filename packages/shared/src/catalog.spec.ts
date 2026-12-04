@@ -4,6 +4,7 @@ import {
   UserInputRequestSchema,
   agentPathAllowlist,
   CHAT_FILE_WRITE_PATH_ALLOWLIST,
+  isChatWorkAllowed,
 } from './agent.js';
 import {
   ArtifactUploadResponseSchema,
@@ -296,6 +297,24 @@ describe('AgentPromptSchema', () => {
     expect(
       AgentPromptSchema.safeParse({ ...base, kind: 'ADD_SETTING', chatThreadId }).success,
     ).toBe(false);
+  });
+
+  it('CHAT_WORK требует chatThreadId и правит весь репозиторий', () => {
+    const chatThreadId = '2b0f6d0e-2a4c-4f2e-9a57-3c1d2e4f5a6b';
+    expect(AgentPromptSchema.safeParse({ ...base, kind: 'CHAT_WORK' }).success).toBe(false);
+    expect(AgentPromptSchema.safeParse({ ...base, kind: 'CHAT_WORK', chatThreadId }).success).toBe(
+      true,
+    );
+    expect(agentPathAllowlist('CHAT_WORK')).toEqual(['**']);
+  });
+
+  it('права моделей CLI: правило модели важнее default, без настройки /work разрешён', () => {
+    expect(isChatWorkAllowed(null, 'opus')).toBe(true);
+    const access = { default: 'read' as const, models: { opus: 'work' as const } };
+    expect(isChatWorkAllowed(access, 'opus')).toBe(true);
+    expect(isChatWorkAllowed(access, 'haiku')).toBe(false);
+    expect(isChatWorkAllowed(access, undefined)).toBe(false);
+    expect(isChatWorkAllowed({ default: 'work', models: { '': 'read' } }, null)).toBe(false);
   });
 
   it('allowlist CHAT_FILE_WRITE — только скиллы, docs, README и отчёты; задачи кода — V3 nodes/** и skills/workflows/**', () => {

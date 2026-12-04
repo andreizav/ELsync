@@ -57,6 +57,12 @@ const FAKE_PREVIEW_SERVER = fileURLToPath(
   new URL('./fixtures/fake-preview-server.mjs', import.meta.url),
 );
 
+/** Worktree уже собирался: превью пересобирает только затронутые пакеты. */
+async function markServerBuilt(wtPath: string): Promise<void> {
+  await mkdir(path.join(wtPath, 'apps/server/dist'), { recursive: true });
+  await writeFile(path.join(wtPath, 'apps/server/dist/main.js'), '// built\n', 'utf8');
+}
+
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const { stdout } = await execFileAsync('git', ['-C', cwd, ...args]);
   return stdout.trim();
@@ -418,6 +424,7 @@ describe('PreviewInstanceManager, cookie/HTTP+WS proxy, DEMO preview queue, prev
     );
     await git(wt.path, 'add', '.');
     await git(wt.path, 'commit', '-m', 'feat: server-only change');
+    await markServerBuilt(wt.path);
 
     const beforeStatus = PreviewStatusSchema.parse(
       (await api('GET', `/agent-jobs/${job.id}/preview`)).json,
@@ -575,7 +582,8 @@ describe('PreviewInstanceManager, cookie/HTTP+WS proxy, DEMO preview queue, prev
     expect(status.hasWebBuild).toBe(true);
 
     expect(capturedCommands).toHaveLength(2);
-    expect(capturedCommands[0]?.phase).toBe('build');
+    // Свежий worktree без dist сервера (режим /work) — первая сборка полная.
+    expect(capturedCommands[0]).toMatchObject({ phase: 'build', args: ['build'] });
     expect(capturedCommands[1]).toMatchObject({
       phase: 'web_build',
       command: 'pnpm',

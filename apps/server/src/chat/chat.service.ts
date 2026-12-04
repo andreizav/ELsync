@@ -125,6 +125,16 @@ export class ChatService {
     if (body.target) {
       await this.assertTargetExists(tenantId, body.target);
     }
+    const nextTarget = body.target ?? toChatThreadDto(existing).target;
+    if (body.accessMode === 'work') {
+      await this.assertWorkAllowed(tenantId, nextTarget);
+    }
+    // Новая цель без права `/work` (провайдер или CLI-модель «только чтение») возвращает `read`.
+    const dropWork =
+      body.accessMode === 'read' ||
+      (body.target !== undefined &&
+        existing.mode === 'FILE_WRITE' &&
+        !(await this.workAllowedFor(tenantId, body.target)));
 
     const updated = await this.prisma.chatThread.update({
       where: { id },
@@ -136,8 +146,8 @@ export class ChatService {
         ...(body.archived !== undefined && {
           archivedAt: body.archived ? new Date() : null,
         }),
-        // Режим `/work` есть только у CLI-цели: смена на провайдера возвращает тред в `read`.
-        ...(body.target?.type === 'provider' && { mode: 'CHAT_ONLY' as const }),
+        ...(body.accessMode === 'work' && { mode: 'FILE_WRITE' as const }),
+        ...(dropWork && { mode: 'CHAT_ONLY' as const }),
       },
     });
     return toChatThreadDto(updated);
@@ -177,7 +187,7 @@ export class ChatService {
     const thread = await this.getThread(tenantId, threadId);
 
     const accessMode = parseChatAccessCommand(body.text);
-    if (accessMode) return this.switchAccessMode(tenantId, thread, body.text, accessMode);
+    if (accessMode) return this.switchAccessMode(tenantId, thread, accessMode);
 
     const commandReply = await this.tryChatCommand(tenantId, thread.id, body, actor);
     if (commandReply) return commandReply;
@@ -185,48 +195,46 @@ export class ChatService {
     return this.enqueueReadOnlyReply(tenantId, thread, body);
   }
 
+  /** `/work` разрешён только CLI-модели с правом WORK (Настройки → CLI-агенты → права в чате). */
+  private async workAllowedFor(tenantId: string, target: ChatThread['target']): Promise<boolean> {
+    if (target.type !== 'cli') return false;
+    return this.cliAgents.isChatWorkAllowed(tenantId, target.agent, target.modelId);
+  }
+
+  private async assertWorkAllowed(tenantId: string, target: ChatThread['target']): Promise<void> {
+    if (target.type !== 'cli') {
+      throw new ElsyncError(
+        'CHAT_WORK_TARGET_INVALID',
+        'Режим /work доступен только с CLI-агентом: выберите CLI-модель в селекторе',
+        { targetType: target.type },
+        { status: 409 },
+      );
+    }
+    if (!(await this.workAllowedFor(tenantId, target))) {
+      throw new ElsyncError(
+        'CHAT_WORK_NOT_ALLOWED',
+        'Этой модели разрешено только чтение: права меняются в Настройки → CLI-агенты',
+        { agent: target.agent, modelId: target.modelId ?? null },
+        { status: 403 },
+      );
+    }
+  }
+
   /**
-   * `/work` — полный контроль CLI-агента над репозиторием; `/read` — возврат в режим чтения.
-   * Записывает реплику пользователя и системный ответ ассистента, ответ модели не запрашивается.
+   * `/work` — CLI-агент правит репозиторий в ветке-worktree треда; `/read` — только чтение.
+   * В ленту ничего не пишется: смену режима показывает индикатор композера (ответ — тред).
    */
   private async switchAccessMode(
     tenantId: string,
     thread: ChatThread,
-    text: string,
     accessMode: ChatAccessMode,
   ): Promise<PostChatMessageResponse> {
-    const refused = accessMode === 'work' && thread.target.type !== 'cli';
-    const content = refused
-      ? 'Режим /work доступен только с CLI-агентом (Claude CLI / Antigravity). Выберите CLI-агента в селекторе модели и повторите /work.'
-      : accessMode === 'work'
-        ? 'Режим WORK включён: агент получил полный контроль над репозиторием — читает, создаёт, правит и удаляет файлы, выполняет команды. Запрещены только git push, git reset --hard, rm -rf и чтение .env/секретов. Вернуться в режим чтения: /read'
-        : 'Режим READ: агент снова только читает репозиторий. Включить полный контроль: /work';
-    const now = new Date();
-    const [userRow, replyRow, threadRow] = await this.prisma.$transaction(async (tx) => {
-      const user = await tx.chatMessage.create({
-        data: { tenantId, threadId: thread.id, role: 'user', content: text.trim(), createdAt: now },
-      });
-      const reply = await tx.chatMessage.create({
-        data: {
-          tenantId,
-          threadId: thread.id,
-          role: 'assistant',
-          content,
-          createdAt: new Date(now.getTime() + 1),
-        },
-      });
-      const updated = await tx.chatThread.update({
-        where: { id: thread.id, tenantId },
-        data: {
-          updatedAt: now,
-          ...(!refused && { mode: accessMode === 'work' ? 'FILE_WRITE' : 'CHAT_ONLY' }),
-        },
-      });
-      return [user, reply, updated] as const;
+    if (accessMode === 'work') await this.assertWorkAllowed(tenantId, thread.target);
+    const updated = await this.prisma.chatThread.update({
+      where: { id: thread.id, tenantId },
+      data: { mode: accessMode === 'work' ? 'FILE_WRITE' : 'CHAT_ONLY' },
     });
-    const reply = toChatMessageDto(replyRow);
-    this.realtime.publish(tenantId, 'chat.message', reply, { chatId: thread.id });
-    return { message: toChatMessageDto(userRow), reply, thread: toChatThreadDto(threadRow) };
+    return { thread: toChatThreadDto(updated) };
   }
 
   /**

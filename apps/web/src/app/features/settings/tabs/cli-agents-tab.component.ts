@@ -3,6 +3,7 @@ import { CLI_LOCAL_PROVIDER_TYPES, type CliAgentView } from '@elsync/shared';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { apiErrorMessage } from '../../../core/api-error';
+import { CliChatAccessComponent } from './cli-chat-access.component';
 import { loadModelOptions, modelKey, type ModelOption } from './provider-models';
 
 const LOCAL_TYPES: readonly string[] = CLI_LOCAL_PROVIDER_TYPES;
@@ -10,92 +11,103 @@ const LOCAL_TYPES: readonly string[] = CLI_LOCAL_PROVIDER_TYPES;
 /** CLI-агенты (§10.2): обнаруженные бинарии, версия, проверка тестовым запросом, выбор по умолчанию. */
 @Component({
   selector: 'els-cli-agents-tab',
-  imports: [TranslatePipe],
+  imports: [TranslatePipe, CliChatAccessComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <table class="w-full text-xs">
-      <thead class="text-left text-[var(--el-text-muted)]">
-        <tr>
-          <th class="py-1">{{ 'SETTINGS.CLI.TYPE' | translate }}</th>
-          <th>{{ 'SETTINGS.CLI.BIN' | translate }}</th>
-          <th>{{ 'SETTINGS.CLI.VERSION' | translate }}</th>
-          <th>{{ 'SETTINGS.CLI.AUTH' | translate }}</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (agent of agents(); track agent.id) {
-          <tr class="border-t border-[var(--el-border)]">
-            <td class="py-1.5">
-              {{ agent.type }}
-              @if (agent.isDefault) {
-                <span class="text-[var(--el-success)]">★</span>
-              }
-            </td>
-            <td class="font-mono">{{ agent.binPath }}</td>
-            <td class="font-mono">{{ agent.version ?? '—' }}</td>
-            <td>
-              <select
-                class="els-input"
-                [value]="agent.authMode"
-                (change)="setAuth(agent, $any($event.target).value)"
-              >
-                <option value="subscription_login">
-                  {{ 'SETTINGS.CLI.AUTH_SUBSCRIPTION' | translate }}
-                </option>
-                <option value="api_key">{{ 'SETTINGS.CLI.AUTH_API_KEY' | translate }}</option>
-                @if (agent.type === 'CLAUDE_CLI') {
-                  <option value="local_provider" [disabled]="localModels().length === 0">
-                    {{ 'SETTINGS.CLI.AUTH_LOCAL' | translate }}
-                  </option>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs">
+        <thead class="text-left text-[var(--el-text-muted)]">
+          <tr>
+            <th class="py-1">{{ 'SETTINGS.CLI.TYPE' | translate }}</th>
+            <th>{{ 'SETTINGS.CLI.BIN' | translate }}</th>
+            <th>{{ 'SETTINGS.CLI.VERSION' | translate }}</th>
+            <th>{{ 'SETTINGS.CLI.AUTH' | translate }}</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (agent of agents(); track agent.id) {
+            <tr class="border-t border-[var(--el-border)]">
+              <td class="py-1.5">
+                {{ agent.type }}
+                @if (agent.isDefault) {
+                  <span class="text-[var(--el-success)]">★</span>
                 }
-              </select>
-              @if (agent.authMode === 'local_provider') {
+              </td>
+              <td class="font-mono break-all pr-2">{{ agent.binPath }}</td>
+              <td class="font-mono pr-2">{{ agent.version ?? '—' }}</td>
+              <td>
                 <select
-                  class="els-input mt-1 block"
-                  data-testid="cli-local-model"
-                  [value]="agentModelKey(agent)"
-                  (change)="setLocalModel(agent, $any($event.target).value)"
+                  class="els-input"
+                  [value]="agent.authMode"
+                  (change)="setAuth(agent, $any($event.target).value)"
                 >
-                  @for (option of localModels(); track option.key) {
-                    <option [value]="option.key">{{ option.label }}</option>
-                  } @empty {
-                    <option value="" disabled>
-                      {{ 'SETTINGS.CLI.NO_LOCAL_MODELS' | translate }}
+                  <option value="subscription_login">
+                    {{ 'SETTINGS.CLI.AUTH_SUBSCRIPTION' | translate }}
+                  </option>
+                  <option value="api_key">{{ 'SETTINGS.CLI.AUTH_API_KEY' | translate }}</option>
+                  @if (agent.type === 'CLAUDE_CLI') {
+                    <option value="local_provider" [disabled]="localModels().length === 0">
+                      {{ 'SETTINGS.CLI.AUTH_LOCAL' | translate }}
                     </option>
                   }
                 </select>
-              }
-            </td>
-            <td class="text-right">
-              <button type="button" class="els-btn" (click)="check(agent)">
-                {{ 'SETTINGS.PROVIDERS.CHECK' | translate }}
-              </button>
-              @if (!agent.isDefault) {
-                <button type="button" class="els-btn ml-1" (click)="makeDefault(agent)">
-                  {{ 'SETTINGS.CLI.MAKE_DEFAULT' | translate }}
+                @if (agent.authMode === 'local_provider') {
+                  <select
+                    class="els-input mt-1 block w-full max-w-64"
+                    data-testid="cli-local-model"
+                    [value]="agentModelKey(agent)"
+                    (change)="setLocalModel(agent, $any($event.target).value)"
+                  >
+                    @for (option of localModels(); track option.key) {
+                      <option [value]="option.key">{{ option.label }}</option>
+                    } @empty {
+                      <option value="" disabled>
+                        {{ 'SETTINGS.CLI.NO_LOCAL_MODELS' | translate }}
+                      </option>
+                    }
+                  </select>
+                }
+              </td>
+              <td class="whitespace-nowrap text-right">
+                <button type="button" class="els-btn" (click)="check(agent)">
+                  {{ 'SETTINGS.PROVIDERS.CHECK' | translate }}
                 </button>
-              }
-            </td>
-          </tr>
-          @if (agent.lastCheckOutput) {
+                @if (!agent.isDefault) {
+                  <button type="button" class="els-btn ml-1" (click)="makeDefault(agent)">
+                    {{ 'SETTINGS.CLI.MAKE_DEFAULT' | translate }}
+                  </button>
+                }
+              </td>
+            </tr>
             <tr>
-              <td colspan="5">
-                <pre class="overflow-x-auto text-[11px] text-[var(--el-text-muted)]">{{
-                  agent.lastCheckOutput
-                }}</pre>
+              <td colspan="5" class="pb-2">
+                <els-cli-chat-access
+                  [agent]="agent"
+                  [localModels]="localModels()"
+                  (saved)="onAccessSaved($event)"
+                />
+              </td>
+            </tr>
+            @if (agent.lastCheckOutput) {
+              <tr>
+                <td colspan="5">
+                  <pre class="overflow-x-auto text-[11px] text-[var(--el-text-muted)]">{{
+                    agent.lastCheckOutput
+                  }}</pre>
+                </td>
+              </tr>
+            }
+          } @empty {
+            <tr>
+              <td colspan="5" class="py-2 text-[var(--el-text-muted)]">
+                {{ 'SETTINGS.CLI.EMPTY' | translate }}
               </td>
             </tr>
           }
-        } @empty {
-          <tr>
-            <td colspan="5" class="py-2 text-[var(--el-text-muted)]">
-              {{ 'SETTINGS.CLI.EMPTY' | translate }}
-            </td>
-          </tr>
-        }
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+    </div>
     @if (message(); as text) {
       <p class="mt-2 text-xs text-[var(--el-danger)]" role="alert">{{ text }}</p>
     }
@@ -139,6 +151,10 @@ export class CliAgentsTabComponent {
         localModelId: option.ref.modelId,
       }),
     );
+  }
+
+  onAccessSaved(updated: CliAgentView): void {
+    this.agents.update((all) => all.map((a) => (a.id === updated.id ? updated : a)));
   }
 
   check(agent: CliAgentView): Promise<void> {

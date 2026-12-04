@@ -150,6 +150,7 @@ describe('CliAgentRunner', () => {
     lastCheckAt: null,
     lastCheckOk: null,
     lastCheckOutput: null,
+    chatAccess: null,
   };
 
   function makeMocks() {

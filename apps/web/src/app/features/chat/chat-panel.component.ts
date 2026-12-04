@@ -22,6 +22,7 @@ import {
   type ChatTarget,
   type ChatThread,
   type ChatToolCall,
+  type ChatWorkSession,
   type ConsoleContext,
   type ConsoleScreen,
   type DraftPrompt,
@@ -47,6 +48,7 @@ import { InputRequestChatCardComponent } from '../command-chat/cards/input-reque
 import { AgentInstructionChatCardComponent } from '../command-chat/cards/agent-instruction-chat-card.component';
 import { SubagentChipsComponent } from '../../shared/subagent-chips/subagent-chips.component';
 import { ChatComposerComponent, type ComposerSubmit } from './chat-composer.component';
+import { WorkSessionBarComponent } from './work-session-bar.component';
 
 export type { ChatTargetOption } from '../../core/connected-models.service';
 
@@ -89,6 +91,7 @@ const CONSOLE_HINTS: readonly string[] = [
     InputRequestChatCardComponent,
     AgentInstructionChatCardComponent,
     SubagentChipsComponent,
+    WorkSessionBarComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -226,6 +229,20 @@ const CONSOLE_HINTS: readonly string[] = [
                     @case ('agent_instruction') {
                       <els-agent-instruction-chat-card [instructionId]="card.instructionId" />
                     }
+                    @case ('work_change') {
+                      <div
+                        class="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-1.5 text-[11px] text-[var(--el-text-muted)]"
+                        data-testid="chat-card-work-change"
+                      >
+                        <span class="text-[var(--el-danger)]" aria-hidden="true">⎇</span>
+                        <span class="font-mono text-[var(--el-text)]">{{ card.branch }}</span>
+                        <span>{{
+                          'CHAT.WORK.FILES' | translate: { count: card.filesChanged }
+                        }}</span>
+                        <span class="text-[var(--el-success)]">+{{ card.additions }}</span>
+                        <span class="text-[var(--el-danger)]">−{{ card.deletions }}</span>
+                      </div>
+                    }
                     @case ('screen') {
                       <button
                         type="button"
@@ -357,6 +374,9 @@ const CONSOLE_HINTS: readonly string[] = [
         [class.w-full]="isConsole()"
         [class.max-w-3xl]="isConsole() && !isPhone()"
       >
+        @if (workSession(); as ws) {
+          <els-work-session-bar [session]="ws" (closed)="onWorkClosed()" />
+        }
         <els-chat-composer
           #composer
           [(text)]="draftText"
@@ -367,6 +387,7 @@ const CONSOLE_HINTS: readonly string[] = [
           [busy]="sending() || replying()"
           [usedTokens]="usedTokens()"
           [accessMode]="workMode() ? 'work' : 'read'"
+          [workAllowed]="workAllowed()"
           (command)="sendCommand($event)"
           (send)="submitMessage($event)"
           (selectTarget)="onTargetSelected($event.target)"
@@ -386,8 +407,12 @@ export class ChatPanelComponent {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly thread = input<ChatThread | null>(null);
-  /** Режим `/work`: CLI-агент с полным контролем над репозиторием. */
+  /** Режим `/work`: CLI-агент правит репозиторий в ветке-worktree треда. */
   readonly workMode = computed(() => this.thread()?.accessMode === 'work');
+  /** Открытая ветка треда (`feat/chat-*`): дифф, превью, публикация. */
+  readonly workSession = signal<ChatWorkSession | null>(null);
+  /** Поколение состояния ветки: ответ GET не перетирает более свежее событие `chat.work.updated`. */
+  private workStateSeq = 0;
   readonly closable = input(false);
   /**
    * `console` — пульт на всю ширину (V3-09); `phone` — чат внутри пульта-«телефона» (V3-11a):
@@ -450,6 +475,12 @@ export class ChatPanelComponent {
 
   readonly isConsole = computed(() => this.variant() !== 'drawer');
   readonly isPhone = computed(() => this.variant() === 'phone');
+  /** Выбранной модели разрешён `/work` (Настройки → CLI-агенты → права в чате). */
+  readonly workAllowed = computed(
+    () =>
+      this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.workAllowed ?? false,
+  );
+
   readonly selectedTargetLabel = computed(
     () => this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.label ?? null,
   );
@@ -488,6 +519,26 @@ export class ChatPanelComponent {
       const label = this.selectedTargetLabel();
       if (label) this.store.activeModelLabel.set(label);
     });
+
+    // WORK-сессия: перечитывается при смене треда или его ветки (публикация, новая ветка).
+    effect(() => {
+      const id = this.thread()?.id;
+      const jobId = this.thread()?.workJobId;
+      if (!id) {
+        this.workSession.set(null);
+        return;
+      }
+      void this.loadWorkSession(id, jobId);
+    });
+
+    this.realtime
+      .on('chat.work.updated')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((state) => {
+        if (this.thread()?.id !== state.threadId) return;
+        this.workStateSeq++;
+        this.workSession.set(state.session);
+      });
 
     effect((onCleanup) => {
       const currentThread = this.thread();
@@ -596,11 +647,47 @@ export class ChatPanelComponent {
     }
   }
 
-  /** Команда из меню «/»: отправляется как сообщение, черновик и вложения не трогаются. */
+  /**
+   * Команда из меню режима (`/work`, `/read`): только PATCH треда — в ленту ничего не пишется,
+   * режим показывает индикатор композера. Черновик и вложения не трогаются.
+   */
   async sendCommand(text: string): Promise<void> {
-    const draft = this.draftText();
-    await this.submitMessage({ text, attachments: [] }, true);
-    this.draftText.set(draft);
+    const accessMode = text.trim() === '/work' ? 'work' : 'read';
+    const target = this.selectedTarget();
+    if (!target || this.sending()) return;
+    this.errorText.set(null);
+    try {
+      let currentThread = this.thread();
+      if (!currentThread) {
+        currentThread = await this.api.createChatThread({ target });
+        this.threadCreated.emit(currentThread);
+      }
+      const updated = await this.api.updateChatThread(currentThread.id, { accessMode });
+      this.threadUpdated.emit(updated);
+    } catch (error) {
+      this.store.notify(
+        apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')),
+        'error',
+      );
+    }
+  }
+
+  /** Ветка влита в main или отменена: плашка уходит, следующая правка откроет новую ветку. */
+  onWorkClosed(): void {
+    this.workStateSeq++;
+    this.workSession.set(null);
+  }
+
+  private async loadWorkSession(threadId: string, jobId: string | undefined): Promise<void> {
+    const seq = ++this.workStateSeq;
+    const fresh = (): boolean => seq === this.workStateSeq && this.thread()?.id === threadId;
+    try {
+      const state = await this.api.getChatWork(threadId);
+      if (fresh()) this.workSession.set(state.session);
+    } catch {
+      // Сервер без эндпоинта или сбой — плашки просто нет; ветку видно в «Текущих задачах».
+      if (fresh() && !jobId) this.workSession.set(null);
+    }
   }
 
   async submitMessage(submit: ComposerSubmit, isCommand = false): Promise<void> {
@@ -635,7 +722,8 @@ export class ChatPanelComponent {
       });
       this.pendingUserText.set(null);
       if (!isCommand) this.composer()?.clearAttachments();
-      this.upsertMessage(response.message);
+      // `/work` и `/read`, набранные текстом, реплик не создают — приходит только тред.
+      if (response.message) this.upsertMessage(response.message);
       if (response.thread) {
         this.threadUpdated.emit(response.thread);
       }

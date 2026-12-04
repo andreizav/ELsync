@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -60,6 +61,30 @@ export interface WorktreeCommandRunner {
     baseCommit: string;
     context: 'worktree' | 'post_merge';
   }): Promise<GateCheckResult>;
+  /** Зависимости нового worktree (`pnpm install` из общего store); нет метода — шаг пропускается. */
+  installDependencies?(cwd: string): Promise<GateCheckResult>;
+}
+
+/** Итог `git diff --numstat` между двумя коммитами. */
+export interface DiffTotals {
+  filesChanged: number;
+  additions: number;
+  deletions: number;
+}
+
+export const EMPTY_DIFF_TOTALS: DiffTotals = { filesChanged: 0, additions: 0, deletions: 0 };
+
+/** `git diff --numstat` → число файлов и строк (бинарные файлы — `-`, строки не считаются). */
+export function parseNumstatTotals(numstat: string): DiffTotals {
+  const totals = { ...EMPTY_DIFF_TOTALS };
+  for (const line of numstat.split('\n')) {
+    if (!line.trim()) continue;
+    const [add, del] = line.split('\t');
+    totals.filesChanged += 1;
+    totals.additions += Number(add) || 0;
+    totals.deletions += Number(del) || 0;
+  }
+  return totals;
 }
 
 const MAX_PATCH_CHARS = 120_000;
@@ -147,6 +172,7 @@ function kindToWorktreeKind(kind: AgentJobKind | AgentJobKindV3): WorktreeKind {
     case 'ADD_SETTING':
       return 'SETTING';
     case 'CHAT_FILE_WRITE':
+    case 'CHAT_WORK':
       return 'CHAT';
   }
 }
@@ -165,6 +191,28 @@ export function createPnpmCommandRunner(): WorktreeCommandRunner {
         await execFileAsync('pnpm', args, {
           cwd,
           timeout: 300_000,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+        return { ok: true, durationMs: Math.max(0, Date.now() - started) };
+      } catch (error) {
+        const stderr =
+          typeof (error as { stderr?: unknown }).stderr === 'string'
+            ? (error as { stderr: string }).stderr
+            : describeError(error);
+        return {
+          ok: false,
+          durationMs: Math.max(0, Date.now() - started),
+          message: SecretScrubber.scrubString(stderr).slice(-2000),
+        };
+      }
+    },
+    async installDependencies(cwd): Promise<GateCheckResult> {
+      const started = Date.now();
+      try {
+        // Общий store pnpm: пакеты берутся жёсткими ссылками, сеть — только при промахе кэша.
+        await execFileAsync('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], {
+          cwd,
+          timeout: 600_000,
           maxBuffer: 10 * 1024 * 1024,
         });
         return { ok: true, durationMs: Math.max(0, Date.now() - started) };
@@ -232,6 +280,88 @@ export class WorktreeService {
   private get maxActiveWorktrees(): number {
     const raw = Number(process.env['MAX_ACTIVE_WORKTREES'] ?? 5);
     return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 5;
+  }
+
+  /** Корень основного репозитория (`ELSYNC_REPO_DIR`), где живёт `main`. */
+  resolveRepoDir(): string {
+    return this.repoDir;
+  }
+
+  /** Каталог worktree (`ELSYNC_WORKTREES_DIR`, вне репозитория). */
+  resolveWorktreesDir(): string {
+    return this.worktreesDir;
+  }
+
+  /** Сериализует операции над `main` (публикация, откат) — общий `lock:git`. */
+  runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    return this.withGitLock(fn);
+  }
+
+  /** Ставит зависимости в worktree, если их ещё нет (`node_modules`); `null` — шаг не нужен. */
+  async ensureWorktreeDependencies(wtPath: string): Promise<GateCheckResult | null> {
+    if (!this.runner.installDependencies) return null;
+    if (existsSync(path.join(wtPath, 'node_modules'))) return null;
+    return this.runner.installDependencies(wtPath);
+  }
+
+  /** Полные гейты (build, typecheck, test) в каталоге — для отката публикации. */
+  async runFullGates(cwd: string, baseCommit: string): Promise<Record<GateStage, GateCheckResult>> {
+    const stages: GateStage[] = ['build', 'typecheck', 'test'];
+    const results = await Promise.all(
+      stages.map((stage) =>
+        this.runner.runGateStep({ cwd, stage, mode: 'publish', baseCommit, context: 'worktree' }),
+      ),
+    );
+    const [build, typecheck, test] = results;
+    const missing: GateCheckResult = { ok: false, durationMs: 0, message: 'гейт не запущен' };
+    return { build: build ?? missing, typecheck: typecheck ?? missing, test: test ?? missing };
+  }
+
+  /** Убирает git worktree и его ветку (worktree вне БД, например временный для отката). */
+  async removeGitWorktree(wtPath: string, branch: string): Promise<void> {
+    const repoReal = await realpath(this.repoDir);
+    await this.cleanupGitWorktree(repoReal, wtPath, branch);
+  }
+
+  /**
+   * Режим `/work`: коммитит незакоммиченные правки агента в ветку worktree и считает дифф —
+   * этого хода (от прошлого снимка) и всей ветки (от `baseCommit`).
+   */
+  async snapshotWorkChanges(
+    tenantId: string,
+    jobId: string,
+    message: string,
+  ): Promise<{ branch: string; headCommit: string; turn: DiffTotals; total: DiffTotals }> {
+    const job = await this.loadJobWithWorktree(tenantId, jobId);
+    const wt = this.requireWorktree(job);
+    await this.commitDirtyWorktreeChanges(wt.path, message);
+    const headCommit = await this.git(wt.path, ['rev-parse', 'HEAD']);
+    const previous = wt.headCommit ?? wt.baseCommit;
+    const turn =
+      previous === headCommit
+        ? EMPTY_DIFF_TOTALS
+        : parseNumstatTotals(
+            await this.git(wt.path, ['diff', '--numstat', `${previous}..${headCommit}`]),
+          );
+    const total =
+      wt.baseCommit === headCommit
+        ? EMPTY_DIFF_TOTALS
+        : parseNumstatTotals(
+            await this.git(wt.path, ['diff', '--numstat', `${wt.baseCommit}..${headCommit}`]),
+          );
+    await this.prisma.worktree.update({ where: { id: wt.id }, data: { headCommit } });
+    return { branch: wt.branch, headCommit, turn, total };
+  }
+
+  /** Дифф всей ветки worktree от `baseCommit` до `headCommit` (без пересчёта коммитов). */
+  async branchTotals(tenantId: string, jobId: string): Promise<DiffTotals> {
+    const job = await this.loadJobWithWorktree(tenantId, jobId);
+    const wt = this.requireWorktree(job);
+    const head = wt.headCommit ?? wt.baseCommit;
+    if (head === wt.baseCommit) return EMPTY_DIFF_TOTALS;
+    return parseNumstatTotals(
+      await this.git(wt.path, ['diff', '--numstat', `${wt.baseCommit}..${head}`]),
+    );
   }
 
   /** Создаёт изолированный worktree вне репозитория и `AgentJob` (для тестов T08a и оркестратора T08b). */
@@ -1000,7 +1130,7 @@ export class WorktreeService {
     await this.prisma.$transaction(async (tx) => {
       await tx.worktree.update({
         where: { id: wt.id },
-        data: { status: 'MERGED', mergeCommit, removedAt: new Date() },
+        data: { status: 'MERGED', mergeCommit, mergedAt: new Date(), removedAt: new Date() },
       });
       await tx.agentJob.update({
         where: { id: job.id },

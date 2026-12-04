@@ -12,7 +12,11 @@ import {
   AiProviderSchema,
   ChatMessageSchema,
   ChatThreadSchema,
+  ChatWorkStateSchema,
+  CliAgentViewSchema,
   PostChatMessageResponseSchema,
+  PublicationViewSchema,
+  RevertPublicationResponseSchema,
   REALTIME_NAMESPACE,
   REALTIME_PATH,
   type ChatMessage,
@@ -23,6 +27,7 @@ import { AI_WORKER_FETCH } from '../src/ai-worker/ai-worker.service.js';
 import { AppModule } from '../src/app/app.module.js';
 import { configureApp } from '../src/app/configure-app.js';
 import { PrismaService } from '../src/database/prisma.service.js';
+import { Prisma } from '../src/generated/prisma/client.js';
 import { INBOX_FOLDER_ID, LOCAL_TENANT_ID } from '../src/database/seed-database.js';
 import { MemoryService, QDRANT_CLIENT } from '../src/memory/memory.service.js';
 import {
@@ -104,6 +109,8 @@ describe('Чат проекта с CLI-целью: один Read-Only режим
     vi.stubEnv('ELSYNC_REPO_DIR', repoDir);
     vi.stubEnv('ELSYNC_WORKTREES_DIR', worktreesDir);
     vi.stubEnv('ELSYNC_CLAUDE_HOME', claudeHomeDir);
+    // Превью ветки /work здесь не собирается (нет pnpm-проекта во временном репозитории).
+    vi.stubEnv('ELSYNC_PREVIEW_IN_TESTING', '0');
 
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(AI_WORKER_FETCH)
@@ -353,10 +360,11 @@ describe('Чат проекта с CLI-целью: один Read-Only режим
       socket.disconnect();
     }
   });
-  it('/work: полный контроль CLI-агента в репозитории, /read — возврат; провайдеру /work недоступен', async () => {
+  it('/work: смена режима без реплик; правки — в ветке-worktree треда, публикация вливает её в main и удаляет, откат безопасен', async () => {
     const socket = await connectSocket();
     const chatEvents: ChatMessage[] = [];
     try {
+      const headBefore = await git(repoDir, 'rev-parse', 'HEAD');
       const thread = ChatThreadSchema.parse(
         (
           await api('POST', '/chat/threads', {
@@ -373,7 +381,23 @@ describe('Чат проекта с CLI-целью: один Read-Only режим
         const parsed = ChatMessageSchema.parse(env.data);
         if (parsed.threadId === thread.id) chatEvents.push(parsed);
       });
+      const finalReply = async (id: string): Promise<ChatMessage> => {
+        await waitUntil(async () => chatEvents.some((m) => m.id === id && m.status !== 'QUEUED'));
+        const found = chatEvents.find((m) => m.id === id && m.status !== 'QUEUED');
+        if (!found) throw new Error(`нет финальной реплики ${id}`);
+        return found;
+      };
+      const say = async (text: string): Promise<ChatMessage> => {
+        const res = PostChatMessageResponseSchema.parse(
+          (await api('POST', `/chat/threads/${thread.id}/messages`, { text, inputMode: 'text' }))
+            .json,
+        );
+        return finalReply(res.reply?.id ?? '');
+      };
+      const workState = async () =>
+        ChatWorkStateSchema.parse((await api('GET', `/chat/threads/${thread.id}/work`)).json);
 
+      // Команда /work: в ленту ничего не пишется, режим виден по треду.
       const toWork = PostChatMessageResponseSchema.parse(
         (
           await api('POST', `/chat/threads/${thread.id}/messages`, {
@@ -383,80 +407,185 @@ describe('Чат проекта с CLI-целью: один Read-Only режим
         ).json,
       );
       expect(toWork.thread?.accessMode).toBe('work');
-      expect(toWork.reply?.status).toBe('COMPLETED');
-      expect(toWork.reply?.content).toContain('WORK');
+      expect(toWork.message).toBeUndefined();
+      expect(toWork.reply).toBeUndefined();
+      expect(await prisma.chatMessage.count({ where: { threadId: thread.id } })).toBe(0);
+      expect((await workState()).session).toBeNull();
 
-      const res = PostChatMessageResponseSchema.parse(
-        (
-          await api('POST', `/chat/threads/${thread.id}/messages`, {
-            text: 'Сделай правку [scenario:chat_only]',
-            inputMode: 'text',
-          })
-        ).json,
+      // Первая правка открывает ветку feat/chat-* в worktree; main не меняется.
+      const reply1 = await say('Сделай заметку [scenario:chat_file_write] [write:docs/work-a.md]');
+      expect(reply1.status).toBe('COMPLETED');
+      const card1 = reply1.cards?.find((c) => c.type === 'work_change');
+      if (card1?.type !== 'work_change') throw new Error('нет карточки work_change');
+      expect(card1.branch).toMatch(/^feat\/chat-/);
+      expect(card1).toMatchObject({ filesChanged: 1 });
+
+      const state1 = await workState();
+      expect(state1.session).toMatchObject({
+        jobId: card1.jobId,
+        branch: card1.branch,
+        status: 'READY_FOR_REVIEW',
+        filesChanged: 1,
+      });
+      const wt1 = await prisma.worktree.findFirstOrThrow({ where: { branch: card1.branch } });
+      expect(wt1.path.startsWith(worktreesDir)).toBe(true);
+      expect(await git(wt1.path, 'show', '--name-only', '--format=', 'HEAD')).toContain(
+        'docs/work-a.md',
       );
-      const replyId = res.reply?.id ?? '';
-      await waitUntil(async () =>
-        chatEvents.some((m) => m.id === replyId && m.status !== 'QUEUED'),
-      );
-      const reply = chatEvents.find((m) => m.id === replyId && m.status !== 'QUEUED');
-      expect(reply?.status).toBe('COMPLETED');
-      expect(reply?.content).toContain('mode=acceptEdits');
+      expect(await git(repoDir, 'rev-parse', 'HEAD')).toBe(headBefore);
+      expect(existsSync(path.join(repoDir, 'docs', 'work-a.md'))).toBe(false);
 
       const invocations = JSON.parse(
-        await readFile(path.join(repoDir, '.elsync', 'fake-claude-invocations.json'), 'utf8'),
+        await readFile(path.join(wt1.path, '.elsync', 'fake-claude-invocations.json'), 'utf8'),
       ) as FakeClaudeInvocation[];
       const inv = invocations.at(-1);
       if (!inv) throw new Error('missing work invocation');
-      expect(inv.cwd).toBe(repoDir);
+      expect(inv.cwd).toBe(wt1.path);
       expect(inv.permissionMode).toBe('acceptEdits');
       for (const tool of ['Read', 'Edit', 'Write', 'Bash', 'Glob', 'Grep']) {
         expect(inv.allowedTools?.split(',')).toContain(tool);
       }
       const disallowed = inv.argv[inv.argv.indexOf('--disallowedTools') + 1] ?? '';
       expect(disallowed).toContain('Bash(git push*)');
+      expect(disallowed).toContain('Bash(git merge*)');
       expect(disallowed).toContain('Read(./.env*)');
       expect(inv.envNames).not.toContain('ELSYNC_MASTER_KEY');
       expect(inv.envNames).not.toContain('DATABASE_URL');
 
+      // Вторая правка — та же ветка, ещё один коммит хода.
+      const reply2 = await say('Ещё заметка [scenario:chat_file_write]');
+      const card2 = reply2.cards?.find((c) => c.type === 'work_change');
+      expect(card2).toMatchObject({ jobId: card1.jobId, branch: card1.branch, filesChanged: 1 });
+      expect(await git(wt1.path, 'rev-list', '--count', `${wt1.baseCommit}..HEAD`)).toBe('2');
+      expect((await workState()).session?.filesChanged).toBe(1);
+
+      // Публикация: ветка вливается в main и удаляется, сессия закрыта.
+      const published = await api('POST', `/agent-jobs/${card1.jobId}/publish`, {});
+      expect(published.status).toBe(200);
+      expect(existsSync(path.join(repoDir, 'docs', 'work-a.md'))).toBe(true);
+      expect(await git(repoDir, 'branch', '--list', card1.branch)).toBe('');
+      expect(existsSync(wt1.path)).toBe(false);
+      expect((await workState()).session).toBeNull();
+      const threadAfter = ChatThreadSchema.parse(
+        (await api('GET', `/chat/threads/${thread.id}`)).json,
+      );
+      expect(threadAfter.workJobId).toBeUndefined();
+      expect(threadAfter.accessMode).toBe('work');
+
+      // Следующая правка — новая ветка.
+      const reply3 = await say('Новая задача [scenario:chat_file_write] [write:docs/work-c.md]');
+      const card3 = reply3.cards?.find((c) => c.type === 'work_change');
+      if (card3?.type !== 'work_change') throw new Error('нет карточки work_change');
+      expect(card3.jobId).not.toBe(card1.jobId);
+      expect(card3.branch).not.toBe(card1.branch);
+      expect((await api('POST', `/agent-jobs/${card3.jobId}/discard`, {})).status).toBe(200);
+      expect(await git(repoDir, 'branch', '--list', card3.branch)).toBe('');
+      expect(existsSync(path.join(repoDir, 'docs', 'work-c.md'))).toBe(false);
+
+      // Публикации: видна влитая ветка; откат — новым коммитом в main, повторный — 409.
+      const publications = PublicationViewSchema.array().parse(
+        (await api('GET', '/publications')).json,
+      );
+      const pub = publications.find((p) => p.branch === card1.branch);
+      if (!pub) throw new Error('публикация не найдена');
+      expect(pub).toMatchObject({ jobId: card1.jobId, jobKind: 'CHAT_WORK', revertCommit: null });
+      expect(pub.title).toContain('Сделай заметку');
+      const reverted = await api('POST', `/publications/${pub.id}/revert`, {});
+      expect(reverted.status).toBe(200);
+      const revertBody = RevertPublicationResponseSchema.parse(reverted.json);
+      expect(revertBody.publication.revertedAt).not.toBeNull();
+      expect(await git(repoDir, 'rev-parse', 'HEAD')).toBe(revertBody.revertCommit);
+      expect(existsSync(path.join(repoDir, 'docs', 'work-a.md'))).toBe(false);
+      expect(await git(repoDir, 'status', '--porcelain')).toBe('');
+      expect(await git(repoDir, 'branch', '--list', 'revert/*')).toBe('');
+      expect((await api('POST', `/publications/${pub.id}/revert`, {})).status).toBe(409);
+
+      // /read — обратно в чтение, тоже без реплик.
       const toRead = PostChatMessageResponseSchema.parse(
-        (
-          await api('POST', `/chat/threads/${thread.id}/messages`, {
-            text: '/read',
-            inputMode: 'text',
-          })
-        ).json,
+        (await api('POST', `/chat/threads/${thread.id}/messages`, { text: '/read' })).json,
       );
       expect(toRead.thread?.accessMode).toBe('read');
-
-      const provider = AiProviderSchema.parse(
-        (
-          await api('POST', '/providers', {
-            type: 'ANTHROPIC',
-            name: 'Work refuse provider',
-            apiKey: 'sk-ant-work-key-1234567890',
-          })
-        ).json,
-      );
-      const providerThread = ChatThreadSchema.parse(
-        (
-          await api('POST', '/chat/threads', {
-            title: 'Provider work',
-            target: { type: 'provider', providerId: provider.id, modelId: 'claude-sonnet-test' },
-          })
-        ).json,
-      );
-      const refused = PostChatMessageResponseSchema.parse(
-        (
-          await api('POST', `/chat/threads/${providerThread.id}/messages`, {
-            text: '/work',
-            inputMode: 'text',
-          })
-        ).json,
-      );
-      expect(refused.thread?.accessMode).toBe('read');
-      expect(refused.reply?.content).toContain('CLI');
+      expect(toRead.message).toBeUndefined();
     } finally {
       socket.disconnect();
     }
+  });
+
+  it('права моделей: «только чтение» запрещает /work (403), провайдеру /work недоступен (409)', async () => {
+    const agent = await prisma.cliAgent.findFirstOrThrow({
+      where: { tenantId: LOCAL_TENANT_ID, type: 'CLAUDE_CLI' },
+    });
+    const patched = await api('PATCH', `/cli-agents/${agent.id}`, {
+      chatAccess: { default: 'work', models: { 'claude-haiku-ro': 'read' } },
+    });
+    expect(patched.status).toBe(200);
+    expect(CliAgentViewSchema.parse(patched.json).chatAccess).toEqual({
+      default: 'work',
+      models: { 'claude-haiku-ro': 'read' },
+    });
+    try {
+      const thread = ChatThreadSchema.parse(
+        (
+          await api('POST', '/chat/threads', {
+            title: 'RO model',
+            target: { type: 'cli', agent: 'claude_cli', modelId: 'claude-haiku-ro' },
+          })
+        ).json,
+      );
+      const refused = await api('POST', `/chat/threads/${thread.id}/messages`, { text: '/work' });
+      expect(refused.status).toBe(403);
+      expect(refused.json).toMatchObject({ error: { code: 'CHAT_WORK_NOT_ALLOWED' } });
+      expect(
+        (await api('PATCH', `/chat/threads/${thread.id}`, { accessMode: 'work' })).status,
+      ).toBe(403);
+
+      // Модель с правом WORK — через PATCH; смена на модель «только чтение» возвращает read.
+      const workThread = ChatThreadSchema.parse(
+        (
+          await api('PATCH', `/chat/threads/${thread.id}`, {
+            target: { type: 'cli', agent: 'claude_cli', modelId: 'claude-opus-rw' },
+            accessMode: 'work',
+          })
+        ).json,
+      );
+      expect(workThread.accessMode).toBe('work');
+      const back = ChatThreadSchema.parse(
+        (
+          await api('PATCH', `/chat/threads/${thread.id}`, {
+            target: { type: 'cli', agent: 'claude_cli', modelId: 'claude-haiku-ro' },
+          })
+        ).json,
+      );
+      expect(back.accessMode).toBe('read');
+      expect(await prisma.chatMessage.count({ where: { threadId: thread.id } })).toBe(0);
+    } finally {
+      await prisma.cliAgent.update({
+        where: { id: agent.id },
+        data: { chatAccess: Prisma.DbNull },
+      });
+    }
+
+    const provider = AiProviderSchema.parse(
+      (
+        await api('POST', '/providers', {
+          type: 'ANTHROPIC',
+          name: 'Work refuse provider',
+          apiKey: 'sk-ant-work-key-1234567890',
+        })
+      ).json,
+    );
+    const providerThread = ChatThreadSchema.parse(
+      (
+        await api('POST', '/chat/threads', {
+          title: 'Provider work',
+          target: { type: 'provider', providerId: provider.id, modelId: 'claude-sonnet-test' },
+        })
+      ).json,
+    );
+    const refusedProvider = await api('POST', `/chat/threads/${providerThread.id}/messages`, {
+      text: '/work',
+    });
+    expect(refusedProvider.status).toBe(409);
+    expect(refusedProvider.json).toMatchObject({ error: { code: 'CHAT_WORK_TARGET_INVALID' } });
   });
 });

@@ -34,6 +34,7 @@ const geminiAgent: CliAgent = {
   lastCheckAt: null,
   lastCheckOk: null,
   lastCheckOutput: null,
+  chatAccess: null,
 };
 
 const claudeAgent: CliAgent = {

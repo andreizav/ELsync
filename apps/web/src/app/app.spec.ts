@@ -39,7 +39,10 @@ describe('App (оболочка §16.1, V3-09)', () => {
     expect(root.querySelector('.shell els-top-bar')).not.toBeNull();
     expect(root.querySelector('.shell router-outlet')).not.toBeNull();
     const rail = root.querySelector('[data-testid="nav-rail"]');
-    expect(rail?.querySelectorAll('a')).toHaveLength(6);
+    expect(rail?.querySelectorAll('a')).toHaveLength(7);
+    expect(rail?.querySelector('[data-testid="nav-publications"]')?.getAttribute('href')).toBe(
+      '/publications',
+    );
     expect(rail?.querySelector('[data-testid="nav-console"]')?.getAttribute('href')).toBe('/');
     expect(root.querySelector('[data-testid="bottom-nav"]')).not.toBeNull();
   });

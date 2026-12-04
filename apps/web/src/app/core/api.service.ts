@@ -1,6 +1,9 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
+  ChatWorkState,
+  PublicationView,
+  RevertPublicationResponse,
   MeResponse,
   AgentGatesResult,
   AgentInstructionLogResponse,
@@ -287,6 +290,23 @@ export class ApiService {
   deleteChatThread(id: string): Promise<void> {
     // 204 No Content: тело не нужно.
     return firstValueFrom(this.http.delete(`${BASE}/chat/threads/${id}`)).then(() => undefined);
+  }
+
+  /** WORK-сессия треда: ветка-worktree, дифф и превью (`session: null` — ветки нет). */
+  getChatWork(threadId: string): Promise<ChatWorkState> {
+    return firstValueFrom(this.http.get<ChatWorkState>(`${BASE}/chat/threads/${threadId}/work`));
+  }
+
+  /** Публикации — ветки, влитые в main. */
+  listPublications(): Promise<PublicationView[]> {
+    return firstValueFrom(this.http.get<PublicationView[]>(`${BASE}/publications`));
+  }
+
+  /** Безопасный откат публикации: revert-коммит проходит гейты, затем вливается в main. */
+  revertPublication(id: string): Promise<RevertPublicationResponse> {
+    return firstValueFrom(
+      this.http.post<RevertPublicationResponse>(`${BASE}/publications/${id}/revert`, {}),
+    );
   }
 
   listChatMessages(threadId: string): Promise<ChatMessage[]> {

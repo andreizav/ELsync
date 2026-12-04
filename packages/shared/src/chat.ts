@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { CliAgentKindSchema, InputModeSchema } from './agent.js';
+import {
+  AgentJobStatusSchema,
+  ChatAccessModeSchema,
+  CliAgentKindSchema,
+  InputModeSchema,
+  PreviewLifecycleStatusSchema,
+  type ChatAccessMode,
+} from './agent.js';
 import { IdSchema, IsoDateTimeSchema, TenantIdSchema } from './common.js';
 import { ElementKindSchema } from './element.js';
 import { utf8ByteLength } from './payload.js';
@@ -17,15 +24,6 @@ import { WorkflowGraphSchema } from './workflow.js';
 export const ChatModeSchema = z.enum(['CHAT_ONLY', 'FILE_WRITE']);
 /** @deprecated V3-11b — см. `ChatModeSchema`. */
 export type ChatMode = z.infer<typeof ChatModeSchema>;
-
-/**
- * Режим доступа треда: `read` (по умолчанию) — строго чтение; `work` — полный контроль CLI-агента
- * над репозиторием (чтение, правка, создание, удаление файлов, shell), как у агента в IDE.
- * Переключается командами чата `/work` и `/read`; хранится в колонке `chat_threads.mode`
- * (`CHAT_ONLY` = `read`, `FILE_WRITE` = `work`). `work` доступен только для CLI-цели.
- */
-export const ChatAccessModeSchema = z.enum(['read', 'work']);
-export type ChatAccessMode = z.infer<typeof ChatAccessModeSchema>;
 
 /** Команды переключения режима доступа чата. */
 export const CHAT_ACCESS_COMMANDS = { '/work': 'work', '/read': 'read' } as const;
@@ -174,6 +172,15 @@ export const ChatCardSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('alert'), alertId: IdSchema }),
   z.strictObject({ type: z.literal('input_request'), requestId: IdSchema }),
   z.strictObject({ type: z.literal('agent_instruction'), instructionId: IdSchema }),
+  /** Режим `/work`: изменения этого ответа закоммичены в ветку worktree треда. */
+  z.strictObject({
+    type: z.literal('work_change'),
+    jobId: IdSchema,
+    branch: z.string().min(1).max(200),
+    filesChanged: z.int().nonnegative(),
+    additions: z.int().nonnegative(),
+    deletions: z.int().nonnegative(),
+  }),
   /** V3-11a: ассистент предлагает экран пульта-«телефона» (форма настроек, подключение узла). */
   z.strictObject({ type: z.literal('screen'), screen: ConsoleScreenSchema }),
   z.strictObject({
@@ -224,8 +231,36 @@ export const ChatThreadSchema = z.strictObject({
   archivedAt: IsoDateTimeSchema.optional(),
   /** Режим доступа (`read` по умолчанию; `work` — после команды `/work`). */
   accessMode: ChatAccessModeSchema.optional(),
+  /** Открытая WORK-сессия треда: агентская задача `CHAT_WORK` с веткой-worktree. */
+  workJobId: IdSchema.optional(),
 });
 export type ChatThread = z.infer<typeof ChatThreadSchema>;
+
+/**
+ * WORK-сессия треда: ветка `feat/chat-*` в git worktree, куда CLI-агент коммитит правки.
+ * Живёт до публикации в `main` (ветка вливается и удаляется) или отмены; следующая правка
+ * открывает новую ветку.
+ */
+export const ChatWorkSessionSchema = z.strictObject({
+  threadId: IdSchema,
+  jobId: IdSchema,
+  branch: z.string().min(1).max(200),
+  status: AgentJobStatusSchema,
+  filesChanged: z.int().nonnegative(),
+  additions: z.int().nonnegative(),
+  deletions: z.int().nonnegative(),
+  previewStatus: PreviewLifecycleStatusSchema,
+  previewUrl: z.string().min(1).nullable(),
+  previewError: z.string().nullable(),
+});
+export type ChatWorkSession = z.infer<typeof ChatWorkSessionSchema>;
+
+/** `GET /chat/threads/:id/work` и событие `chat.work.updated`: `session = null` — ветки нет. */
+export const ChatWorkStateSchema = z.strictObject({
+  threadId: IdSchema,
+  session: ChatWorkSessionSchema.nullable(),
+});
+export type ChatWorkState = z.infer<typeof ChatWorkStateSchema>;
 
 export const ChatMessageSchema = z
   .strictObject({
@@ -293,6 +328,8 @@ export const UpdateChatThreadRequestSchema = z
     target: ChatTargetSchema.optional(),
     /** true — в архив, false — вернуть из архива. */
     archived: z.boolean().optional(),
+    /** Режим доступа: `work` — только CLI-модель с правом `/work` (Настройки → CLI-агенты). */
+    accessMode: ChatAccessModeSchema.optional(),
   })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
     message: 'нужно хотя бы одно поле',
@@ -325,7 +362,8 @@ export type PostChatMessageRequest = z.infer<typeof PostChatMessageRequestSchema
  * `chat.message`. `/команда` отвечает сразу (`COMPLETED`).
  */
 export const PostChatMessageResponseSchema = z.strictObject({
-  message: ChatMessageSchema,
+  /** Нет у команд `/work` и `/read`: смена режима в ленту не пишется, её показывает индикатор. */
+  message: ChatMessageSchema.optional(),
   reply: ChatMessageSchema.optional(),
   /** Обновлённый тред — после команд `/work` и `/read` (смена режима доступа). */
   thread: ChatThreadSchema.optional(),

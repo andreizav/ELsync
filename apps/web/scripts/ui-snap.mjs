@@ -35,6 +35,7 @@ const ROUTES = [
   ['archive', '/archive'],
   ['alerts', '/alerts'],
   ['devices', '/devices'],
+  ['publications', '/publications'],
   ['settings', '/settings'],
 ];
 const STATES = ['populated', 'empty', 'loading', 'error'];

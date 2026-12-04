@@ -58,6 +58,13 @@ export const routes: Routes = [
       import('./features/archive/archive-page.component').then((m) => m.ArchivePageComponent),
   },
   {
+    path: 'publications',
+    loadComponent: () =>
+      import('./features/publications/publications-page.component').then(
+        (m) => m.PublicationsPageComponent,
+      ),
+  },
+  {
     path: 'settings',
     loadComponent: () =>
       import('./features/settings/settings-page.component').then((m) => m.SettingsPageComponent),

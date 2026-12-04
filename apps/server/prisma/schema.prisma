@@ -960,6 +960,8 @@ model CliAgent {
   lastCheckAt     DateTime?    @map("last_check_at")
   lastCheckOk     Boolean?     @map("last_check_ok")
   lastCheckOutput String?      @map("last_check_output")
+  /// Права моделей в чате: { default, models: { [modelId]: 'read' | 'work' } }; NULL — /work всем.
+  chatAccess      Json?        @map("chat_access")
 
   tenant        Tenant      @relation(fields: [tenantId], references: [id])
   secret        Secret?     @relation(fields: [secretId], references: [id], onDelete: SetNull)
@@ -1015,6 +1017,9 @@ model Worktree {
   createdAt        DateTime       @default(now()) @map("created_at")
   mergedAt         DateTime?      @map("merged_at")
   removedAt        DateTime?      @map("removed_at")
+  /// Откат публикации: revert-коммит в main (проверен гейтами во временном worktree).
+  revertCommit     String?        @map("revert_commit")
+  revertedAt       DateTime?      @map("reverted_at")
 
   tenant         Tenant          @relation(fields: [tenantId], references: [id])
   workflow       Workflow?       @relation(fields: [workflowId], references: [id], onDelete: SetNull)
@@ -1140,7 +1145,7 @@ model ChatThread {
   tenantId         String        @map("tenant_id")
   title            String
   namespace        String        @default("default")
-  /// @deprecated V3-11b: у чата один режим (Read-Only); колонка не читается API, снимается в V3-28.
+  /// Режим доступа треда: CHAT_ONLY = read, FILE_WRITE = work (`/work`, ветка-worktree `feat/chat-*`).
   mode             ChatMode      @default(CHAT_ONLY)
   /// V2: контекст треда; `scopeId` — routineId или elementKey.
   scopeType        ChatScopeType @default(PROJECT) @map("scope_type")
@@ -1154,7 +1159,7 @@ model ChatThread {
   /// Фокус контекста.
   workflowId       String?       @map("workflow_id")
   folderId         String?       @map("folder_id")
-  /// FILE_WRITE: задача CHAT_FILE_WRITE (worktree, дифф, публикация).
+  /// Открытая WORK-сессия: задача CHAT_WORK (worktree, дифф, превью, публикация).
   worktreeJobId    String?       @map("worktree_job_id")
   createdAt        DateTime      @default(now()) @map("created_at")
   updatedAt        DateTime      @updatedAt @map("updated_at")

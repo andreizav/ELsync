@@ -41,6 +41,7 @@ describe('RealtimeEvents', () => {
         'agent.gates.result',
         'agent.publish.progress',
         'chat.message',
+        'chat.work.updated',
         'usage.updated',
         'server.restarting',
       ].sort(),

@@ -172,6 +172,7 @@ function coreSkillsForKind(kind: AgentJobKind | AgentJobKindV3): string[] {
         '.claude/skills/core/delegation/SKILL.md',
       ];
     case 'CHAT_FILE_WRITE':
+    case 'CHAT_WORK':
       return ['.claude/skills/core/delegation/SKILL.md'];
   }
 }
@@ -600,13 +601,18 @@ export const CLAUDE_WORK_ALLOWED_TOOLS = [
 ].join(',');
 
 /**
- * Жёсткий минимум запретов и в `/work`: публикация наружу, разрушение истории, `rm -rf`
- * и секреты (`.env*`, `secrets/**`) остаются недоступны.
+ * Жёсткий минимум запретов и в `/work`: публикация наружу, разрушение истории, `rm -rf`,
+ * секреты (`.env*`, `secrets/**`) и уход из ветки-worktree треда (в `main` — только публикацией).
  */
 export const CLAUDE_WORK_DISALLOWED_TOOLS = [
   'Bash(git push*)',
   'Bash(git reset --hard*)',
   'Bash(rm -rf*)',
+  'Bash(git checkout*)',
+  'Bash(git switch*)',
+  'Bash(git merge*)',
+  'Bash(git rebase*)',
+  'Bash(git worktree*)',
   'Read(./.env*)',
   'Read(**/.env*)',
   'Read(**/secrets/**)',
@@ -614,7 +620,16 @@ export const CLAUDE_WORK_DISALLOWED_TOOLS = [
   'Write(./.env*)',
 ].join(',');
 
-const WORK_DENIED_SHELL = ['git push', 'git reset --hard', 'rm -rf'] as const;
+const WORK_DENIED_SHELL = [
+  'git push',
+  'git reset --hard',
+  'rm -rf',
+  'git checkout',
+  'git switch',
+  'git merge',
+  'git rebase',
+  'git worktree',
+] as const;
 
 /** Claude CLI в режиме `/work`: `--permission-mode acceptEdits` + полный набор инструментов. */
 export function buildClaudeWorkChatArgs(input: CliReadOnlyChatArgsInput): string[] {

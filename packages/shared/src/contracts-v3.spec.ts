@@ -193,6 +193,7 @@ describe('agent.ts V3', () => {
       'CREATE_NODE',
       'ADD_SETTING',
       'CHAT_FILE_WRITE',
+      'CHAT_WORK',
     ]);
     expect(worktreeKindToV3('ELEMENT')).toBe('NODE');
     expect(agentBranchName('NODE', 'image.grayscale.action')).toBe(

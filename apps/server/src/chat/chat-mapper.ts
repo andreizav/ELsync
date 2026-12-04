@@ -23,6 +23,8 @@ export function toChatThreadDto(row: {
   archivedAt?: Date | null;
   /** `chat_threads.mode`: `FILE_WRITE` = режим `/work`, иначе `read`. */
   mode?: 'CHAT_ONLY' | 'FILE_WRITE';
+  /** Открытая WORK-сессия (задача `CHAT_WORK`). */
+  worktreeJobId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }): ChatThread {
@@ -38,6 +40,7 @@ export function toChatThreadDto(row: {
     ...(row.rollingSummary != null && { rollingSummary: row.rollingSummary }),
     ...(row.archivedAt != null && { archivedAt: row.archivedAt.toISOString() }),
     ...(row.mode !== undefined && { accessMode: row.mode === 'FILE_WRITE' ? 'work' : 'read' }),
+    ...(row.worktreeJobId != null && { workJobId: row.worktreeJobId }),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

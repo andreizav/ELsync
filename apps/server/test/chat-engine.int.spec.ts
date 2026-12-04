@@ -274,7 +274,9 @@ describe('V3-18: DB-First чат (chat_realtime, стрим в RAM, Sliding Wind
       { op: 'INSERT', status: 'QUEUED' },
       { op: 'UPDATE', status: 'COMPLETED' },
     ]);
-    expect(await writesFor(posted.message.id)).toEqual([{ op: 'INSERT', status: 'COMPLETED' }]);
+    expect(await writesFor(posted.message?.id ?? '')).toEqual([
+      { op: 'INSERT', status: 'COMPLETED' },
+    ]);
 
     const stored = await prisma.chatMessage.findUniqueOrThrow({ where: { id: reply.id } });
     expect(stored).toMatchObject({
@@ -343,7 +345,7 @@ describe('V3-18: DB-First чат (chat_realtime, стрим в RAM, Sliding Wind
     });
     expect(res.status).toBe(200);
     const posted = PostChatMessageResponseSchema.parse(await res.json());
-    expect(posted.message.attachments?.[0]?.name).toBe('notes.md');
+    expect(posted.message?.attachments?.[0]?.name).toBe('notes.md');
     await waitFinal(posted.reply?.id ?? '');
 
     const toB = llmRequests.find((r) => r.url.startsWith('http://llm-b.test'));
@@ -357,7 +359,9 @@ describe('V3-18: DB-First чат (chat_realtime, стрим в RAM, Sliding Wind
       await api('GET', `/chat/threads/${threadId}/messages`)
     ).json()) as ChatMessage[];
     expect(list.find((m) => m.role === 'user')?.attachments).toHaveLength(1);
-    expect(await writesFor(posted.message.id)).toEqual([{ op: 'INSERT', status: 'COMPLETED' }]);
+    expect(await writesFor(posted.message?.id ?? '')).toEqual([
+      { op: 'INSERT', status: 'COMPLETED' },
+    ]);
   });
 
   it('Sliding Window: контракт + rollingSummary + 6–9 последних реплик + топ-3 Qdrant; сдвиг окна дописывает сводку', async () => {

@@ -111,7 +111,7 @@ function formatSize(bytes: number): string {
         class="max-h-48 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-relaxed text-[var(--el-text)] outline-none placeholder:text-[var(--el-text-muted)]"
       ></textarea>
 
-      <div class="flex items-center gap-1 px-2 pb-2">
+      <div class="flex min-w-0 items-center gap-1 px-2 pb-2">
         <input
           #fileInput
           type="file"
@@ -123,7 +123,7 @@ function formatSize(bytes: number): string {
         />
         <button
           type="button"
-          class="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)] disabled:opacity-40"
+          class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)] disabled:opacity-40"
           [disabled]="attachments().length >= maxFiles"
           [attr.aria-label]="'CHAT.ATTACH' | translate"
           [attr.title]="'CHAT.ATTACH_HINT' | translate: { max: maxFiles, kb: maxKb }"
@@ -137,12 +137,13 @@ function formatSize(bytes: number): string {
           </svg>
         </button>
 
+        <!-- Индикатор режима доступа: смена режима в ленту не пишется, видна только здесь. -->
         <button
           type="button"
-          class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border font-mono text-sm font-semibold hover:bg-[var(--el-bg-overlay)]"
+          class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 font-mono text-[10px] font-semibold tracking-wide hover:bg-[var(--el-bg-overlay)]"
           [class.border-[var(--el-danger)]]="accessMode() === 'work'"
           [class.text-[var(--el-danger)]]="accessMode() === 'work'"
-          [class.border-transparent]="accessMode() !== 'work'"
+          [class.border-[var(--el-border)]]="accessMode() !== 'work'"
           [class.text-[var(--el-text-muted)]]="accessMode() !== 'work'"
           [matMenuTriggerFor]="commandMenu"
           [disabled]="busy()"
@@ -154,7 +155,16 @@ function formatSize(bytes: number): string {
           [attr.data-access]="accessMode()"
           data-testid="composer-commands"
         >
-          /
+          <span
+            class="h-1.5 w-1.5 rounded-full"
+            [class.bg-[var(--el-danger)]]="accessMode() === 'work'"
+            [class.bg-[var(--el-text-muted)]]="accessMode() !== 'work'"
+            aria-hidden="true"
+          ></span>
+          {{
+            (accessMode() === 'work' ? 'CHAT.ACCESS.WORK_BADGE' : 'CHAT.ACCESS.READ_BADGE')
+              | translate
+          }}
         </button>
         <mat-menu #commandMenu="matMenu" xPosition="after" yPosition="above">
           @for (cmd of accessCommands; track cmd.mode) {
@@ -164,6 +174,7 @@ function formatSize(bytes: number): string {
               role="menuitemradio"
               [attr.aria-checked]="accessMode() === cmd.mode"
               [attr.data-testid]="'composer-command-' + cmd.mode"
+              [disabled]="cmd.mode === 'work' && !workAllowed() && accessMode() !== 'work'"
               (click)="command.emit(cmd.text)"
             >
               <span class="flex items-start gap-2 text-xs">
@@ -177,7 +188,10 @@ function formatSize(bytes: number): string {
                     >{{ cmd.text }}</span
                   >
                   <span class="text-[11px] text-[var(--el-text-muted)]">{{
-                    cmd.hint | translate
+                    (cmd.mode === 'work' && !workAllowed() && accessMode() !== 'work'
+                      ? 'CHAT.ACCESS.WORK_DENIED'
+                      : cmd.hint
+                    ) | translate
                   }}</span>
                 </span>
               </span>
@@ -194,7 +208,7 @@ function formatSize(bytes: number): string {
         />
 
         <select
-          class="h-8 shrink-0 cursor-pointer rounded-full bg-transparent px-2 text-[11px] text-[var(--el-text-muted)] outline-none hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)] focus-visible:ring-1 focus-visible:ring-[var(--el-accent)]"
+          class="h-8 min-w-0 max-w-24 shrink cursor-pointer rounded-full bg-transparent px-2 text-[11px] text-[var(--el-text-muted)] outline-none hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)] focus-visible:ring-1 focus-visible:ring-[var(--el-accent)]"
           data-testid="composer-reply-length"
           [attr.aria-label]="'CHAT.REPLY_LENGTH' | translate"
           [attr.title]="'CHAT.REPLY_LENGTH' | translate"
@@ -300,6 +314,8 @@ export class ChatComposerComponent {
   readonly replyLength = model<ChatReplyLength>('normal');
   /** Режим доступа треда: `work` подсвечивает кнопку команд красным. */
   readonly accessMode = input<ChatAccessMode>('read');
+  /** Выбранной модели разрешён `/work` (CLI с правом WORK в настройках). */
+  readonly workAllowed = input(true);
   /** Выбрана команда из меню «/» (`/work`, `/read`) — родитель отправляет её в тред. */
   readonly command = output<string>();
   readonly accessCommands: readonly { mode: ChatAccessMode; text: string; hint: string }[] = [

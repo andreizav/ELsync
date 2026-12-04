@@ -18,7 +18,7 @@ import {
   StepStatusSchema,
   WorkflowRunProgressSchema,
 } from './run.js';
-import { ChatMessageSchema, ChatToolCallSchema } from './chat.js';
+import { ChatMessageSchema, ChatToolCallSchema, ChatWorkStateSchema } from './chat.js';
 import { AgentInstructionViewSchema, SubagentRunSchema } from './instructions.js';
 import { WorkflowGraphSchema } from './workflow.js';
 import { ProviderTypeSchema } from './settings.js';
@@ -163,6 +163,8 @@ export const RealtimeEventSchemas = {
   }),
   /** Новое или завершённое сообщение Чата проекта (итог DB-First ответа, V3-18). */
   'chat.message': ChatMessageSchema,
+  /** WORK-сессия треда изменилась (ветка, дифф, превью, публикация). */
+  'chat.work.updated': ChatWorkStateSchema,
   'usage.updated': z.strictObject({
     provider: ProviderTypeSchema,
     modelId: z.string().min(1),
@@ -205,6 +207,7 @@ export const REALTIME_EVENT_ROOMS = {
   'agent.gates.result': ['job'],
   'agent.publish.progress': ['job', 'tenant'],
   'chat.message': ['chat'],
+  'chat.work.updated': ['chat'],
   'usage.updated': ['tenant'],
   'server.restarting': ['tenant'],
   ...REALTIME_V3_EVENT_ROOMS,

@@ -1,4 +1,5 @@
 import { execFile, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import net from 'node:net';
 import { promisify } from 'node:util';
 import {
@@ -319,10 +320,13 @@ export class PreviewInstanceManager implements OnModuleInit, OnModuleDestroy {
       const buildPlan = detectPreviewBuildPlan(changedFiles);
       entry.hasWebBuild = buildPlan.needsWebBuild;
 
+      // Свежий worktree (режим `/work`) ещё не собирался: без `dist` сервера и shared превью не
+      // стартует — собираем всё; дальше — только затронутые пакеты и их зависимые.
+      const firstBuild = !existsSync(previewServerEntryPath(wt.path));
       const buildRes = await this.commandRunner.run({
         cwd: wt.path,
         command: 'pnpm',
-        args: ['--filter', `...[${wt.baseCommit}]`, 'build'],
+        args: firstBuild ? ['build'] : ['--filter', `...[${wt.baseCommit}]`, 'build'],
         phase: 'build',
         jobId,
         baseCommit: wt.baseCommit,

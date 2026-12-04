@@ -77,6 +77,19 @@ const NAV_ITEMS: readonly NavItem[] = [
     exact: false,
   },
   {
+    path: '/publications',
+    icon: [
+      'M6 3v12',
+      'M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+      'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+      'M18 9c0 6-12 3-12 9',
+    ],
+    labelKey: 'NAV.PUBLICATIONS',
+    hintKey: 'NAV.HINT.PUBLICATIONS',
+    testId: 'nav-publications',
+    exact: false,
+  },
+  {
     path: '/settings',
     icon: ['M4 7h9M17 7h3M15 5v4', 'M4 17h3M11 17h9M9 15v4'],
     labelKey: 'NAV.SETTINGS',
@@ -378,7 +391,7 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
                 <path [attr.d]="d" />
               }
             </svg>
-            <span class="max-w-full whitespace-nowrap text-center">{{
+            <span class="max-w-full truncate whitespace-nowrap text-center">{{
               item.labelKey | translate
             }}</span>
             @if (item.path === '/alerts' && store.openAlertsCount() > 0) {

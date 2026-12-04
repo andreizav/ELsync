@@ -13,6 +13,8 @@ export const AgentJobKindSchema = z.enum([
   'ADD_SETTING',
   /** Режим «Создание файлов» Чата проекта (§3.7): скиллы, README, docs, отчёты — через worktree. */
   'CHAT_FILE_WRITE',
+  /** Режим `/work` чата: CLI-агент правит весь репозиторий в своей ветке-worktree `feat/chat-*`. */
+  'CHAT_WORK',
 ]);
 /** @deprecated V2 — используйте `AgentJobKindV3` (V3, снимается в V3-28). */
 export type AgentJobKind = z.infer<typeof AgentJobKindSchema>;
@@ -48,6 +50,20 @@ export const CHAT_FILE_WRITE_PATH_ALLOWLIST = [
   'reports/**',
 ] as const;
 
+/**
+ * CHAT_WORK (режим `/work`): весь репозиторий. Запрещённые пути (миграции, `.env*`, `docker/**`,
+ * `scripts/**`) и секреты по-прежнему блокируют публикацию гейтами.
+ */
+export const CHAT_WORK_PATH_ALLOWLIST = ['**'] as const;
+
+/**
+ * Режим доступа треда чата: `read` (по умолчанию) — строго чтение; `work` — CLI-агент правит
+ * репозиторий в собственной ветке-worktree (`feat/chat-*`), main меняется только публикацией.
+ * Хранится в колонке `chat_threads.mode` (`CHAT_ONLY` = `read`, `FILE_WRITE` = `work`).
+ */
+export const ChatAccessModeSchema = z.enum(['read', 'work']);
+export type ChatAccessMode = z.infer<typeof ChatAccessModeSchema>;
+
 // ── V3 (spec §3.6, §12) ──────────────────────────────────────────────
 
 /**
@@ -61,6 +77,7 @@ export const AgentJobKindV3Schema = z.enum([
   'CREATE_NODE',
   'ADD_SETTING',
   'CHAT_FILE_WRITE',
+  'CHAT_WORK',
 ]);
 export type AgentJobKindV3 = z.infer<typeof AgentJobKindV3Schema>;
 
@@ -75,6 +92,7 @@ const JOB_KIND_V2_TO_V3: Record<AgentJobKind, AgentJobKindV3> = {
   CREATE_ELEMENT: 'CREATE_NODE',
   ADD_SETTING: 'ADD_SETTING',
   CHAT_FILE_WRITE: 'CHAT_FILE_WRITE',
+  CHAT_WORK: 'CHAT_WORK',
 };
 const WORKTREE_KIND_V2_TO_V3: Record<WorktreeKind, WorktreeKindV3> = {
   ROUTINE: 'WORKFLOW',
@@ -90,7 +108,8 @@ export function agentJobKindToV3(kind: AgentJobKind | AgentJobKindV3): AgentJobK
     kind === 'EDIT_NODE' ||
     kind === 'CREATE_NODE' ||
     kind === 'ADD_SETTING' ||
-    kind === 'CHAT_FILE_WRITE'
+    kind === 'CHAT_FILE_WRITE' ||
+    kind === 'CHAT_WORK'
   ) {
     return kind;
   }
@@ -124,6 +143,7 @@ export function agentBranchName(kind: WorktreeKindV3, slug: string): string {
  */
 export function agentPathAllowlist(kind: AgentJobKind | AgentJobKindV3): readonly string[] {
   if (kind === 'CHAT_FILE_WRITE') return CHAT_FILE_WRITE_PATH_ALLOWLIST;
+  if (kind === 'CHAT_WORK') return CHAT_WORK_PATH_ALLOWLIST;
   return AGENT_V3_PATH_ALLOWLIST;
 }
 
@@ -164,7 +184,7 @@ export const AgentPromptSchema = z
       localProviderId: IdSchema.optional(),
     }),
     toggles: z.record(z.string(), z.boolean()).optional(),
-    /** Только CHAT_FILE_WRITE: тред Чата проекта, из которого создана задача. */
+    /** Только CHAT_FILE_WRITE / CHAT_WORK: тред Чата проекта, из которого создана задача. */
     chatThreadId: IdSchema.optional(),
   })
   .superRefine((prompt, ctx) => {
@@ -198,13 +218,18 @@ export const AgentPromptSchema = z
       case 'ADD_SETTING':
         break;
       case 'CHAT_FILE_WRITE':
+      case 'CHAT_WORK':
         require('chatThreadId');
         break;
     }
-    if (prompt.kind !== 'CHAT_FILE_WRITE' && prompt.chatThreadId !== undefined) {
+    if (
+      prompt.kind !== 'CHAT_FILE_WRITE' &&
+      prompt.kind !== 'CHAT_WORK' &&
+      prompt.chatThreadId !== undefined
+    ) {
       ctx.addIssue({
         code: 'custom',
-        message: 'chatThreadId допустим только у CHAT_FILE_WRITE',
+        message: 'chatThreadId допустим только у CHAT_FILE_WRITE и CHAT_WORK',
         path: ['chatThreadId'],
       });
     }
@@ -402,6 +427,35 @@ export const PublishAgentJobResponseSchema = z.strictObject({
 });
 export type PublishAgentJobResponse = z.infer<typeof PublishAgentJobResponseSchema>;
 
+/**
+ * Публикация — ветка worktree, влитая в `main` (`worktrees.status = MERGED`). Откат —
+ * revert-коммит, собранный и проверенный гейтами во временном worktree, затем `merge --no-ff`.
+ */
+export const PublicationViewSchema = z.strictObject({
+  /** id строки `worktrees`. */
+  id: IdSchema,
+  jobId: IdSchema.nullable(),
+  kind: WorktreeKindV3Schema,
+  jobKind: AgentJobKindV3Schema.nullable(),
+  branch: z.string().min(1),
+  /** Текст задачи (первые символы промпта) — человекочитаемое имя публикации. */
+  title: z.string(),
+  mergeCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
+  publishedAt: IsoDateTimeSchema,
+  revertCommit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .nullable(),
+  revertedAt: IsoDateTimeSchema.nullable(),
+});
+export type PublicationView = z.infer<typeof PublicationViewSchema>;
+
+export const RevertPublicationResponseSchema = z.strictObject({
+  publication: PublicationViewSchema,
+  revertCommit: z.string().regex(/^[0-9a-f]{7,64}$/),
+});
+export type RevertPublicationResponse = z.infer<typeof RevertPublicationResponseSchema>;
+
 export const RebaseAgentJobResponseSchema = z.strictObject({
   jobId: IdSchema,
   branch: z.string().min(1),
@@ -438,6 +492,29 @@ export type CliAuthMode = z.infer<typeof CliAuthModeSchema>;
 /** Типы провайдеров, на которые можно направить Claude CLI (`authMode = local_provider`). */
 export const CLI_LOCAL_PROVIDER_TYPES = ['LM_STUDIO', 'OLLAMA'] as const;
 
+/**
+ * Права моделей CLI-агента в чате: кому разрешён режим `/work`, а кому — только чтение.
+ * `models` — правило по `modelId` (`''` — модель CLI по умолчанию); модель без правила берёт `default`.
+ */
+export const CliChatAccessSchema = z.strictObject({
+  default: ChatAccessModeSchema,
+  models: z.record(z.string().max(256), ChatAccessModeSchema),
+});
+export type CliChatAccess = z.infer<typeof CliChatAccessSchema>;
+
+/** Права по умолчанию (колонка не заполнена): `/work` разрешён всем моделям CLI. */
+export const DEFAULT_CLI_CHAT_ACCESS: CliChatAccess = { default: 'work', models: {} };
+
+/** Разрешён ли режим `/work` модели `modelId` (не задана — модель CLI по умолчанию). */
+export function isChatWorkAllowed(
+  access: CliChatAccess | null | undefined,
+  modelId: string | null | undefined,
+): boolean {
+  const policy = access ?? DEFAULT_CLI_CHAT_ACCESS;
+  const rule = policy.models[modelId?.trim() ?? ''];
+  return (rule ?? policy.default) === 'work';
+}
+
 export const CliAgentViewSchema = z.strictObject({
   id: IdSchema,
   tenantId: TenantIdSchema,
@@ -453,6 +530,8 @@ export const CliAgentViewSchema = z.strictObject({
   lastCheckAt: IsoDateTimeSchema.nullable(),
   lastCheckOk: z.boolean().nullable(),
   lastCheckOutput: z.string().nullable(),
+  /** Права моделей этого CLI в чате (`/work` или только чтение); нет — `DEFAULT_CLI_CHAT_ACCESS`. */
+  chatAccess: CliChatAccessSchema.optional(),
 });
 export type CliAgentView = z.infer<typeof CliAgentViewSchema>;
 
@@ -473,6 +552,7 @@ export const PatchCliAgentRequestSchema = z
     secretId: IdSchema.nullable().optional(),
     localProviderId: IdSchema.nullable().optional(),
     localModelId: z.string().trim().min(1).max(256).nullable().optional(),
+    chatAccess: CliChatAccessSchema.optional(),
   })
   .refine((patch) => Object.values(patch).some((v) => v !== undefined), {
     message: 'нужно хотя бы одно поле',

@@ -6,6 +6,7 @@ import type {
   ProviderModelInfo,
   ProviderType,
 } from '@elsync/shared';
+import { isChatWorkAllowed } from '@elsync/shared';
 import {
   contextWindowFor,
   isChatCapableModelId,
@@ -39,6 +40,8 @@ export interface ChatTargetOption {
   profile?: ModelClassProfile;
   /** Пункт «модель по умолчанию из настроек CLI». */
   isDefault?: boolean;
+  /** Режим `/work` разрешён этой модели (только CLI; Настройки → CLI-агенты → права в чате). */
+  workAllowed?: boolean;
 }
 
 const LOCAL_TYPES: ReadonlySet<ProviderType> = new Set(['LM_STUDIO', 'OLLAMA']);
@@ -151,6 +154,7 @@ export class ConnectedModelsService {
           sourceKey: `cli:${agent}`,
           sourceLabel,
           isDefault: true,
+          workAllowed: isChatWorkAllowed(cli.chatAccess, null),
         });
 
         // Реальные модели самого CLI (каталог Claude Code CLI или `agy models`).
@@ -169,6 +173,7 @@ export class ConnectedModelsService {
             sourceKey: `cli:${agent}`,
             sourceLabel,
             profile: modelProfileFor(model.id),
+            workAllowed: isChatWorkAllowed(cli.chatAccess, model.id),
           });
         }
 
@@ -197,6 +202,7 @@ export class ConnectedModelsService {
               sourceKey: `cli:${agent}:local`,
               sourceLabel: `${sourceLabel} → ${local.name}`,
               profile: modelProfileFor(model.id, { local: true }),
+              workAllowed: isChatWorkAllowed(cli.chatAccess, model.id),
             });
           }
         }

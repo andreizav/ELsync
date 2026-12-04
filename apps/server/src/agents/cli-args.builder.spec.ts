@@ -372,6 +372,9 @@ describe('режим /work чата', () => {
     expect(denied).toContain('Bash(git reset --hard*)');
     expect(denied).toContain('Bash(rm -rf*)');
     expect(denied).toContain('Read(./.env*)');
+    // Агент работает в ветке-worktree треда: уйти в main или влить ветку сам не может.
+    expect(denied).toContain('Bash(git checkout*)');
+    expect(denied).toContain('Bash(git merge*)');
     expect(args).not.toContain('plan');
   });
 

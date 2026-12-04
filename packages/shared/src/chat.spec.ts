@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ChatCardSchema,
   ChatMessageSchema,
   ChatThreadSchema,
+  ChatWorkStateSchema,
   CreateChatThreadRequestSchema,
   CHAT_ATTACHMENT_MAX_TOTAL_BYTES,
   DraftPromptSchema,
   PostChatMessageRequestSchema,
+  PostChatMessageResponseSchema,
   UpdateChatThreadRequestSchema,
   parseChatAccessCommand,
 } from './chat.js';
@@ -176,5 +179,47 @@ describe('parseChatAccessCommand', () => {
     expect(parseChatAccessCommand('/work сделай')).toBeNull();
     expect(parseChatAccessCommand('work')).toBeNull();
     expect(parseChatAccessCommand('/deploy')).toBeNull();
+  });
+});
+
+describe('режим доступа и WORK-сессия', () => {
+  it('PATCH треда принимает только accessMode', () => {
+    expect(UpdateChatThreadRequestSchema.safeParse({ accessMode: 'work' }).success).toBe(true);
+    expect(UpdateChatThreadRequestSchema.safeParse({ accessMode: 'write' }).success).toBe(false);
+  });
+
+  it('ответ на /work и /read — без реплик, только тред', () => {
+    expect(PostChatMessageResponseSchema.safeParse({ thread }).success).toBe(true);
+  });
+
+  it('состояние WORK-сессии: ветка, дифф и превью; null — ветки нет', () => {
+    const session = {
+      threadId: THREAD_ID,
+      jobId: FOLDER_ID,
+      branch: 'feat/chat-fix-button',
+      status: 'READY_FOR_REVIEW',
+      filesChanged: 2,
+      additions: 10,
+      deletions: 3,
+      previewStatus: 'running',
+      previewUrl: `/preview/${FOLDER_ID}/`,
+      previewError: null,
+    };
+    expect(ChatWorkStateSchema.safeParse({ threadId: THREAD_ID, session }).success).toBe(true);
+    expect(ChatWorkStateSchema.safeParse({ threadId: THREAD_ID, session: null }).success).toBe(
+      true,
+    );
+  });
+
+  it('карточка work_change в ответе ассистента', () => {
+    const card = {
+      type: 'work_change',
+      jobId: FOLDER_ID,
+      branch: 'feat/chat-x',
+      filesChanged: 1,
+      additions: 1,
+      deletions: 0,
+    };
+    expect(ChatCardSchema.safeParse(card).success).toBe(true);
   });
 });

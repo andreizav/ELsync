@@ -6,6 +6,7 @@ import {
   UpdateChatThreadRequestSchema,
   type ChatMessage,
   type ChatThread,
+  type ChatWorkState,
   type CreateChatThreadRequest,
   type PostChatMessageRequest,
   type PostChatMessageResponse,
@@ -14,6 +15,7 @@ import {
 import type { RequestOrigin } from '../auth/auth.types.js';
 import { Origin, RequireAction } from '../auth/decorators.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { ChatWorkService } from './chat-work.service.js';
 import { ChatService } from './chat.service.js';
 
 const idPipe = new ZodValidationPipe(IdSchema);
@@ -21,7 +23,10 @@ const idPipe = new ZodValidationPipe(IdSchema);
 /** `/api/v1/chat` — Чат проекта (§3.7, §8.2, T08a). */
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly chat: ChatService) {}
+  constructor(
+    private readonly chat: ChatService,
+    private readonly work: ChatWorkService,
+  ) {}
 
   @Get('threads')
   @RequireAction('view')
@@ -62,6 +67,16 @@ export class ChatController {
     @Param('id', idPipe) id: string,
   ): Promise<void> {
     await this.chat.deleteThread(origin.tenantId, id);
+  }
+
+  /** WORK-сессия треда: ветка-worktree, дифф, превью (`null` — ветки нет). */
+  @Get('threads/:id/work')
+  @RequireAction('view')
+  getWork(
+    @Origin() origin: RequestOrigin,
+    @Param('id', idPipe) id: string,
+  ): Promise<ChatWorkState> {
+    return this.work.getState(origin.tenantId, id);
   }
 
   @Get('threads/:id/messages')

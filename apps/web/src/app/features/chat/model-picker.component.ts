@@ -51,10 +51,12 @@ function tierRank(opt: ChatTargetOption): number {
   selector: 'els-model-picker',
   imports: [MatMenuModule, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  // Хост — элемент flex-строки композера: без min-w-0 чип не сжимается на узком экране.
+  host: { class: 'flex min-w-0 shrink' },
   template: `
     <button
       type="button"
-      class="inline-flex w-32 min-w-0 shrink-0 items-center justify-between gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
+      class="inline-flex w-32 min-w-12 shrink items-center justify-between gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--el-text-muted)] hover:bg-[var(--el-bg-overlay)] hover:text-[var(--el-text)]"
       [class.text-[var(--el-danger)]]="unavailable()"
       [matMenuTriggerFor]="menu"
       (menuOpened)="onOpened()"

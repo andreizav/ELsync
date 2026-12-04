@@ -6,11 +6,17 @@ import { RedisModule } from '../redis/redis.module.js';
 import { WorkflowsModule } from '../workflows/workflows.module.js';
 import { WORKTREE_COMMAND_RUNNER, WorktreeService } from './worktree.service.js';
 import { WorktreesController } from './worktrees.controller.js';
+import { PublicationsController } from './publications.controller.js';
+import { PublicationsService } from './publications.service.js';
 
 @Module({
   imports: [RedisModule, WorkflowsModule, AuditModule, MemoryModule, RealtimeModule],
-  controllers: [WorktreesController],
-  providers: [{ provide: WORKTREE_COMMAND_RUNNER, useValue: null }, WorktreeService],
-  exports: [WorktreeService],
+  controllers: [WorktreesController, PublicationsController],
+  providers: [
+    { provide: WORKTREE_COMMAND_RUNNER, useValue: null },
+    WorktreeService,
+    PublicationsService,
+  ],
+  exports: [WorktreeService, PublicationsService],
 })
 export class WorktreesModule {}

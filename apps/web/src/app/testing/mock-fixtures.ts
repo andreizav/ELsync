@@ -15,6 +15,7 @@ import {
   LocalProviderDiscoverySchema,
   ModelPriceViewSchema,
   ModelProfileSchema,
+  PublicationViewSchema,
   ExecutionSnapshotViewSchema,
   RunStepViewSchema,
   RunViewSchema,
@@ -28,6 +29,7 @@ import {
   type AgentInstructionLogResponse,
   type AgentInstructionView,
   type AiProvider,
+  type PublicationView,
   type Alert,
   type ChatMessage,
   type ChatThread,
@@ -451,6 +453,48 @@ export const MOCK_CLI_AGENTS: CliAgentView[] = [
     lastCheckAt: '2026-12-01T08:00:00.000Z',
     lastCheckOk: true,
     lastCheckOutput: '0.70.0',
+    // Права в чате: /work — только у старшей модели, остальным — чтение.
+    chatAccess: { default: 'read', models: { 'gemini-4-neon-high': 'work' } },
+  }),
+];
+
+/** «Публикации»: ветки, влитые в main; одна уже откачена. */
+export const MOCK_PUBLICATIONS: PublicationView[] = [
+  PublicationViewSchema.parse({
+    id: '01937a5e-0f01-7000-8000-00000000f001',
+    jobId: '01937a5e-0f01-7000-8000-00000000f101',
+    kind: 'CHAT',
+    jobKind: 'CHAT_WORK',
+    branch: 'feat/chat-composer-indicator',
+    title: 'Индикатор режима READ/WORK в композере',
+    mergeCommit: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0',
+    publishedAt: '2026-12-04T09:30:00.000Z',
+    revertCommit: null,
+    revertedAt: null,
+  }),
+  PublicationViewSchema.parse({
+    id: '01937a5e-0f01-7000-8000-00000000f002',
+    jobId: '01937a5e-0f01-7000-8000-00000000f102',
+    kind: 'NODE',
+    jobKind: 'CREATE_NODE',
+    branch: 'feat/node-image.grayscale.action',
+    title: 'Узел: перевод изображения в ч/б',
+    mergeCommit: 'b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1',
+    publishedAt: '2026-12-03T17:05:00.000Z',
+    revertCommit: null,
+    revertedAt: null,
+  }),
+  PublicationViewSchema.parse({
+    id: '01937a5e-0f01-7000-8000-00000000f003',
+    jobId: null,
+    kind: 'WORKFLOW',
+    jobKind: null,
+    branch: 'feat/workflow-daily-digest',
+    title: 'Сценарий «Утренний дайджест»',
+    mergeCommit: 'c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2',
+    publishedAt: '2026-12-02T08:10:00.000Z',
+    revertCommit: 'd4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2c3',
+    revertedAt: '2026-12-02T12:00:00.000Z',
   }),
 ];
 

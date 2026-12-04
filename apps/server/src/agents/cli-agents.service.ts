@@ -7,6 +7,10 @@ import { promisify } from 'node:util';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CLI_LOCAL_PROVIDER_TYPES,
+  CliChatAccessSchema,
+  DEFAULT_CLI_CHAT_ACCESS,
+  isChatWorkAllowed,
+  type CliChatAccess,
   type CliAgentCheckResult,
   type CliAgentView,
   type CliAuthMode,
@@ -17,7 +21,7 @@ import { AuditService, type AuditActor } from '../audit/audit.service.js';
 import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
-import type { CliAgent, CliAgentType } from '../generated/prisma/client.js';
+import { Prisma, type CliAgent, type CliAgentType } from '../generated/prisma/client.js';
 import {
   SECRET_META_SELECT,
   toSecretMeta,
@@ -251,7 +255,14 @@ export function toCliAgentView(row: CliAgentWithSecret): CliAgentView {
     lastCheckAt: row.lastCheckAt?.toISOString() ?? null,
     lastCheckOk: row.lastCheckOk,
     lastCheckOutput: row.lastCheckOutput,
+    chatAccess: toCliChatAccess(row.chatAccess),
   };
+}
+
+/** Колонка `cli_agents.chat_access` → права моделей; пусто или повреждено — права по умолчанию. */
+export function toCliChatAccess(raw: unknown): CliChatAccess {
+  const parsed = CliChatAccessSchema.safeParse(raw);
+  return parsed.success ? parsed.data : DEFAULT_CLI_CHAT_ACCESS;
 }
 
 /**
@@ -531,6 +542,9 @@ export class CliAgentsService {
           ...(body.secretId !== undefined && { secretId: body.secretId }),
           ...(body.localProviderId !== undefined && { localProviderId: body.localProviderId }),
           ...(body.localModelId !== undefined && { localModelId: body.localModelId }),
+          ...(body.chatAccess !== undefined && {
+            chatAccess: body.chatAccess as unknown as Prisma.InputJsonValue,
+          }),
           ...(binPathChanged && {
             version: null,
             lastCheckAt: null,
@@ -599,6 +613,24 @@ export class CliAgentsService {
         { status: 404 },
       );
     }
+  }
+
+  /**
+   * Разрешён ли режим `/work` модели CLI-цели чата (Настройки → CLI-агенты → права в чате).
+   * Агент ещё не заведён — права по умолчанию.
+   */
+  async isChatWorkAllowed(
+    tenantId: string,
+    agentKind: 'claude_cli' | 'gemini_cli',
+    modelId: string | null | undefined,
+  ): Promise<boolean> {
+    const type: CliAgentType = agentKind === 'gemini_cli' ? 'GEMINI_CLI' : 'CLAUDE_CLI';
+    const row = await this.prisma.cliAgent.findFirst({
+      where: { tenantId, type },
+      orderBy: [{ isDefault: 'desc' }, { id: 'asc' }],
+      select: { chatAccess: true },
+    });
+    return isChatWorkAllowed(row ? toCliChatAccess(row.chatAccess) : null, modelId);
   }
 
   async resolveForJob(tenantId: string, agentKind: 'claude_cli' | 'gemini_cli'): Promise<CliAgent> {
