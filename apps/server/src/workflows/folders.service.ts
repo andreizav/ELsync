@@ -12,6 +12,7 @@ import { ElsyncError } from '../common/elsync-error.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { WorkflowDeletionService } from './workflow-deletion.service.js';
 
 @Injectable()
 export class FoldersService {
@@ -19,6 +20,7 @@ export class FoldersService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
+    private readonly deletion: WorkflowDeletionService,
   ) {}
 
   async getTree(tenantId: string): Promise<FolderTreeNode[]> {
@@ -183,37 +185,13 @@ export class FoldersService {
     return row;
   }
 
-  async delete(tenantId: string, id: string, actor: AuditActor): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      const current = await tx.folder.findFirst({ where: { id, tenantId } });
-      if (!current) {
-        throw new ElsyncError('FOLDER_NOT_FOUND', 'Папка не найдена', { id }, { status: 404 });
-      }
-      const [childCount, routineCount] = await Promise.all([
-        tx.folder.count({ where: { tenantId, parentId: id } }),
-        tx.workflow.count({ where: { tenantId, folderId: id } }),
-      ]);
-      if (childCount > 0 || routineCount > 0) {
-        throw new ElsyncError(
-          'FOLDER_NOT_EMPTY_CONFLICT',
-          'Удалить можно только пустую папку',
-          { id, childCount, routineCount },
-          { status: 409 },
-        );
-      }
-      await tx.folder.delete({ where: { id } });
-      await this.audit.record(
-        {
-          tenantId,
-          actor,
-          action: 'folder.delete',
-          target: `folder:${id}`,
-          details: { name: current.name },
-        },
-        tx,
-      );
-    });
-    this.realtime.publish(tenantId, 'tree.changed', { folderId: id });
+  async delete(
+    tenantId: string,
+    id: string,
+    actor: AuditActor,
+    options: { cascade?: boolean } = {},
+  ): Promise<void> {
+    await this.deletion.deleteFolder(tenantId, id, actor, options);
   }
 
   private async assertUniqueSiblingName(

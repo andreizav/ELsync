@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -135,5 +136,12 @@ export class WorkflowsController {
   @RequireAction('edit', { scopes: scopeFromParam('routine') })
   archive(@Origin() origin: RequestOrigin, @Param('id', idPipe) id: string): Promise<Workflow> {
     return this.workflows.archive(origin.tenantId, id, { userId: origin.userId });
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @RequireAction('edit', { scopes: scopeFromParam('routine') })
+  async remove(@Origin() origin: RequestOrigin, @Param('id', idPipe) id: string): Promise<void> {
+    await this.workflows.remove(origin.tenantId, id, { userId: origin.userId });
   }
 }

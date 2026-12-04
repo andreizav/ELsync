@@ -5,6 +5,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { I18nService } from '../../../core/i18n.service';
 import { apiErrorMessage } from '../../../core/api-error';
+import { DialogsService } from '../../../dialogs/dialogs.service';
 
 interface Row {
   definition: SettingDefinition;
@@ -112,11 +113,36 @@ interface Row {
     @if (message(); as text) {
       <p class="text-xs text-[var(--el-danger)]" role="alert">{{ text }}</p>
     }
+
+    <section
+      class="mt-6 rounded-[var(--el-radius)] border border-[var(--el-danger)]/50 bg-[var(--el-bg-surface)] p-4 text-xs"
+      data-testid="settings-project-reset-section"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-col gap-1">
+          <h3 class="text-xs font-semibold text-[var(--el-danger)]">
+            {{ 'SETTINGS.PROJECT_RESET_TITLE' | translate }}
+          </h3>
+          <p class="text-[11px] leading-relaxed text-[var(--el-text-muted)]">
+            {{ 'SETTINGS.PROJECT_RESET_HINT' | translate }}
+          </p>
+        </div>
+        <button
+          type="button"
+          class="rounded-[var(--el-radius)] border border-[var(--el-danger)] px-3 py-1.5 text-xs font-medium text-[var(--el-danger)] hover:bg-[var(--el-danger)] hover:text-white"
+          data-testid="settings-reset-project"
+          (click)="dialogs.confirmResetProject()"
+        >
+          {{ 'SETTINGS.PROJECT_RESET_BUTTON' | translate }}
+        </button>
+      </div>
+    </section>
   `,
 })
 export class AdditionalTabComponent {
   private readonly api = inject(ApiService);
   private readonly i18n = inject(I18nService);
+  readonly dialogs = inject(DialogsService);
   readonly rows = signal<Row[]>([]);
   readonly message = signal<string | null>(null);
   readonly lang = this.i18n.lang;

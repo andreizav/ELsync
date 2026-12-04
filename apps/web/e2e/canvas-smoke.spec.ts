@@ -160,3 +160,87 @@ test('переключение языка RU → EN меняет интерфе�
     page.locator(`[data-node-id="${NODE_SOURCE}"] [data-testid="node-status-badge"]`),
   ).toHaveText('Published');
 });
+
+test('удаление сценария, каскадное удаление папки и очистка проекта через диалог подтверждения', async ({
+  page,
+}) => {
+  const calls: string[] = [];
+  let tree = structuredClone(FOLDER_TREE);
+
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname.replace(/^\/api\/v1/, '');
+    calls.push(`${req.method()} ${path}${url.search}`);
+
+    if (req.method() === 'DELETE' && path === `/workflows/${WORKFLOW_ID}`) {
+      tree = tree.map((f) => ({
+        ...f,
+        routines: f.routines.filter((r) => r.id !== WORKFLOW_ID),
+        workflows: f.workflows?.filter((w) => w.id !== WORKFLOW_ID),
+      }));
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    if (req.method() === 'DELETE' && path === `/folders/${FOLDER_TREE[0]?.id}`) {
+      tree = tree.filter((f) => f.id !== FOLDER_TREE[0]?.id);
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    if (req.method() === 'POST' && path === '/project/reset') {
+      tree = [];
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ deletedFolders: 1, deletedWorkflows: 1, deletedRuns: 2 }),
+      });
+      return;
+    }
+    const body =
+      path === '/health'
+        ? HEALTH
+        : path === '/folders/tree'
+          ? tree
+          : path === '/nodes'
+            ? NODE_CATALOG
+            : path.startsWith('/workflows/') && !path.endsWith('/runs')
+              ? {
+                  ...WORKFLOW_DETAIL,
+                  workflow: { ...WORKFLOW_DETAIL.workflow, id: path.slice('/workflows/'.length) },
+                }
+              : [];
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  });
+  await mockRealtime(page);
+
+  await page.goto(`/workflows/${WORKFLOW_ID}`);
+  await page.getByTestId('workspace-more').click();
+  await page.getByTestId('workspace-delete-workflow').click();
+  await expect(page.getByTestId('confirm-delete-dialog')).toContainText('Ч/б фото');
+  await page.getByTestId('confirm-delete-submit').click();
+  await expect(page).not.toHaveURL(new RegExp(WORKFLOW_ID));
+  expect(calls).toContain(`DELETE /workflows/${WORKFLOW_ID}`);
+
+  // Каскадное удаление папки с вложенными элементами.
+  await page.getByTestId('tree-folder-actions').first().click();
+  await page.getByTestId('tree-delete-folder').click();
+  await expect(page.getByTestId('confirm-delete-dialog')).toContainText('вложенные элементы');
+  await page.getByTestId('confirm-delete-submit').click();
+  await expect
+    .poll(() => calls.includes(`DELETE /folders/${FOLDER_TREE[0]?.id}?cascade=true`))
+    .toBe(true);
+
+  // Очистка всего проекта.
+  await page.getByTestId('tree-more').click();
+  await page.getByTestId('tree-reset-project').click();
+  await expect(page.getByTestId('confirm-delete-dialog')).toContainText(
+    'Удалить все папки, сценарии и историю запусков',
+  );
+  await page.getByTestId('confirm-delete-submit').click();
+  await expect.poll(() => calls.includes('POST /project/reset')).toBe(true);
+  await expect(page.getByTestId('tree-panel')).toContainText('Папок и сценариев пока нет');
+});

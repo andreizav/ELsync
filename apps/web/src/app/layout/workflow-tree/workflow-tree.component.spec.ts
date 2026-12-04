@@ -71,4 +71,61 @@ describe('WorkflowTreeComponent', () => {
     btn?.click();
     expect(picked).toEqual(['f-empty']);
   });
+
+  it('меню сценария содержит «Удалить» вместо «Архивировать» и эмитит deleteWorkflow', async () => {
+    const fixture = await render();
+    const root = fixture.nativeElement as HTMLElement;
+    const deleted: Array<{ id: string; name: string }> = [];
+    fixture.componentInstance.deleteWorkflow.subscribe((v) => deleted.push(v));
+
+    const firstRow = root.querySelector(`[data-workflow-id="${WORKFLOW_ID}"]`);
+    const trigger = firstRow?.querySelectorAll('button')[1] as HTMLButtonElement | undefined;
+    expect(trigger).toBeDefined();
+    trigger?.click();
+    await fixture.whenStable();
+
+    const menuItems = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    expect(menuItems.map((el) => el.textContent?.trim())).not.toContain('Архивировать');
+    const deleteBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="tree-delete-workflow"]',
+    );
+    expect(deleteBtn).not.toBeNull();
+    deleteBtn?.click();
+    expect(deleted).toEqual([{ id: WORKFLOW_ID, name: 'Ч/б фото' }]);
+  });
+
+  it('меню папки позволяет удалить папку, а нижнее меню — очистить проект', async () => {
+    const fixture = await render();
+    const root = fixture.nativeElement as HTMLElement;
+    const deletedFolders: string[] = [];
+    let resetCount = 0;
+    fixture.componentInstance.deleteFolder.subscribe((f) => deletedFolders.push(f.id));
+    fixture.componentInstance.resetProject.subscribe(() => {
+      resetCount += 1;
+    });
+
+    const folderTrigger = root.querySelector<HTMLButtonElement>(
+      '[data-testid="tree-folder-actions"]',
+    );
+    expect(folderTrigger).not.toBeNull();
+    folderTrigger?.click();
+    await fixture.whenStable();
+
+    const deleteFolderBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="tree-delete-folder"]',
+    );
+    expect(deleteFolderBtn).not.toBeNull();
+    deleteFolderBtn?.click();
+    expect(deletedFolders).toEqual([FOLDER_TREE[0]?.id]);
+
+    const moreBtn = root.querySelector<HTMLButtonElement>('[data-testid="tree-more"]');
+    moreBtn?.click();
+    await fixture.whenStable();
+    const resetBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="tree-reset-project"]',
+    );
+    expect(resetBtn).not.toBeNull();
+    resetBtn?.click();
+    expect(resetCount).toBe(1);
+  });
 });

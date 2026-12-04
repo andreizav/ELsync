@@ -67,12 +67,16 @@
     "CATALOG": "Node catalog",
     "CREATE_WORKFLOW": "+ Create workflow",
     "TOGGLE_FOLDER": "Expand or collapse folder {{name}}",
+    "FOLDER_ACTIONS": "Actions for folder {{name}}",
     "WORKFLOW_ACTIONS": "Actions for workflow {{name}}",
     "RENAME": "Rename",
     "ARCHIVE": "Archive",
+    "DELETE": "Delete",
+    "DELETE_FOLDER": "Delete folder",
     "EXPORT_JSON": "Export JSON",
     "NO_WORKFLOWS_IN_FOLDER": "Empty",
     "IMPORT": "Import workflow from file…",
+    "RESET_PROJECT": "Reset project…",
     "MORE_ACTIONS": "More: folder, import, catalog"
   },
   "STATUS": {
@@ -171,7 +175,19 @@
     "NODE_DETAIL_TITLE": "Node details",
     "NODE_INPUT_KINDS": "Inputs",
     "NODE_OUTPUT_KINDS": "Outputs",
-    "NODE_ADD_TO_CANVAS": "Add to draft canvas"
+    "NODE_ADD_TO_CANVAS": "Add to draft canvas",
+    "DELETE_CONFIRM_ACTION": "Delete",
+    "DELETE_WORKFLOW_TITLE": "Delete workflow",
+    "DELETE_WORKFLOW_BODY": "Delete workflow “{{name}}” together with its versions and run history? This action cannot be undone.",
+    "DELETE_WORKFLOW_DONE": "Workflow “{{name}}” deleted",
+    "DELETE_FOLDER_TITLE": "Delete folder",
+    "DELETE_FOLDER_EMPTY_BODY": "Delete empty folder “{{name}}”? This action cannot be undone.",
+    "DELETE_FOLDER_CASCADE_BODY": "Folder “{{name}}” contains nested items (folders: {{folders}}, workflows: {{workflows}}). Delete the folder together with all its contents and run history? This action cannot be undone.",
+    "DELETE_FOLDER_DONE": "Folder “{{name}}” deleted",
+    "RESET_PROJECT_TITLE": "Reset project",
+    "RESET_PROJECT_BODY": "Delete all folders, workflows, and run history in the current project? Settings, providers, secrets, and chat threads will be preserved. This action cannot be undone.",
+    "RESET_PROJECT_ACTION": "Reset project",
+    "RESET_PROJECT_DONE": "Project reset (folders: {{folders}}, workflows: {{workflows}}, runs: {{runs}})"
   },
   "ALERTS": {
     "TITLE": "Alerts",
@@ -244,6 +260,9 @@
       "ACCESS_SAVED": "Permissions saved"
     },
     "DELETE": "Delete",
+    "PROJECT_RESET_TITLE": "Project reset",
+    "PROJECT_RESET_HINT": "Permanently deletes all folders, workflows, and run history of the current project. Settings, providers, and secrets are preserved.",
+    "PROJECT_RESET_BUTTON": "Reset project…",
     "DISABLE": "Disable",
     "ENABLE": "Enable",
     "GOOGLE": {
@@ -885,7 +904,8 @@
     "OPEN_CANVAS": "Open the workflow canvas",
     "LOAD_ERROR": "Failed to load the workflow",
     "RUN_STARTED": "Run queued",
-    "CLONED": "Created copy “{{name}}”"
+    "CLONED": "Created copy “{{name}}”",
+    "DELETE": "Delete workflow"
   },
   "GRAPH_DRAWER": {
     "LABEL": "Workflow graph",

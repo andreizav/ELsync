@@ -155,6 +155,7 @@ export class ShellStoreService {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {
         void this.refreshTree();
+        void this.refreshOpenAlerts();
       });
 
     this.realtime

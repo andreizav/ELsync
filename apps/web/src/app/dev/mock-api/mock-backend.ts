@@ -35,12 +35,12 @@ import { NEVER, Observable, mergeMap, of, throwError, timer } from 'rxjs';
 import type { RealtimeSocketLike } from '../../core/realtime.service';
 import {
   CATALOG,
-  FOLDER_TREE,
   NODE_CATALOG,
   ROUTINE_DETAIL,
   WORKFLOW_DETAIL,
   WORKFLOW_ID,
 } from '../../testing/fixtures';
+import { MockWorkflowStore } from './mock-workflow-store';
 import {
   MOCK_AGENT_INSTRUCTIONS,
   MOCK_ALERTS,
@@ -193,6 +193,12 @@ export class MockBackend {
   private readonly workSessions = new Map<string, ChatWorkSession>();
   private readonly publications: PublicationView[] = MOCK_PUBLICATIONS.map((p) => ({ ...p }));
   private readonly cliAgents: CliAgentView[] = MOCK_CLI_AGENTS.map((a) => ({ ...a }));
+  private readonly workflowStore = new MockWorkflowStore(
+    () => mockId(++this.seq),
+    this.runs,
+    this.alerts,
+    (type, data) => this.emit(type, data),
+  );
   private readonly routes: Route[] = this.buildRoutes();
 
   // ── Realtime ────────────────────────────────────────────────────
@@ -341,7 +347,8 @@ export class MockBackend {
       });
       return delayed(() => throwError(() => error));
     }
-    return delayed(() => of(new HttpResponse({ status: 200, body: result, headers, url })));
+    const status = req.method === 'DELETE' && result === null ? 204 : 200;
+    return delayed(() => of(new HttpResponse({ status, body: result, headers, url })));
   }
 
   private buildRoutes(): Route[] {
@@ -354,18 +361,41 @@ export class MockBackend {
     return [
       { method: 'GET', pattern: /^\/health$/, populated: () => MOCK_HEALTH },
       { method: 'GET', pattern: /^\/me$/, populated: () => MOCK_ME },
-      { method: 'GET', pattern: /^\/folders\/tree$/, populated: () => FOLDER_TREE },
+      {
+        method: 'GET',
+        pattern: /^\/folders\/tree$/,
+        populated: () => this.workflowStore.getTree(),
+      },
+      {
+        method: 'POST',
+        pattern: /^\/folders$/,
+        populated: (_m, req) => this.workflowStore.createFolder(json(req)),
+      },
+      {
+        method: 'DELETE',
+        pattern: /^\/folders\/([^/]+)$/,
+        populated: (m, req) => {
+          const url = new URL(req.urlWithParams, 'http://mock');
+          const cascade = url.searchParams.get('cascade') === 'true';
+          return this.workflowStore.deleteFolder(m[1] ?? '', cascade);
+        },
+      },
+      {
+        method: 'POST',
+        pattern: /^\/project\/reset$/,
+        populated: () => this.workflowStore.resetProject(),
+      },
       { method: 'GET', pattern: /^\/elements$/, populated: () => CATALOG },
       // V3 REST поверх фикстур V3.
       {
         method: 'GET',
         pattern: /^\/workflows$/,
-        populated: () => [WORKFLOW_DETAIL.workflow],
+        populated: () => this.workflowStore.listWorkflows(),
       },
       {
         method: 'POST',
         pattern: /^\/workflows$/,
-        populated: () => WORKFLOW_DETAIL,
+        populated: (_m, req) => this.workflowStore.createWorkflow(json(req)),
       },
       {
         method: 'POST',
@@ -379,13 +409,18 @@ export class MockBackend {
       {
         method: 'GET',
         pattern: /^\/workflows\/([^/]+)$/,
-        populated: (m) => (m[1] === workflowId ? WORKFLOW_DETAIL : notFound('сценарий')),
+        populated: (m) => this.workflowStore.getWorkflow(m[1] ?? ''),
         empty: () => notFound('сценарий'),
       },
       {
         method: 'PATCH',
         pattern: /^\/workflows\/([^/]+)$/,
-        populated: (_m, req) => ({ ...WORKFLOW_DETAIL.workflow, ...json(req) }),
+        populated: (m, req) => this.workflowStore.updateWorkflow(m[1] ?? '', json(req)),
+      },
+      {
+        method: 'DELETE',
+        pattern: /^\/workflows\/([^/]+)$/,
+        populated: (m) => this.workflowStore.deleteWorkflow(m[1] ?? ''),
       },
       {
         method: 'PUT',
@@ -395,16 +430,12 @@ export class MockBackend {
       {
         method: 'POST',
         pattern: /^\/workflows\/([^/]+)\/clone$/,
-        populated: () => ({
-          workflow: { ...WORKFLOW_DETAIL.workflow, id: mockId(++this.seq), status: 'DRAFT' },
-          draftVersion: WORKFLOW_DETAIL.draftVersion,
-          missingNodes: [],
-        }),
+        populated: (m) => this.workflowStore.cloneWorkflow(m[1] ?? workflowId),
       },
       {
         method: 'POST',
         pattern: /^\/workflows\/([^/]+)\/archive$/,
-        populated: () => ({ ...WORKFLOW_DETAIL.workflow, status: 'ARCHIVED' }),
+        populated: (m) => this.workflowStore.archiveWorkflow(m[1] ?? workflowId),
       },
       {
         method: 'GET',
@@ -465,8 +496,13 @@ export class MockBackend {
       {
         method: 'GET',
         pattern: /^\/routines\/([^/]+)$/,
-        populated: (m) => (m[1] === workflowId ? ROUTINE_DETAIL : notFound('сценарий')),
+        populated: (m) => this.workflowStore.getRoutineLegacy(m[1] ?? ''),
         empty: () => notFound('сценарий'),
+      },
+      {
+        method: 'DELETE',
+        pattern: /^\/routines\/([^/]+)$/,
+        populated: (m) => this.workflowStore.deleteWorkflow(m[1] ?? ''),
       },
       {
         method: 'PUT',

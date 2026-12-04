@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -32,6 +33,7 @@ import type { RequestOrigin } from '../auth/auth.types.js';
 import { Origin, RequireAction, scopeFromParam } from '../auth/decorators.js';
 import { DeprecatedRouteInterceptor } from '../common/deprecated-route.interceptor.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { WorkflowDeletionService } from './workflow-deletion.service.js';
 import { WorkflowsService } from './workflows.service.js';
 
 const idPipe = new ZodValidationPipe(IdSchema);
@@ -40,7 +42,10 @@ const idPipe = new ZodValidationPipe(IdSchema);
 @Controller('routines')
 @UseInterceptors(new DeprecatedRouteInterceptor('/api/v1/workflows'))
 export class RoutinesLegacyController {
-  constructor(private readonly routines: WorkflowsService) {}
+  constructor(
+    private readonly routines: WorkflowsService,
+    private readonly deletion: WorkflowDeletionService,
+  ) {}
 
   @Post()
   @RequireAction('edit')
@@ -130,5 +135,12 @@ export class RoutinesLegacyController {
   @RequireAction('edit', { scopes: scopeFromParam('routine') })
   archive(@Origin() origin: RequestOrigin, @Param('id', idPipe) id: string): Promise<Routine> {
     return this.routines.archive(origin.tenantId, id, { userId: origin.userId });
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @RequireAction('edit', { scopes: scopeFromParam('routine') })
+  async remove(@Origin() origin: RequestOrigin, @Param('id', idPipe) id: string): Promise<void> {
+    await this.deletion.deleteWorkflow(origin.tenantId, id, { userId: origin.userId });
   }
 }
