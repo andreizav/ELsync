@@ -19,6 +19,10 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "dev": "pnpm -r --parallel --if-present dev",
+    "dev:bg": "bash scripts/dev.sh start",
+    "dev:stop": "bash scripts/dev.sh stop",
+    "dev:restart": "bash scripts/dev.sh restart",
+    "dev:status": "bash scripts/dev.sh status",
     "dev:ui": "pnpm --filter @elsync/shared build && pnpm --filter web dev:ui",
     "ui:snap": "pnpm --filter @elsync/shared build && pnpm --filter web ui:snap"
   },

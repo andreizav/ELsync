@@ -1,0 +1,7 @@
+# Noise excluded from ripgrep / agent search & indexing (does not affect git)
+apps/server/src/generated/
+apps/ai-worker/.venv/
+docs/archive/
+reports/ui/
+.ai/*.log
+pnpm-lock.yaml

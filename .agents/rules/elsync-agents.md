@@ -1,3 +1,8 @@
+---
+trigger: model_decision
+description: Elsync agent changes and delegation — git worktree layout, path-allowlist, merge gates, post-merge steps, skills and 3-tier subagent delegation. Read when working on worktrees, agent_instructions, CLI orchestrators, skills or subagents.
+---
+
 # elsync — агентские изменения и делегирование (V3)
 
 Читать при работе с git worktree, `agent_instructions`, CLI-оркестраторами, скиллами и субагентами. Ядро правил — `elsync-core.md`.

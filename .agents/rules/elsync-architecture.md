@@ -1,3 +1,8 @@
+---
+trigger: model_decision
+description: Full Elsync architecture invariants and V2→V3 vocabulary map — data contract, Queue Mode, idempotency, Alert & Resume, Action/Tool, DB-First console, 3-Tier RAG. Read when changing engine, data model, queues, actions, chat/console or RAG code.
+---
+
 # elsync — архитектурные инварианты целиком (V3)
 
 Сокращённая версия — `elsync-core.md` §0–§1 (загружается всегда). Здесь — полный текст; читать при правке ядра, данных, очередей, Action, пульта или RAG.

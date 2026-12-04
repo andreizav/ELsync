@@ -3,7 +3,9 @@
 > Ядро правил (инварианты V3, Queue Mode, QuickJS, 3-Tier RAG, Chat-First, UI-First, безопасность, запреты) — единый источник истины:
 @.agents/rules/elsync-core.md
 
-> Документация проекта (читать точечно нужный раздел, не целиком):
+> Подробные правила по задаче (читать при необходимости): `.agents/rules/elsync-architecture.md`, `.agents/rules/elsync-agents.md`, `.agents/rules/elsync-conventions.md`.
+
+> Документация проекта (читать точечно нужный раздел через `rg -n`, не целиком; активный тикет — в `.ai/tasks.md`; логи — только `tail -n 50` / `rg -n "ERROR"`, dev-серверы — `pnpm dev:bg` / `dev:stop` / `dev:status` (`scripts/dev.sh`), логи в `/tmp/elsync-*.log`):
 > - Спецификация V3 (контракты `INodeExecutionData`, узлы, Queue Mode, песочница, RAG, БД, API, UI): `docs/spec.md`
 > - План рефакторинга V3 (тикеты `V3-00`…`V3-31`, ревизия Git, карта V2 → V3): `docs/v3-refactor-plan.md`
 > - Архив V2 (спека, план `U01`–`U09`; операционные детали CLI/превью/deploy нормативны отсюда): `docs/archive/`
