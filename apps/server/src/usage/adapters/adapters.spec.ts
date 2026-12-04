@@ -4,8 +4,9 @@ import type { LlmMessage } from '../../nodes/node-handler.js';
 import type { HttpFetchLike } from '../llm-http.js';
 import { AnthropicAdapter } from './anthropic.adapter.js';
 import { GeminiInteractionsAdapter } from './gemini-interactions.adapter.js';
-import { estimateInputTokens, FallbackableLlmError } from './llm-adapter.js';
+import { estimateInputTokens, FallbackableLlmError, parseRetryAfterMs } from './llm-adapter.js';
 import { OllamaAdapter } from './ollama.adapter.js';
+import { OpenAiCompatAdapter } from './openai-compat.adapter.js';
 
 interface Captured {
   url: string;
@@ -70,7 +71,10 @@ describe('AnthropicAdapter (V3-17): Prompt Caching и count_tokens', () => {
     ]);
     expect(calls[0]?.body['messages']).toEqual([
       { role: 'user', content: 'Привет' },
-      { role: 'assistant', content: 'Здравствуйте!' },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Здравствуйте!', cache_control: { type: 'ephemeral' } }],
+      },
       { role: 'user', content: 'Сводка за день?' },
     ]);
     expect(result).toEqual({
@@ -283,9 +287,45 @@ describe('OllamaAdapter (V3-17): /api/embed', () => {
   });
 });
 
-describe('estimateInputTokens', () => {
-  it('≈ 4 символа на токен, с округлением вверх', () => {
+describe('estimateInputTokens & parseRetryAfterMs', () => {
+  it('ASCII ≈ 4 символа/токен, кириллица ≈ 2 символа/токен', () => {
     expect(estimateInputTokens([{ role: 'user', content: 'abcde' }])).toBe(2);
+    expect(estimateInputTokens([{ role: 'user', content: 'Привет' }])).toBe(3);
     expect(estimateInputTokens([])).toBe(0);
+  });
+
+  it('parseRetryAfterMs разбирает секунды и ограничивает потолком', () => {
+    expect(parseRetryAfterMs('12')).toBe(12_000);
+    expect(parseRetryAfterMs('999')).toBe(300_000);
+    expect(parseRetryAfterMs(null)).toBeUndefined();
+  });
+});
+
+describe('OpenAiCompatAdapter: cached_tokens и max_tokens', () => {
+  it('вычитает prompt_tokens_details.cached_tokens из inputTokens и передаёт max_tokens', async () => {
+    const { fetchImpl, calls } = mockFetch(() => ({
+      body: {
+        choices: [{ message: { content: 'ok' } }],
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 40,
+          prompt_tokens_details: { cached_tokens: 750 },
+        },
+      },
+    }));
+    const res = await new OpenAiCompatAdapter(fetchImpl).complete({
+      baseUrl: 'http://127.0.0.1:4000',
+      apiKey: 'k',
+      modelId: 'gpt-4o',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxOutputTokens: 512,
+    });
+    expect(calls[0]?.body['max_tokens']).toBe(512);
+    expect(res.usage).toEqual({
+      inputTokens: 250,
+      outputTokens: 40,
+      cacheReadTokens: 750,
+      cacheWriteTokens: 0,
+    });
   });
 });

@@ -67,6 +67,7 @@ export class LlmGatewayService implements LlmGateway {
   private readonly gemini: GeminiInteractionsAdapter;
   private readonly ollama: OllamaAdapter;
   private readonly openAiCompat: OpenAiCompatAdapter;
+  private readonly providerCooldownUntil = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -318,7 +319,10 @@ export class LlmGatewayService implements LlmGateway {
         })
       : null;
     if (budgetCheck && this.budgets) {
-      const estimated = await this.estimateTokens(tenantId, candidates[0], request.messages);
+      const heuristic = estimateInputTokens(request.messages);
+      const estimated = this.budgets.isNearTokenLimit(budgetCheck, heuristic)
+        ? await this.estimateTokens(tenantId, candidates[0], request.messages)
+        : heuristic;
       const decision = this.budgets.decide(budgetCheck, estimated);
       if (decision.kind === 'local_only') {
         candidates = await this.localCandidates(tenantId, candidates);
@@ -338,7 +342,24 @@ export class LlmGatewayService implements LlmGateway {
       }
     }
 
-    for (const ref of candidates) {
+    const now = Date.now();
+    // При наличии нескольких кандидатов временно пропускаем провайдеры на 429-cooldown.
+    const activeCandidates =
+      candidates.length > 1
+        ? candidates.filter((ref) => {
+            const until = this.providerCooldownUntil.get(`${tenantId}:${ref.providerId}`);
+            return until === undefined || until <= now;
+          })
+        : candidates;
+    const orderedCandidates = activeCandidates.length > 0 ? activeCandidates : candidates;
+    if (orderedCandidates.length < candidates.length) {
+      lastFallbackErr = new FallbackableLlmError(
+        'LLM_RATE_LIMITED',
+        'Часть провайдеров временно пропущена из-за cooldown после HTTP 429',
+      );
+    }
+
+    for (const ref of orderedCandidates) {
       const provider = await this.prisma.aiProvider.findFirst({
         where: { id: ref.providerId, tenantId },
       });
@@ -362,6 +383,7 @@ export class LlmGatewayService implements LlmGateway {
           modelId: ref.modelId,
           messages: request.messages,
           schema: request.schema,
+          maxOutputTokens: request.maxOutputTokens,
         };
         const raw = sink
           ? await this.invokeProviderAdapterStream(adapterParams, sink)
@@ -421,6 +443,13 @@ export class LlmGatewayService implements LlmGateway {
           );
         }
         if (error instanceof FallbackableLlmError) {
+          if (error.code === 'LLM_RATE_LIMITED') {
+            const cooldownMs = Math.min(120_000, Math.max(1_000, error.retryAfterMs ?? 15_000));
+            this.providerCooldownUntil.set(
+              `${tenantId}:${ref.providerId}`,
+              Date.now() + cooldownMs,
+            );
+          }
           this.logger.warn(
             `Fallback после ${provider.type}/${ref.modelId}: ${error.code} (${error.message})`,
           );
@@ -446,6 +475,7 @@ export class LlmGatewayService implements LlmGateway {
     modelId: string;
     messages: readonly LlmMessage[];
     schema?: JsonSchema | undefined;
+    maxOutputTokens?: number | undefined;
   }): Promise<AdapterCompleteResult> {
     switch (params.providerType) {
       case 'ANTHROPIC':
@@ -463,6 +493,7 @@ export class LlmGatewayService implements LlmGateway {
           modelId: params.modelId,
           messages: params.messages,
           schema: params.schema,
+          ...(params.maxOutputTokens !== undefined && { maxTokens: params.maxOutputTokens }),
         });
     }
   }
@@ -475,6 +506,7 @@ export class LlmGatewayService implements LlmGateway {
       modelId: string;
       messages: readonly LlmMessage[];
       schema?: JsonSchema | undefined;
+      maxOutputTokens?: number | undefined;
     },
     onDelta: LlmDeltaSink,
   ): Promise<AdapterCompleteResult> {
@@ -499,6 +531,7 @@ export class LlmGatewayService implements LlmGateway {
           apiKey: params.apiKey,
           modelId: params.modelId,
           messages: params.messages,
+          ...(params.maxOutputTokens !== undefined && { maxTokens: params.maxOutputTokens }),
         })) {
           if (chunk.delta) {
             text += chunk.delta;
@@ -648,6 +681,7 @@ function modelRefRequest(
     purpose: request.purpose ?? 'element_runtime',
     messages: request.messages,
     ...(request.schema !== undefined && { schema: request.schema }),
+    ...(request.maxOutputTokens !== undefined && { maxOutputTokens: request.maxOutputTokens }),
     ...(request.routineId !== undefined && { routineId: request.routineId }),
     ...(request.runId !== undefined && { runId: request.runId }),
     ...(request.nodeId !== undefined && { nodeId: request.nodeId }),

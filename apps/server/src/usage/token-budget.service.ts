@@ -204,6 +204,31 @@ export class TokenBudgetService {
     }
   }
 
+  /**
+   * Нужно ли вызывать точный `count_tokens` у провайдера: делаем это только в пограничной зоне
+   * (≥ threshold от maxTokens с учётом запаса ×1.5 к эвристике), чтобы не удваивать RPM.
+   */
+  isNearTokenLimit(check: BudgetCheck, heuristicTokens: number, threshold = 0.85): boolean {
+    const conservative = Math.ceil(heuristicTokens * 1.5);
+    return check.windows.some(
+      (w) =>
+        w.row.maxTokens !== null && (w.used.tokens + conservative) / w.row.maxTokens >= threshold,
+    );
+  }
+
+  /** Минимальный остаток бюджета в $ среди окон с заданным `maxCostUsd`, либо `null`. */
+  remainingCostUsd(check: BudgetCheck): number | null {
+    let minRemaining: number | null = null;
+    for (const w of check.windows) {
+      if (w.row.maxCostUsd === null) continue;
+      const limit = Number(w.row.maxCostUsd);
+      if (!Number.isFinite(limit) || limit <= 0) continue;
+      const remaining = Math.max(0, limit - w.used.costUsd);
+      minRemaining = minRemaining === null ? remaining : Math.min(minRemaining, remaining);
+    }
+    return minRemaining;
+  }
+
   /** Событие при переключении на локальную модель (100 % у `switch_to_local`). */
   notifyLocalSwitch(
     check: BudgetCheck,

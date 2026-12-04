@@ -24,7 +24,11 @@ export class OpenAiCompatAdapter {
     await assertAdapterHttpResponse(res);
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string; refusal?: string } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+      };
     };
     const choice = json.choices?.[0]?.message;
     if (choice?.refusal) {
@@ -32,13 +36,15 @@ export class OpenAiCompatAdapter {
     }
     const text = choice?.content ?? '';
     const data = structuredData(text, params.schema);
+    const promptTokens = json.usage?.prompt_tokens ?? 0;
+    const cached = json.usage?.prompt_tokens_details?.cached_tokens ?? 0;
     return {
       text,
       ...(data !== undefined && { data }),
       usage: {
-        inputTokens: json.usage?.prompt_tokens ?? 0,
+        inputTokens: Math.max(0, promptTokens - cached),
         outputTokens: json.usage?.completion_tokens ?? 0,
-        cacheReadTokens: 0,
+        cacheReadTokens: cached,
         cacheWriteTokens: 0,
       },
     };
@@ -61,11 +67,16 @@ export class OpenAiCompatAdapter {
     let text = '';
     let inputTokens = 0;
     let outputTokens = 0;
+    let cacheReadTokens = 0;
     for await (const evt of readSseEvents(res, 'OPENAI_COMPAT')) {
       if (evt.data === '[DONE]') break;
       const chunk = parseStreamJson(evt.data, 'OPENAI_COMPAT') as {
         choices?: Array<{ delta?: { content?: string | null; refusal?: string | null } }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          prompt_tokens_details?: { cached_tokens?: number };
+        } | null;
       };
       const delta = chunk.choices?.[0]?.delta;
       if (delta?.refusal) throw new FallbackableLlmError('LLM_REFUSAL', delta.refusal);
@@ -74,7 +85,10 @@ export class OpenAiCompatAdapter {
         onDelta(delta.content);
       }
       if (chunk.usage) {
-        inputTokens = chunk.usage.prompt_tokens ?? inputTokens;
+        const promptTokens = chunk.usage.prompt_tokens ?? 0;
+        const cached = chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
+        cacheReadTokens = cached;
+        inputTokens = Math.max(0, promptTokens - cached);
         outputTokens = chunk.usage.completion_tokens ?? outputTokens;
       }
     }
@@ -82,7 +96,7 @@ export class OpenAiCompatAdapter {
     return {
       text,
       ...(data !== undefined && { data }),
-      usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens: 0 },
     };
   }
 
@@ -104,6 +118,7 @@ export class OpenAiCompatAdapter {
         body: JSON.stringify({
           model: params.modelId,
           messages: params.messages,
+          ...(params.maxOutputTokens !== undefined && { max_tokens: params.maxOutputTokens }),
           ...(params.schema && {
             response_format: {
               type: 'json_schema',

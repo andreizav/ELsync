@@ -56,6 +56,9 @@ export const CLAUDE_READONLY_DISALLOWED_TOOLS = [
   'Read(**/secrets/**)',
 ].join(',');
 
+export const DEFAULT_CLAUDE_WORKTREE_MAX_TURNS = 40;
+export const DEFAULT_CLAUDE_READONLY_MAX_TURNS = 10;
+
 export interface CliArgsBuildInput {
   prompt: string;
   mcpConfigPath: string;
@@ -63,12 +66,16 @@ export interface CliArgsBuildInput {
   kind?: AgentJobKind | AgentJobKindV3 | undefined;
   modelId?: string | null | undefined;
   resumeSessionId?: string | null | undefined;
+  maxTurns?: number | undefined;
+  maxBudgetUsd?: number | undefined;
 }
 
 export interface CliReadOnlyChatArgsInput {
   prompt: string;
   systemPrompt: string;
   modelId?: string | null | undefined;
+  maxTurns?: number | undefined;
+  maxBudgetUsd?: number | undefined;
 }
 
 export interface AgentSystemPromptInput {
@@ -124,7 +131,17 @@ export function buildClaudeCliArgs(input: CliArgsBuildInput): string[] {
     input.mcpConfigPath,
     '--append-system-prompt',
     input.systemPrompt,
+    '--max-turns',
+    String(input.maxTurns ?? DEFAULT_CLAUDE_WORKTREE_MAX_TURNS),
   ];
+
+  if (
+    input.maxBudgetUsd !== undefined &&
+    Number.isFinite(input.maxBudgetUsd) &&
+    input.maxBudgetUsd > 0
+  ) {
+    extraFlags.push('--max-budget-usd', input.maxBudgetUsd.toFixed(4));
+  }
 
   const trimmedResume = input.resumeSessionId?.trim();
   if (trimmedResume) {
@@ -139,7 +156,7 @@ export function buildClaudeCliArgs(input: CliArgsBuildInput): string[] {
  * `--permission-mode plan`, `--allowedTools Read,Glob,Grep`, без Edit/Write/Bash и без `--mcp-config`.
  */
 export function buildClaudeReadOnlyChatArgs(input: CliReadOnlyChatArgsInput): string[] {
-  return buildCliBaseArgs(input.prompt, input.modelId, [
+  const extraFlags: string[] = [
     '--permission-mode',
     'plan',
     '--allowedTools',
@@ -148,7 +165,17 @@ export function buildClaudeReadOnlyChatArgs(input: CliReadOnlyChatArgsInput): st
     CLAUDE_READONLY_DISALLOWED_TOOLS,
     '--append-system-prompt',
     input.systemPrompt,
-  ]);
+    '--max-turns',
+    String(input.maxTurns ?? DEFAULT_CLAUDE_READONLY_MAX_TURNS),
+  ];
+  if (
+    input.maxBudgetUsd !== undefined &&
+    Number.isFinite(input.maxBudgetUsd) &&
+    input.maxBudgetUsd > 0
+  ) {
+    extraFlags.push('--max-budget-usd', input.maxBudgetUsd.toFixed(4));
+  }
+  return buildCliBaseArgs(input.prompt, input.modelId, extraFlags);
 }
 
 function coreSkillsForKind(kind: AgentJobKind | AgentJobKindV3): string[] {

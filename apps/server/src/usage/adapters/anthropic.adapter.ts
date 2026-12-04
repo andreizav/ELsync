@@ -50,7 +50,7 @@ export class AnthropicAdapter {
         headers: this.headers(params.apiKey),
         body: JSON.stringify({
           model: params.modelId,
-          max_tokens: MAX_TOKENS,
+          max_tokens: params.maxOutputTokens ?? MAX_TOKENS,
           ...this.promptBody(params),
           ...(params.schema && {
             output_config: { format: { type: 'json_schema', schema: params.schema } },
@@ -111,7 +111,7 @@ export class AnthropicAdapter {
         headers: this.headers(params.apiKey),
         body: JSON.stringify({
           model: params.modelId,
-          max_tokens: MAX_TOKENS,
+          max_tokens: params.maxOutputTokens ?? MAX_TOKENS,
           stream: true,
           ...this.promptBody(params),
           ...(params.schema && {
@@ -199,14 +199,25 @@ export class AnthropicAdapter {
 
   private promptBody(params: Pick<AdapterCompleteParams, 'messages'>): {
     system?: AnthropicTextBlock[];
-    messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+    messages: Array<{ role: 'user' | 'assistant'; content: string | AnthropicTextBlock[] }>;
   } {
     const system = params.messages
       .filter((m) => m.role === 'system')
       .map((m) => m.content)
       .join('\n\n');
-    const messages = params.messages.flatMap((m) =>
+    const turns = params.messages.flatMap((m) =>
       m.role === 'system' ? [] : [{ role: m.role, content: m.content }],
+    );
+    const messages: Array<{
+      role: 'user' | 'assistant';
+      content: string | AnthropicTextBlock[];
+    }> = turns.map((m, idx) =>
+      turns.length >= 3 && idx === turns.length - 2
+        ? {
+            role: m.role,
+            content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }],
+          }
+        : m,
     );
     return {
       ...(system.length > 0 && {

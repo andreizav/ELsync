@@ -90,6 +90,33 @@ interface ChatUserTurn {
   replyLength?: ChatReplyLength;
 }
 
+/** Потолки выходных токенов для провайдера в зависимости от запрошенной длины ответа. */
+const REPLY_MAX_OUTPUT_TOKENS: Record<ChatReplyLength, number> = {
+  short: 600,
+  normal: 2048,
+  long: 4096,
+};
+
+const MAX_CONTEXT_ROUTINES = 60;
+const MAX_CONTEXT_ELEMENTS = 80;
+const MAX_CONTEXT_SETTINGS = 80;
+const PROJECT_CONTEXT_MAX_CHARS = 24_000;
+const VISUAL_GRAPH_KEYS = new Set(['position', 'x', 'y', 'ui', 'viewport', 'dimensions', 'style']);
+
+/** Удаляет визуальные координаты/стили графа перед сериализацией в промпт (экономия токенов). */
+function stripVisualGraphFields(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripVisualGraphFields);
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (VISUAL_GRAPH_KEYS.has(k)) continue;
+      out[k] = stripVisualGraphFields(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 /** Подсказка длины в пользовательской реплике (не в системном контракте — кэш промпта сохраняется). */
 const REPLY_LENGTH_HINTS: Record<ChatReplyLength, string | undefined> = {
   short: 'Ответь кратко: 1–3 предложения, без вступлений и повторов.',
@@ -221,7 +248,7 @@ export class ChatEngineService {
       if (thread.accessMode === 'work') {
         await this.assertWorkAllowedForThread(tenantId, thread);
       }
-      const contextXml = await this.buildReadonlyProjectContext(
+      const { staticXml, dynamicXml } = await this.buildReadonlyProjectContext(
         tenantId,
         thread,
         userRow.content,
@@ -230,9 +257,22 @@ export class ChatEngineService {
       const user: ChatUserTurn = { ...userRow, replyLength: job.replyLength };
       const generated =
         thread.target.type === 'cli'
-          ? await this.generateWithCli(tenantId, thread, window, contextXml, user, emit)
-          : await this.generateWithProvider(tenantId, thread, window, contextXml, user, (d) =>
-              emit(extractor.push(d)),
+          ? await this.generateWithCli(
+              tenantId,
+              thread,
+              window,
+              `${staticXml}\n\n${dynamicXml}`,
+              user,
+              emit,
+            )
+          : await this.generateWithProvider(
+              tenantId,
+              thread,
+              window,
+              staticXml,
+              dynamicXml,
+              user,
+              (d) => emit(extractor.push(d)),
             );
       const workPromptCard: ChatCard | null =
         thread.accessMode === 'work' && generated.reply.workPrompt
@@ -295,6 +335,7 @@ export class ChatEngineService {
     tenantId: string,
     thread: ChatThread,
     window: readonly WindowMessage[],
+    staticContextXml: string,
     contextXml: string,
     user: ChatUserTurn,
     onDelta: (delta: string) => void,
@@ -310,12 +351,14 @@ export class ChatEngineService {
     const work = thread.accessMode === 'work';
     const messages = buildChatPrompt({
       systemContract: work ? CHAT_WORK_PLAN_SYSTEM_CONTRACT : CHAT_SYSTEM_CONTRACT,
+      staticContextXml,
       rollingSummary: thread.rollingSummary ?? null,
       threadId: thread.id,
       window,
       contextXml,
       userMessage: userMessageForPrompt(user),
     });
+    const maxOutputTokens = REPLY_MAX_OUTPUT_TOKENS[user.replyLength ?? 'normal'];
     const res = await this.llmGateway.streamWithModelRef(
       tenantId,
       { providerId: thread.target.providerId, modelId: thread.target.modelId },
@@ -323,6 +366,7 @@ export class ChatEngineService {
         purpose: 'routine_build',
         messages,
         schema: work ? CHAT_WORK_RESPONSE_SCHEMA : CHAT_RESPONSE_SCHEMA,
+        maxOutputTokens,
         ...(thread.routineId !== undefined && { routineId: thread.routineId }),
         budget: { sessionId: thread.id },
       },
@@ -396,6 +440,7 @@ export class ChatEngineService {
       args,
       explicitModelId: thread.target.modelId ?? null,
       routineId: thread.routineId ?? null,
+      sessionId: thread.id,
     });
     if (!outcome.ok) {
       throw new ElsyncError(
@@ -481,27 +526,49 @@ export class ChatEngineService {
         messages: rows,
       });
       const budget = { sessionId: thread.id };
-      const profile = await this.prisma.modelProfile.findUnique({
-        where: { tenantId_purpose: { tenantId, purpose: 'subagent_tier1' } },
-        select: { primary: true },
-      });
+      const [tier1Profile, tier2Profile] = await Promise.all([
+        this.prisma.modelProfile.findUnique({
+          where: { tenantId_purpose: { tenantId, purpose: 'subagent_tier1' } },
+          select: { primary: true },
+        }),
+        this.prisma.modelProfile.findUnique({
+          where: { tenantId_purpose: { tenantId, purpose: 'subagent_tier2' } },
+          select: { primary: true },
+        }),
+      ]);
       let text: string;
-      if (profile?.primary) {
+      if (tier1Profile?.primary) {
         text = (
-          await this.llmGateway.complete({ tenantId, purpose: 'subagent_tier1', messages, budget })
+          await this.llmGateway.complete({
+            tenantId,
+            purpose: 'subagent_tier1',
+            messages,
+            maxOutputTokens: 512,
+            budget,
+          })
+        ).text;
+      } else if (tier2Profile?.primary) {
+        text = (
+          await this.llmGateway.complete({
+            tenantId,
+            purpose: 'subagent_tier2',
+            messages,
+            maxOutputTokens: 512,
+            budget,
+          })
         ).text;
       } else if (thread.target.type === 'provider') {
         text = (
           await this.llmGateway.completeWithModelRef(
             tenantId,
             { providerId: thread.target.providerId, modelId: thread.target.modelId },
-            { purpose: 'subagent_tier1', messages, budget },
+            { purpose: 'subagent_tier1', messages, maxOutputTokens: 512, budget },
             'api',
           )
         ).text;
       } else {
         this.logger.warn(
-          `rollingSummary треда ${thread.id} не обновлён: профиль subagent_tier1 не настроен`,
+          `rollingSummary треда ${thread.id} не обновлён: профили subagent_tier1/tier2 не настроены`,
         );
         return;
       }
@@ -521,7 +588,7 @@ export class ChatEngineService {
     thread: ChatThread,
     userText: string,
     consoleContext?: ConsoleContext,
-  ): Promise<string> {
+  ): Promise<{ staticXml: string; dynamicXml: string }> {
     const focusId = focusedWorkflowId(thread.routineId, consoleContext);
     const [folders, routines, elements, settings, focusedRoutine] = await Promise.all([
       this.prisma.folder.findMany({
@@ -569,34 +636,50 @@ export class ChatEngineService {
       this.logger.debug(`Qdrant недоступен для контекста чата: ${describeError(error)}`);
     }
 
-    const summary = {
-      // V3-11a: где пользователь в системе — ассистент подстраивает ответ под экран.
-      consoleContext: consoleContextForPrompt(consoleContext),
+    const staticCatalog = {
       folders,
-      routines,
-      focusedRoutine: focusedRoutine
-        ? {
-            id: focusedRoutine.id,
-            slug: focusedRoutine.slug,
-            name: focusedRoutine.name,
-            graph:
-              focusedRoutine.publishedVersion?.graph ?? focusedRoutine.draftVersion?.graph ?? null,
-          }
-        : null,
-      elements: elements.map((e) => ({
+      routines: routines.slice(0, MAX_CONTEXT_ROUTINES),
+      ...(routines.length > MAX_CONTEXT_ROUTINES && { routinesTotal: routines.length }),
+      elements: elements.slice(0, MAX_CONTEXT_ELEMENTS).map((e) => ({
         key: e.key,
         version: e.version,
         kind: e.kind,
         name: e.name,
       })),
-      settingKeys: settings,
+      ...(elements.length > MAX_CONTEXT_ELEMENTS && { elementsTotal: elements.length }),
+      settingKeys: settings.slice(0, MAX_CONTEXT_SETTINGS),
+      ...(settings.length > MAX_CONTEXT_SETTINGS && { settingKeysTotal: settings.length }),
+    };
+
+    const rawGraph =
+      focusedRoutine?.publishedVersion?.graph ?? focusedRoutine?.draftVersion?.graph ?? null;
+    const dynamicSummary = {
+      // V3-11a: где пользователь в системе — ассистент подстраивает ответ под экран.
+      consoleContext: consoleContextForPrompt(consoleContext),
+      focusedRoutine: focusedRoutine
+        ? {
+            id: focusedRoutine.id,
+            slug: focusedRoutine.slug,
+            name: focusedRoutine.name,
+            graph: rawGraph ? stripVisualGraphFields(rawGraph) : null,
+          }
+        : null,
       similarExperience: experienceHits,
     };
 
-    return wrapExternalData({
-      source: 'project_context',
-      id: thread.id,
-      content: JSON.stringify(summary),
-    });
+    return {
+      staticXml: wrapExternalData({
+        source: 'project_catalog',
+        id: tenantId,
+        content: JSON.stringify(staticCatalog),
+        maxChars: PROJECT_CONTEXT_MAX_CHARS,
+      }),
+      dynamicXml: wrapExternalData({
+        source: 'project_context',
+        id: thread.id,
+        content: JSON.stringify(dynamicSummary),
+        maxChars: PROJECT_CONTEXT_MAX_CHARS,
+      }),
+    };
   }
 }

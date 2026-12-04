@@ -13,6 +13,12 @@ import { wrapExternalData } from '../security/external-data.js';
  */
 export const WINDOW_MIN = 6;
 export const SUMMARY_STEP = 4;
+export const WINDOW_MESSAGE_MAX_CHARS = 8_000;
+
+function truncateWindowContent(content: string): string {
+  if (content.length <= WINDOW_MESSAGE_MAX_CHARS) return content;
+  return `${content.slice(0, WINDOW_MESSAGE_MAX_CHARS)}\n[elsync: truncated ${content.length - WINDOW_MESSAGE_MAX_CHARS} chars in history]`;
+}
 
 export interface WindowMessage {
   id: string;
@@ -46,6 +52,8 @@ export function summaryFoldRange(
 
 export interface ChatPromptInput {
   systemContract: string;
+  /** Стабильный кэшируемый контекст проекта (каталоги), добавляется к `system` для Prompt Caching. */
+  staticContextXml?: string;
   rollingSummary: string | null;
   threadId: string;
   window: readonly WindowMessage[];
@@ -62,17 +70,21 @@ export interface ChatPromptInput {
 }
 
 /**
- * Сообщения для модели. Всё переменное (сводка, контекст, запрос) — в последней реплике `user`,
- * чтобы системный блок оставался неизменным и читался из кэша провайдера.
+ * Сообщения для модели. Стабильный системный контракт (+ статический каталог при наличии)
+ * кэшируется провайдером, а всё переменное (сводка, динамический контекст, запрос) — в последней
+ * реплике `user`.
  */
 export function buildChatPrompt(input: ChatPromptInput): LlmMessage[] {
-  const history = dropLeadingAssistant(input.window).map((m) => ({
-    role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-    content:
-      m.role === 'assistant'
-        ? m.content
-        : wrapExternalData({ source: 'chat_history', id: m.id, content: m.content }),
-  }));
+  const history = dropLeadingAssistant(input.window).map((m) => {
+    const trimmed = truncateWindowContent(m.content);
+    return {
+      role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+      content:
+        m.role === 'assistant'
+          ? trimmed
+          : wrapExternalData({ source: 'chat_history', id: m.id, content: trimmed }),
+    };
+  });
   const parts = [
     ...(input.rollingSummary
       ? [
@@ -107,8 +119,11 @@ export function buildChatPrompt(input: ChatPromptInput): LlmMessage[] {
       : []),
     ...(input.userMessage.lengthHint ? [input.userMessage.lengthHint] : []),
   ];
+  const systemContent = input.staticContextXml
+    ? `${input.systemContract}\n\n${input.staticContextXml}`
+    : input.systemContract;
   return [
-    { role: 'system', content: input.systemContract },
+    { role: 'system', content: systemContent },
     ...history,
     { role: 'user', content: parts.join('\n\n') },
   ];
