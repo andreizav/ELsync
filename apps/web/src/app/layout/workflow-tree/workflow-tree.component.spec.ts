@@ -52,4 +52,23 @@ describe('WorkflowTreeComponent', () => {
     const root = (await render()).nativeElement as HTMLElement;
     expect(root.querySelector('[data-testid="create-workflow-btn"]')).not.toBeNull();
   });
+  it('пустая папка предлагает создать сценарий прямо в ней', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkflowTreeComponent],
+      providers: provideWebTest(),
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkflowTreeComponent);
+    fixture.componentRef.setInput('folders', [
+      { id: 'f-empty', name: 'rule1', parentId: null, sortOrder: 0, children: [], routines: [] },
+    ]);
+    await fixture.whenStable();
+    const picked: string[] = [];
+    fixture.componentInstance.createWorkflowIn.subscribe((id) => picked.push(id));
+    const btn = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '[data-testid="tree-create-workflow-here"]',
+    );
+    expect(btn).not.toBeNull();
+    btn?.click();
+    expect(picked).toEqual(['f-empty']);
+  });
 });

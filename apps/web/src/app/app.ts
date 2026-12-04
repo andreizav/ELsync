@@ -315,6 +315,7 @@ const PHONE_DOCK_QUERY = '(min-width: 1280px)';
                 (createFolder)="dialogs.openCreateFolder()"
                 (openCatalog)="dialogs.openCatalog()"
                 (createWorkflow)="dialogs.openCreateWorkflow()"
+                (createWorkflowIn)="dialogs.openCreateWorkflow({ folderId: $event })"
                 (renameWorkflow)="dialogs.openRenameWorkflow($event.id, $event.name)"
                 (archiveWorkflow)="onArchiveWorkflow($event)"
                 (exportWorkflow)="exportWorkflowById($event)"

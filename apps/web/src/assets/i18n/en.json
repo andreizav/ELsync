@@ -61,6 +61,8 @@
   "TREE": {
     "SIDEBAR_LABEL": "Folders and workflows tree",
     "EMPTY": "No folders or workflows yet",
+    "FOLDER_EMPTY": "No workflows in this folder",
+    "CREATE_WORKFLOW_HERE": "+ Create workflow here",
     "ADD_FOLDER": "New folder",
     "CATALOG": "Node catalog",
     "CREATE_WORKFLOW": "+ Create workflow",
