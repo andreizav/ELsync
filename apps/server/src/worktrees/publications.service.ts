@@ -234,6 +234,9 @@ export class PublicationsService {
         { status: 404 },
       );
     }
+    if (publication.jobId) {
+      await this.worktrees.emitInstructionViewForJob(tenantId, publication.jobId);
+    }
     return { publication, revertCommit };
   }
 }

@@ -9,8 +9,31 @@ import {
 import { z } from 'zod';
 import type { AgentInstruction, AgentJob } from '../generated/prisma/client.js';
 
+export const AGENT_INSTRUCTION_JOB_SELECT = {
+  id: true,
+  status: true,
+  summary: true,
+  error: true,
+  worktree: {
+    select: {
+      id: true,
+      branch: true,
+      previewUrl: true,
+      mergeCommit: true,
+      revertCommit: true,
+    },
+  },
+} as const;
+
 export type AgentInstructionJobSummary = Pick<AgentJob, 'id' | 'status' | 'error'> & {
-  worktree?: { branch: string } | null;
+  summary?: string | null;
+  worktree?: {
+    id?: string;
+    branch: string;
+    previewUrl?: string | null;
+    mergeCommit?: string | null;
+    revertCommit?: string | null;
+  } | null;
 };
 
 function deriveInstructionStatus(
@@ -62,6 +85,7 @@ export function toAgentInstructionView(
   const storedRuns = parseStoredSubagentRuns(row.subagentRunsJson);
   const subagentRuns = storedRuns.length > 0 ? storedRuns : [...liveRuns];
   const jobError = extractJobErrorMessage(job?.error);
+  const mergeCommit = job?.worktree?.mergeCommit ?? null;
 
   return {
     id: row.id,
@@ -78,11 +102,14 @@ export function toAgentInstructionView(
     agentJobId: row.agentJobId,
     jobStatus,
     gitBranch: row.gitBranch ?? job?.worktree?.branch ?? null,
-    previewUrl: row.previewUrl,
+    previewUrl: job?.worktree?.previewUrl ?? row.previewUrl,
     subagentRuns,
     logFileUri: row.logFileUri,
-    resultSummary: row.resultSummary,
+    resultSummary: job?.summary ?? row.resultSummary,
     error: status === 'FAILED' ? (jobError ?? row.resultSummary) : null,
+    publicationId: mergeCommit && job?.worktree?.id ? job.worktree.id : null,
+    mergeCommit,
+    revertCommit: job?.worktree?.revertCommit ?? null,
     createdAt: row.createdAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
   };

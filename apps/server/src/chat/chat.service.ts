@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
+  canRoleUseChatWork,
+  orchestratorForChatTarget,
   type ChatCard,
   type ChatMessage,
   type ChatTarget,
@@ -8,6 +10,7 @@ import {
   type CreateChatThreadRequest,
   type PostChatMessageRequest,
   type PostChatMessageResponse,
+  type Role,
   type UpdateChatThreadRequest,
   parseChatAccessCommand,
   type ChatAccessMode,
@@ -111,6 +114,7 @@ export class ChatService {
     tenantId: string,
     id: string,
     body: UpdateChatThreadRequest,
+    role: Role = 'OWNER',
   ): Promise<ChatThread> {
     const existing = await this.prisma.chatThread.findFirst({ where: { id, tenantId } });
     if (!existing) {
@@ -127,7 +131,7 @@ export class ChatService {
     }
     const nextTarget = body.target ?? toChatThreadDto(existing).target;
     if (body.accessMode === 'work') {
-      await this.assertWorkAllowed(tenantId, nextTarget);
+      await this.assertWorkAllowed(tenantId, nextTarget, role);
     }
     // Новая цель без права `/work` (провайдер или CLI-модель «только чтение») возвращает `read`.
     const dropWork =
@@ -183,11 +187,12 @@ export class ChatService {
     threadId: string,
     body: PostChatMessageRequest,
     actor: AuditActor = {},
+    role: Role = 'OWNER',
   ): Promise<PostChatMessageResponse> {
     const thread = await this.getThread(tenantId, threadId);
 
     const accessMode = parseChatAccessCommand(body.text);
-    if (accessMode) return this.switchAccessMode(tenantId, thread, accessMode);
+    if (accessMode) return this.switchAccessMode(tenantId, thread, accessMode, role);
 
     const commandReply = await this.tryChatCommand(tenantId, thread.id, body, actor);
     if (commandReply) return commandReply;
@@ -195,41 +200,90 @@ export class ChatService {
     return this.enqueueReadOnlyReply(tenantId, thread, body);
   }
 
-  /** `/work` разрешён только CLI-модели с правом WORK (Настройки → CLI-агенты → права в чате). */
-  private async workAllowedFor(tenantId: string, target: ChatThread['target']): Promise<boolean> {
-    if (target.type !== 'cli') return false;
-    return this.cliAgents.isChatWorkAllowed(tenantId, target.agent, target.modelId);
+  /**
+   * Режим `/work` разрешён ролям `OWNER | ADMIN` и моделям, для которых подключён CLI-оркестратор
+   * и включено право WORK в Настройках → CLI-агенты.
+   */
+  private async resolveWorkTarget(
+    tenantId: string,
+    target: ChatThread['target'],
+  ): Promise<{ ok: true; agent: 'claude_cli' | 'gemini_cli'; modelId?: string } | { ok: false }> {
+    if (target.type === 'cli') {
+      return {
+        ok: true,
+        agent: target.agent,
+        ...(target.modelId !== undefined && { modelId: target.modelId }),
+      };
+    }
+    const provider = await this.prisma.aiProvider.findFirst({
+      where: { id: target.providerId, tenantId },
+      select: { type: true },
+    });
+    const choice = orchestratorForChatTarget(target, provider?.type);
+    if (!choice.ok) return { ok: false };
+    await this.cliAgents.ensureDiscovered(tenantId);
+    const cliType = choice.agent === 'gemini_cli' ? 'GEMINI_CLI' : 'CLAUDE_CLI';
+    const cliRow = await this.prisma.cliAgent.findFirst({
+      where: { tenantId, type: cliType },
+      select: { lastCheckOk: true },
+    });
+    if (!cliRow || cliRow.lastCheckOk === false) return { ok: false };
+    return {
+      ok: true,
+      agent: choice.agent,
+      ...(choice.modelId !== undefined && { modelId: choice.modelId }),
+    };
   }
 
-  private async assertWorkAllowed(tenantId: string, target: ChatThread['target']): Promise<void> {
-    if (target.type !== 'cli') {
+  private async workAllowedFor(tenantId: string, target: ChatThread['target']): Promise<boolean> {
+    const resolved = await this.resolveWorkTarget(tenantId, target);
+    if (!resolved.ok) return false;
+    return this.cliAgents.isChatWorkAllowed(tenantId, resolved.agent, resolved.modelId);
+  }
+
+  private async assertWorkAllowed(
+    tenantId: string,
+    target: ChatThread['target'],
+    role: Role = 'OWNER',
+  ): Promise<void> {
+    if (!canRoleUseChatWork(role)) {
+      throw new ElsyncError(
+        'CHAT_WORK_ROLE_FORBIDDEN',
+        'Вашей роли не разрешён режим /work и внесение изменений',
+        { role },
+        { status: 403 },
+      );
+    }
+    const resolved = await this.resolveWorkTarget(tenantId, target);
+    if (!resolved.ok) {
       throw new ElsyncError(
         'CHAT_WORK_TARGET_INVALID',
-        'Режим /work доступен только с CLI-агентом: выберите CLI-модель в селекторе',
+        'Режим /work недоступен для этой модели: нет подключённого CLI-оркестратора',
         { targetType: target.type },
         { status: 409 },
       );
     }
-    if (!(await this.workAllowedFor(tenantId, target))) {
+    if (!(await this.cliAgents.isChatWorkAllowed(tenantId, resolved.agent, resolved.modelId))) {
       throw new ElsyncError(
         'CHAT_WORK_NOT_ALLOWED',
         'Этой модели разрешено только чтение: права меняются в Настройки → CLI-агенты',
-        { agent: target.agent, modelId: target.modelId ?? null },
+        { agent: resolved.agent, modelId: resolved.modelId ?? null },
         { status: 403 },
       );
     }
   }
 
   /**
-   * `/work` — CLI-агент правит репозиторий в ветке-worktree треда; `/read` — только чтение.
+   * `/work` — режим подготовки промпта-задач на исполнение в новом worktree; `/read` — чтение.
    * В ленту ничего не пишется: смену режима показывает индикатор композера (ответ — тред).
    */
   private async switchAccessMode(
     tenantId: string,
     thread: ChatThread,
     accessMode: ChatAccessMode,
+    role: Role = 'OWNER',
   ): Promise<PostChatMessageResponse> {
-    if (accessMode === 'work') await this.assertWorkAllowed(tenantId, thread.target);
+    if (accessMode === 'work') await this.assertWorkAllowed(tenantId, thread.target, role);
     const updated = await this.prisma.chatThread.update({
       where: { id: thread.id, tenantId },
       data: { mode: accessMode === 'work' ? 'FILE_WRITE' : 'CHAT_ONLY' },

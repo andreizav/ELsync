@@ -9,13 +9,9 @@ import {
   output,
   signal,
 } from '@angular/core';
-import {
-  DEFAULT_CLI_CHAT_ACCESS,
-  type ChatAccessMode,
-  type CliAgentView,
-  type CliChatAccess,
-} from '@elsync/shared';
-import { isChatCapableModelId } from '@elsync/shared/console-core';
+import type { ChatAccessMode, CliAgentView, CliChatAccess } from '@elsync/shared';
+import { DEFAULT_CLI_CHAT_ACCESS, isChatCapableModelId } from '@elsync/shared/console-core';
+import { orchestratorForChatTarget } from '@elsync/shared/orchestrator';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ApiService } from '../../../core/api.service';
 import { apiErrorMessage } from '../../../core/api-error';
@@ -134,18 +130,33 @@ export class CliChatAccessComponent {
 
   readonly rows = computed<AccessRow[]>(() => {
     const agent = this.agent();
+    const kind = agent.type === 'GEMINI_CLI' ? 'gemini_cli' : 'claude_cli';
     const local =
       agent.authMode === 'local_provider'
         ? this.localModels()
             .filter((m) => m.ref.providerId === agent.localProviderId)
             .map((m) => ({ modelId: m.ref.modelId, label: m.label }))
         : [];
+    const providerMapped = this.connectedModels
+      .options()
+      .filter((opt) => {
+        if (opt.target.type !== 'provider') return false;
+        const choice = orchestratorForChatTarget(opt.target, opt.providerType);
+        return choice.ok && choice.agent === kind;
+      })
+      .map((opt) => ({
+        modelId: opt.target.type === 'provider' ? opt.target.modelId : '',
+        label: opt.label,
+      }))
+      .filter((r) => r.modelId !== '');
     const seen = new Set<string>();
-    return [{ modelId: '', label: '' }, ...this.cliModels(), ...local].filter((row) => {
-      if (seen.has(row.modelId)) return false;
-      seen.add(row.modelId);
-      return true;
-    });
+    return [{ modelId: '', label: '' }, ...this.cliModels(), ...local, ...providerMapped].filter(
+      (row) => {
+        if (seen.has(row.modelId)) return false;
+        seen.add(row.modelId);
+        return true;
+      },
+    );
   });
 
   constructor() {

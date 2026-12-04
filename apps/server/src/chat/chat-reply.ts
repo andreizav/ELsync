@@ -1,8 +1,10 @@
 import {
   ConsoleSettingsSectionSchema,
   DraftPromptSchema,
+  WorkExecutionPromptSchema,
   type ConsoleScreen,
   type DraftPrompt,
+  type WorkExecutionPrompt,
 } from '@elsync/shared';
 import { z } from 'zod';
 import { ElsyncError } from '../common/elsync-error.js';
@@ -11,6 +13,8 @@ import { ElsyncError } from '../common/elsync-error.js';
 export interface AssistantReply {
   reply: string;
   draftPrompt?: DraftPrompt;
+  /** Режим `/work`: список задач и готовый промпт на исполнение в новом git worktree. */
+  workPrompt?: WorkExecutionPrompt;
   /** V3-11a: экран пульта-«телефона», который предлагает ассистент. */
   screen?: ConsoleScreen;
 }
@@ -18,6 +22,7 @@ export interface AssistantReply {
 const StructuredReplySchema = z.object({
   reply: z.string().min(1),
   draftPrompt: z.unknown().optional(),
+  workPrompt: z.unknown().optional(),
   openScreen: z.unknown().optional(),
 });
 
@@ -47,9 +52,11 @@ export function extractChatAssistantReply(data: unknown, rawText: string): Assis
     // openScreen — необязательная подсказка UI: невалидная не ломает ответ, экран просто не
     // предлагается (в отличие от draftPrompt, который пользователь применяет как данные).
     const screen = AssistantScreenSchema.safeParse(parsed.data.openScreen);
+    const workPrompt = WorkExecutionPromptSchema.safeParse(parsed.data.workPrompt);
     return {
       reply: parsed.data.reply,
       ...(validDraft !== undefined && { draftPrompt: validDraft }),
+      ...(workPrompt.success && { workPrompt: workPrompt.data }),
       ...(screen.success && { screen: screen.data }),
     };
   }
@@ -57,9 +64,17 @@ export function extractChatAssistantReply(data: unknown, rawText: string): Assis
 }
 
 function tryJson(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
   try {
-    return JSON.parse(text);
+    return JSON.parse(trimmed);
   } catch {
-    return undefined;
+    const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+    if (!fenced?.[1]) return undefined;
+    try {
+      return JSON.parse(fenced[1]);
+    } catch {
+      return undefined;
+    }
   }
 }

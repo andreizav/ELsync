@@ -35,7 +35,10 @@ import { MemoryService } from '../memory/memory.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { WorkflowsService } from '../workflows/workflows.service.js';
-import { toAgentInstructionView } from '../agents/agent-instruction-mapper.js';
+import {
+  AGENT_INSTRUCTION_JOB_SELECT,
+  toAgentInstructionView,
+} from '../agents/agent-instruction-mapper.js';
 import { discoverClaudeBinary, discoverGeminiBinary } from '../agents/cli-agents.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
 import { settingSecretName } from '../settings/settings.service.js';
@@ -1390,12 +1393,12 @@ export class WorktreeService {
    * Публикует обновлённый `AgentInstructionView` (`PUBLISHED` / `DISCARDED`) без UPDATE в БД
    * (сохраняет инвариант «ровно 2 записи на инструкцию»).
    */
-  private async emitInstructionViewForJob(tenantId: string, jobId: string): Promise<void> {
+  async emitInstructionViewForJob(tenantId: string, jobId: string): Promise<void> {
     const instruction = await this.prisma.agentInstruction.findFirst({
       where: { tenantId, agentJobId: jobId },
       include: {
         agentJob: {
-          select: { id: true, status: true, error: true, worktree: { select: { branch: true } } },
+          select: AGENT_INSTRUCTION_JOB_SELECT,
         },
       },
     });

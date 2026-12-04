@@ -165,6 +165,17 @@ export function chatScopeTypeFromV3(scope: ChatScopeTypeV3): ChatScopeType {
   return found ?? 'PROJECT';
 }
 
+/**
+ * Структурированный план-промпт режима `/work`: модель в чате формирует список конкретных задач
+ * и самодостаточный промпт, по которому пользователь в 1 клик запускает исполнение в новом worktree.
+ */
+export const WorkExecutionPromptSchema = z.strictObject({
+  title: z.string().trim().min(1).max(200),
+  tasks: z.array(z.string().trim().min(1).max(500)).min(1).max(25),
+  prompt: z.string().trim().min(1).max(20_000),
+});
+export type WorkExecutionPrompt = z.infer<typeof WorkExecutionPromptSchema>;
+
 /** Карточка ленты пульта (§16.3): ссылки на сущности, данные подгружает UI. */
 export const ChatCardSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('workflow'), workflowId: IdSchema }),
@@ -172,6 +183,13 @@ export const ChatCardSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('alert'), alertId: IdSchema }),
   z.strictObject({ type: z.literal('input_request'), requestId: IdSchema }),
   z.strictObject({ type: z.literal('agent_instruction'), instructionId: IdSchema }),
+  /** Режим `/work`: готовый список задач + промпт на исполнение в новом git worktree. */
+  z.strictObject({
+    type: z.literal('work_prompt'),
+    title: z.string().trim().min(1).max(200),
+    tasks: z.array(z.string().trim().min(1).max(500)).min(1).max(25),
+    prompt: z.string().trim().min(1).max(20_000),
+  }),
   /** Режим `/work`: изменения этого ответа закоммичены в ветку worktree треда. */
   z.strictObject({
     type: z.literal('work_change'),

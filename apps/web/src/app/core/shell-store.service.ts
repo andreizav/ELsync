@@ -6,6 +6,7 @@ import type {
   HealthResponse,
   NodeCatalogItem,
   NodeKind,
+  Role,
   TokenBudgetLevel,
   TokenBudgetStatus,
   UsageSummaryResponse,
@@ -84,6 +85,8 @@ export class ShellStoreService {
   readonly coreStatus = signal<CoreUiStatus>('offline');
   /** Tenant из конверта realtime-событий (V3-05: `owner`). */
   readonly tenantId = signal<string | null>(null);
+  /** Роль текущего пользователя из `/me` (`OWNER` по умолчанию в LOCAL_OWNER). */
+  readonly userRole = signal<Role>('OWNER');
   readonly health = signal<HealthResponse | null>(null);
   readonly folders = signal<FolderTreeNode[]>([]);
   readonly nodes = signal<NodeCatalogItem[]>([]);
@@ -264,6 +267,7 @@ export class ShellStoreService {
     try {
       const me = await this.api.getMe();
       if (typeof me?.tenantId === 'string') this.tenantId.set(me.tenantId);
+      if (me?.user?.role) this.userRole.set(me.user.role);
     } catch {
       // tenant уточнится из конверта `core.status`
     }

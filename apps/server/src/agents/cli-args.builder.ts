@@ -60,6 +60,7 @@ export interface CliArgsBuildInput {
   prompt: string;
   mcpConfigPath: string;
   systemPrompt: string;
+  kind?: AgentJobKind | AgentJobKindV3 | undefined;
   modelId?: string | null | undefined;
   resumeSessionId?: string | null | undefined;
 }
@@ -111,13 +112,14 @@ function buildCliBaseArgs(
  * `--model` добавляется ТОЛЬКО при явном выборе модели; `--resume` — при продолжении сессии.
  */
 export function buildClaudeCliArgs(input: CliArgsBuildInput): string[] {
+  const isWork = input.kind === 'CHAT_WORK';
   const extraFlags: string[] = [
     '--permission-mode',
     'acceptEdits',
     '--allowedTools',
-    CLAUDE_ALLOWED_TOOLS,
+    isWork ? CLAUDE_WORK_ALLOWED_TOOLS : CLAUDE_ALLOWED_TOOLS,
     '--disallowedTools',
-    CLAUDE_DISALLOWED_TOOLS,
+    isWork ? CLAUDE_WORK_DISALLOWED_TOOLS : CLAUDE_DISALLOWED_TOOLS,
     '--mcp-config',
     input.mcpConfigPath,
     '--append-system-prompt',
@@ -500,6 +502,7 @@ export interface AgyCliArgsBuildInput {
   prompt: string;
   systemPrompt: string;
   cwd: string;
+  kind?: AgentJobKind | AgentJobKindV3 | undefined;
   authMode?: string | null | undefined;
   modelId?: string | null | undefined;
   resumeSessionId?: string | null | undefined;
@@ -507,6 +510,10 @@ export interface AgyCliArgsBuildInput {
 
 /** Аргументы Antigravity CLI (`agy`) для задачи worktree (§10.2). */
 export function buildAgyCliArgs(input: AgyCliArgsBuildInput): string[] {
+  const settings =
+    input.kind === 'CHAT_WORK'
+      ? buildAgyWorkSettings({ cwd: input.cwd, authMode: input.authMode })
+      : buildAgyWorktreeSettings({ cwd: input.cwd, authMode: input.authMode });
   const args: string[] = [
     '--mode',
     'accept-edits',
@@ -514,7 +521,7 @@ export function buildAgyCliArgs(input: AgyCliArgsBuildInput): string[] {
     'stream-json',
     '--disable-slash-commands',
     '--settings',
-    buildAgyWorktreeSettings({ cwd: input.cwd, authMode: input.authMode }),
+    settings,
   ];
   const trimmedModel = input.modelId?.trim();
   if (trimmedModel) {

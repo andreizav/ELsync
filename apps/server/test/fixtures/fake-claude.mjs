@@ -351,6 +351,36 @@ const SCENARIOS = {
     ctx.emitResult({ resultText: replyText });
   },
 
+  async work_plan(ctx) {
+    ctx.emit({
+      type: 'system',
+      subtype: 'init',
+      cwd: ctx.cwd,
+      session_id: ctx.sessionId,
+      model: ctx.modelId ?? 'claude-sonnet-fake',
+      tools: ['Read', 'Glob', 'Grep'],
+    });
+    const targetWrite = extractTag(ctx.prompt, 'target_write') ?? 'apps/web/src/work-a.ts';
+    const replyJson = JSON.stringify({
+      reply: `Подготовлен план изменений (mode=${ctx.permissionMode ?? 'unknown'})`,
+      workPrompt: {
+        title: `Изменить ${targetWrite}`,
+        tasks: [`Обновить ${targetWrite}`, 'Проверить сборку и тесты'],
+        prompt: `Примени правку [scenario:chat_file_write] [write:${targetWrite}]`,
+      },
+    });
+    ctx.emit({
+      type: 'assistant',
+      session_id: ctx.sessionId,
+      message: {
+        id: `msg_${randomUUID().slice(0, 8)}`,
+        role: 'assistant',
+        content: [{ type: 'text', text: replyJson }],
+      },
+    });
+    ctx.emitResult({ resultText: replyJson });
+  },
+
   async unknown_events(ctx) {
     ctx.emit({
       type: 'system',

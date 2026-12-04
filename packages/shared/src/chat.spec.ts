@@ -211,7 +211,13 @@ describe('режим доступа и WORK-сессия', () => {
     );
   });
 
-  it('карточка work_change в ответе ассистента', () => {
+  it('карточка work_change и work_prompt в ответе ассистента + роли canRoleUseChatWork', async () => {
+    const { canRoleUseChatWork } = await import('./agent.js');
+    expect(canRoleUseChatWork('OWNER')).toBe(true);
+    expect(canRoleUseChatWork('ADMIN')).toBe(true);
+    expect(canRoleUseChatWork('CONSOLE_RESTRICTED')).toBe(false);
+    expect(canRoleUseChatWork('CHILD_SOURCE_ONLY')).toBe(false);
+
     const card = {
       type: 'work_change',
       jobId: FOLDER_ID,
@@ -221,5 +227,14 @@ describe('режим доступа и WORK-сессия', () => {
       deletions: 0,
     };
     expect(ChatCardSchema.safeParse(card).success).toBe(true);
+
+    const workPromptCard = {
+      type: 'work_prompt',
+      title: 'Добавить индикатор статуса',
+      tasks: ['Обновить компонент шапки', 'Добавить тест'],
+      prompt: 'Внеси правки в компонент шапки и добавь unit-тест.',
+    };
+    expect(ChatCardSchema.safeParse(workPromptCard).success).toBe(true);
+    expect(ChatCardSchema.safeParse({ ...workPromptCard, tasks: [] }).success).toBe(false);
   });
 });

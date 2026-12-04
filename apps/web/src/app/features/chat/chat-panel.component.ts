@@ -25,10 +25,12 @@ import {
   type ChatWorkSession,
   type ConsoleContext,
   type ConsoleScreen,
+  type CreateAgentInstructionRequestV3,
   type DraftPrompt,
   type RealtimeRoom,
 } from '@elsync/shared';
-import { estimateTokens } from '@elsync/shared/console-core';
+import { canRoleUseChatWork, estimateTokens } from '@elsync/shared/console-core';
+import { orchestratorForChatTarget } from '@elsync/shared/orchestrator';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
 import {
@@ -229,6 +231,72 @@ const CONSOLE_HINTS: readonly string[] = [
                     @case ('agent_instruction') {
                       <els-agent-instruction-chat-card [instructionId]="card.instructionId" />
                     }
+                    @case ('work_prompt') {
+                      <div
+                        class="rounded-[var(--el-radius)] border border-[var(--el-danger)]/60 bg-[var(--el-bg-surface)] p-3 text-xs"
+                        data-testid="chat-card-work-prompt"
+                      >
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <span class="text-[11px] font-semibold text-[var(--el-danger)]">
+                            {{ 'CHAT.WORK_PROMPT.BADGE' | translate }}
+                          </span>
+                          <button
+                            type="button"
+                            class="text-[11px] text-[var(--el-accent)] hover:underline"
+                            data-testid="work-prompt-toggle-edit"
+                            (click)="togglePromptEditor(msg.id, card.prompt)"
+                          >
+                            {{
+                              (editingPromptId() === msg.id
+                                ? 'CHAT.WORK_PROMPT.HIDE_PROMPT'
+                                : 'CHAT.WORK_PROMPT.EDIT_PROMPT'
+                              ) | translate
+                            }}
+                          </button>
+                        </div>
+                        <div class="mt-1 font-semibold text-[var(--el-text)]">
+                          {{ card.title }}
+                        </div>
+                        <ol class="mt-1.5 list-decimal space-y-1 pl-4 text-[var(--el-text-muted)]">
+                          @for (task of card.tasks; track $index) {
+                            <li data-testid="work-prompt-task">{{ task }}</li>
+                          }
+                        </ol>
+                        @if (editingPromptId() === msg.id) {
+                          <textarea
+                            rows="4"
+                            data-testid="work-prompt-editor"
+                            class="mt-2 w-full rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] p-2 font-mono text-[11px] text-[var(--el-text)] outline-none focus:border-[var(--el-accent)]"
+                            [value]="promptTextFor(msg.id, card.prompt)"
+                            (input)="onPromptEdit(msg.id, $event)"
+                          ></textarea>
+                        }
+                        @if (canExecuteInWork()) {
+                          <div class="mt-3 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid="work-prompt-execute"
+                              class="rounded-[var(--el-radius)] bg-[var(--el-accent)] px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
+                              [disabled]="handingOffId() !== null || !handoffTargetLabel()"
+                              [attr.title]="handoffHint()"
+                              [attr.data-orchestrator]="handoffTargetLabel() || null"
+                              (click)="
+                                handOffToOrchestrator(promptTextFor(msg.id, card.prompt), msg.id)
+                              "
+                            >
+                              ⚡
+                              {{
+                                (handingOffId() === msg.id
+                                  ? 'INSTRUCTION_CARD.SENDING'
+                                  : 'CHAT.WORK_PROMPT.EXECUTE'
+                                ) | translate
+                              }}
+                              {{ handoffTargetLabel() && '· ' + handoffTargetLabel() }}
+                            </button>
+                          </div>
+                        }
+                      </div>
+                    }
                     @case ('work_change') {
                       <div
                         class="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-3 py-1.5 text-[11px] text-[var(--el-text-muted)]"
@@ -301,7 +369,48 @@ const CONSOLE_HINTS: readonly string[] = [
                     >
                       {{ 'CHAT.DRAFT_PROMPT.CREATE_NODE' | translate }}
                     </button>
+                    @if (canExecuteInWork()) {
+                      <button
+                        type="button"
+                        data-testid="draft-send-to-orchestrator"
+                        class="rounded-[var(--el-radius)] border border-[var(--el-accent)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--el-accent)] hover:bg-[rgba(47,129,247,0.12)] disabled:opacity-50"
+                        [disabled]="handingOffId() !== null || !handoffTargetLabel()"
+                        [attr.title]="handoffHint()"
+                        [attr.data-orchestrator]="handoffTargetLabel() || null"
+                        (click)="handOffToOrchestrator(draft.text, msg.id)"
+                      >
+                        ⚡
+                        {{
+                          (handingOffId() === msg.id
+                            ? 'INSTRUCTION_CARD.SENDING'
+                            : 'INSTRUCTION_CARD.SEND_TO_ORCHESTRATOR'
+                          ) | translate
+                        }}
+                        {{ handoffTargetLabel() && '· ' + handoffTargetLabel() }}
+                      </button>
+                    }
                   </div>
+                </div>
+              } @else if (canHandOffMessage(msg)) {
+                <div class="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    data-testid="msg-send-to-orchestrator"
+                    class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--el-text)] hover:border-[var(--el-accent)] disabled:opacity-50"
+                    [disabled]="handingOffId() !== null || !handoffTargetLabel()"
+                    [attr.title]="handoffHint()"
+                    [attr.data-orchestrator]="handoffTargetLabel() || null"
+                    (click)="handOffToOrchestrator(msg.content, msg.id)"
+                  >
+                    ⚡
+                    {{
+                      (handingOffId() === msg.id
+                        ? 'INSTRUCTION_CARD.SENDING'
+                        : 'INSTRUCTION_CARD.SEND_TO_ORCHESTRATOR'
+                      ) | translate
+                    }}
+                    {{ handoffTargetLabel() && '· ' + handoffTargetLabel() }}
+                  </button>
                 </div>
               }
             </li>
@@ -458,6 +567,9 @@ export class ChatPanelComponent {
   readonly streams = signal<Record<string, { seq: number; text: string }>>({});
   /** V3-19: живые вызовы субагентов (`chat.tool_call`) во время печати ответа — только RAM. */
   readonly liveToolCalls = signal<Record<string, ChatToolCall[]>>({});
+  readonly handingOffId = signal<string | null>(null);
+  readonly editingPromptId = signal<string | null>(null);
+  readonly editedPrompts = signal<Record<string, string>>({});
   /** В треде есть ответ в работе (`QUEUED`): сервер принимает один ответ на тред за раз. */
   readonly replying = computed(() => this.messages().some((m) => m.status === 'QUEUED'));
   private readonly feed = viewChild<ElementRef<HTMLElement>>('feed');
@@ -475,10 +587,33 @@ export class ChatPanelComponent {
 
   readonly isConsole = computed(() => this.variant() !== 'drawer');
   readonly isPhone = computed(() => this.variant() === 'phone');
-  /** Выбранной модели разрешён `/work` (Настройки → CLI-агенты → права в чате). */
+  /** Выбранной модели и роли пользователя разрешён режим `/work` (Настройки → CLI-агенты + RBAC). */
   readonly workAllowed = computed(
     () =>
-      this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.workAllowed ?? false,
+      canRoleUseChatWork(this.store.userRole()) &&
+      (this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.workAllowed ?? false),
+  );
+  readonly handoffChoice = computed(() => {
+    const target = this.selectedTarget();
+    const key = this.selectedTargetKey();
+    const option = this.targetOptions().find((o) => o.key === key);
+    return orchestratorForChatTarget(target, option?.providerType);
+  });
+  readonly handoffTargetLabel = computed(() => {
+    const choice = this.handoffChoice();
+    if (!choice.ok) return '';
+    const agent = this.translate.instant(`WIZARD.AGENT_${choice.agent}`);
+    return choice.modelId ? `${agent} · ${choice.modelId}` : agent;
+  });
+  readonly handoffHint = computed(() => {
+    const target = this.handoffTargetLabel();
+    return target
+      ? this.translate.instant('INSTRUCTION_CARD.SEND_TO_HINT', { target })
+      : this.translate.instant('INSTRUCTION_CARD.UNSUPPORTED_TARGET');
+  });
+  /** Кнопки «Отдать на исполнение» доступны строго в режиме WORK у разрешённых моделей/ролей. */
+  readonly canExecuteInWork = computed(
+    () => this.workMode() && this.workAllowed() && this.handoffChoice().ok,
   );
 
   readonly selectedTargetLabel = computed(
@@ -607,6 +742,111 @@ export class ChatPanelComponent {
   toolCallsFor(msg: ChatMessage): readonly ChatToolCall[] {
     if (msg.toolCalls && msg.toolCalls.length > 0) return msg.toolCalls;
     return this.liveToolCalls()[msg.id] ?? [];
+  }
+
+  togglePromptEditor(messageId: string, fallback: string): void {
+    if (this.editingPromptId() === messageId) {
+      this.editingPromptId.set(null);
+      return;
+    }
+    this.editedPrompts.update((all) =>
+      messageId in all ? all : { ...all, [messageId]: fallback },
+    );
+    this.editingPromptId.set(messageId);
+  }
+
+  promptTextFor(messageId: string, fallback: string): string {
+    return this.editedPrompts()[messageId] ?? fallback;
+  }
+
+  onPromptEdit(messageId: string, event: Event): void {
+    const value = (event.target as HTMLTextAreaElement | null)?.value ?? '';
+    this.editedPrompts.update((all) => ({ ...all, [messageId]: value }));
+  }
+
+  canHandOffMessage(msg: ChatMessage): boolean {
+    if (!this.canExecuteInWork()) return false;
+    if (msg.role !== 'assistant' || msg.status === 'QUEUED' || msg.status === 'FAILED') {
+      return false;
+    }
+    if (!msg.content.trim()) return false;
+    const cards = msg.cards ?? [];
+    return !cards.some((c) => c.type === 'agent_instruction' || c.type === 'work_prompt');
+  }
+
+  async handOffToOrchestrator(promptText: string, sourceMessageId: string): Promise<void> {
+    const trimmed = promptText.trim();
+    if (!trimmed || this.handingOffId() !== null || !this.canExecuteInWork()) return;
+    this.handingOffId.set(sourceMessageId);
+    this.errorText.set(null);
+    try {
+      const ctx = this.consoleContext();
+      const currentThread = this.thread();
+      const choice = this.handoffChoice();
+      if (!choice.ok) {
+        throw new Error(this.translate.instant('INSTRUCTION_CARD.UNSUPPORTED_TARGET'));
+      }
+      const targetOrchestrator = choice.agent;
+      const model = {
+        ...(choice.modelId !== undefined && { modelId: choice.modelId }),
+        ...(choice.localProviderId !== undefined && { localProviderId: choice.localProviderId }),
+      };
+
+      let body: CreateAgentInstructionRequestV3;
+      if (ctx?.scopeType === 'NODE' && ctx.nodeId && ctx.workflowId) {
+        body = {
+          scopeType: 'NODE',
+          scopeId: ctx.nodeId,
+          workflowId: ctx.workflowId,
+          namespace: `workflow:${ctx.workflowId}`,
+          promptText: trimmed,
+          targetOrchestrator,
+          ...model,
+          ...(currentThread && { chatSessionId: currentThread.id }),
+          sourceMessageId,
+          workMode: true,
+        };
+      } else if (
+        (ctx?.scopeType === 'WORKFLOW' && ctx.workflowId) ||
+        currentThread?.routineId !== undefined
+      ) {
+        const wfId = ctx?.workflowId ?? currentThread?.routineId ?? '';
+        body = {
+          scopeType: 'WORKFLOW',
+          scopeId: wfId,
+          namespace: `workflow:${wfId}`,
+          promptText: trimmed,
+          targetOrchestrator,
+          ...model,
+          ...(currentThread && { chatSessionId: currentThread.id }),
+          sourceMessageId,
+          workMode: true,
+        };
+      } else {
+        body = {
+          scopeType: 'PROJECT',
+          namespace: 'default',
+          promptText: trimmed,
+          targetOrchestrator,
+          ...model,
+          ...(currentThread && { chatSessionId: currentThread.id }),
+          sourceMessageId,
+          workMode: true,
+        };
+      }
+
+      const created = await this.api.createAgentInstruction(body);
+      if (currentThread) {
+        void this.loadWorkSession(currentThread.id, created.agentJobId ?? undefined);
+      }
+      this.store.notify(this.translate.instant('INSTRUCTION_CARD.SENT_TOAST'), 'info');
+    } catch (error) {
+      const msg = apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC'));
+      this.errorText.set(msg);
+      this.store.notify(msg, 'error');
+    } finally {
+      this.handingOffId.set(null);
+    }
   }
 
   /** Перечитать реально подключённые модели (после подключения провайдера из баннера). */

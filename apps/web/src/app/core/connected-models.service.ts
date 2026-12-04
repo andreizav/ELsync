@@ -6,13 +6,14 @@ import type {
   ProviderModelInfo,
   ProviderType,
 } from '@elsync/shared';
-import { isChatWorkAllowed } from '@elsync/shared';
 import {
   contextWindowFor,
   isChatCapableModelId,
+  isChatWorkAllowed,
   modelProfileFor,
   type ModelClassProfile,
 } from '@elsync/shared/console-core';
+import { orchestratorForChatTarget } from '@elsync/shared/orchestrator';
 import { TranslateService } from '@ngx-translate/core';
 import { providerBadge } from '../features/settings/tabs/provider-models';
 import { ApiService } from './api.service';
@@ -111,6 +112,12 @@ export class ConnectedModelsService {
           ),
         ),
       ]);
+      const cliByKind = new Map<'claude_cli' | 'gemini_cli', CliAgentView>();
+      for (const cli of activeCli) {
+        const kind = cliAgentToKind(cli.type);
+        if (!cliByKind.has(kind)) cliByKind.set(kind, cli);
+      }
+
       const modelsByProvider = new Map<string, ProviderModelInfo[]>();
       enabled.forEach((provider, index) => {
         const models = (modelLists[index] ?? []).filter((m) => isChatCapableModelId(m.id));
@@ -122,6 +129,8 @@ export class ConnectedModelsService {
             providerId: provider.id,
             modelId: model.id,
           };
+          const choice = orchestratorForChatTarget(target, provider.type);
+          const mappedCli = choice.ok ? cliByKind.get(choice.agent) : undefined;
           options.push({
             key: serializeChatTarget(target),
             label: `${badge}${provider.name}: ${model.displayName ?? model.id}`,
@@ -134,6 +143,9 @@ export class ConnectedModelsService {
             sourceKey: `provider:${provider.id}`,
             sourceLabel: provider.name,
             profile: modelProfileFor(model.id, { local: LOCAL_TYPES.has(provider.type) }),
+            workAllowed: mappedCli
+              ? isChatWorkAllowed(mappedCli.chatAccess, choice.ok ? (choice.modelId ?? null) : null)
+              : false,
           });
         }
       });

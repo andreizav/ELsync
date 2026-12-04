@@ -1,11 +1,14 @@
 import { TestBed } from '@angular/core/testing';
 import type {
+  ChatMessage,
   ChatThread,
   ChatWorkSession,
   CliAgentView,
+  CreateAgentInstructionRequestV3,
   UpdateChatThreadRequest,
 } from '@elsync/shared';
 import { RealtimeService } from '../../core/realtime.service';
+import { ShellStoreService } from '../../core/shell-store.service';
 import { DialogsService } from '../../dialogs/dialogs.service';
 import { FakeSocket, provideWebTest } from '../../testing/test-providers';
 import { ChatPanelComponent } from './chat-panel.component';
@@ -62,12 +65,18 @@ describe('Режим /work в чате: индикатор вместо репл
   const posted = vi.fn();
   const updated = vi.fn();
   const published = vi.fn();
+  const createdInstructions = vi.fn();
   let socket: FakeSocket;
 
-  async function render(current: ChatThread, work: ChatWorkSession | null = null) {
+  async function render(
+    current: ChatThread,
+    work: ChatWorkSession | null = null,
+    initialMessages: ChatMessage[] = [],
+  ) {
     posted.mockReset();
     updated.mockReset();
     published.mockReset();
+    createdInstructions.mockReset();
     socket = new FakeSocket();
     await TestBed.configureTestingModule({
       imports: [ChatPanelComponent],
@@ -78,7 +87,7 @@ describe('Режим /work в чате: индикатор вместо репл
             listCliAgents: () => Promise.resolve([cliAgent]),
             listCliAgentModels: () =>
               Promise.resolve([{ id: 'claude-opus' }, { id: 'claude-haiku' }]),
-            listChatMessages: () => Promise.resolve([]),
+            listChatMessages: () => Promise.resolve(initialMessages),
             getChatWork: () => Promise.resolve({ threadId: THREAD_ID, session: work }),
             postChatMessage: (...args: never[]) => {
               posted(...args);
@@ -87,6 +96,32 @@ describe('Режим /work в чате: индикатор вместо репл
             updateChatThread: (id: string, patch: UpdateChatThreadRequest) => {
               updated(id, patch);
               return Promise.resolve({ ...current, ...patch });
+            },
+            createAgentInstruction: (body: CreateAgentInstructionRequestV3) => {
+              createdInstructions(body);
+              return Promise.resolve({
+                id: '01937a5e-00dd-7000-8000-0000000000dd',
+                tenantId: 'owner',
+                namespace: body.namespace,
+                scopeType: body.scopeType,
+                scopeId: body.scopeId ?? null,
+                workflowId: body.workflowId ?? null,
+                chatSessionId: body.chatSessionId ?? null,
+                sourceMessageId: body.sourceMessageId ?? null,
+                promptText: body.promptText,
+                targetOrchestrator: body.targetOrchestrator,
+                status: 'QUEUED',
+                agentJobId: JOB_ID,
+                jobStatus: 'QUEUED',
+                gitBranch: 'feat/chat-work-001',
+                previewUrl: null,
+                subagentRuns: [],
+                logFileUri: null,
+                resultSummary: null,
+                error: null,
+                createdAt: TS,
+                finishedAt: null,
+              });
             },
             publishJob: (jobId: string) => {
               published(jobId);
@@ -127,7 +162,7 @@ describe('Режим /work в чате: индикатор вместо репл
     expect(root.querySelectorAll('[data-testid="chat-message"]')).toHaveLength(0);
   });
 
-  it('модели «только чтение» /work недоступен', async () => {
+  it('модели «только чтение» и ограниченным ролям /work недоступен', async () => {
     const { fixture } = await render({
       ...thread,
       target: { type: 'cli', agent: 'claude_cli', modelId: 'claude-haiku' },
@@ -139,6 +174,70 @@ describe('Режим /work в чате: индикатор вместо репл
       modelId: 'claude-opus',
     });
     expect(fixture.componentInstance.workAllowed()).toBe(true);
+
+    TestBed.inject(ShellStoreService).userRole.set('CONSOLE_RESTRICTED');
+    expect(fixture.componentInstance.workAllowed()).toBe(false);
+  });
+
+  it('в READ кнопок исполнения нет; в WORK карточка work_prompt позволяет отредактировать промпт и отдать на исполнение в новом worktree', async () => {
+    const msgId = '01937a5e-00ee-7000-8000-0000000000ee';
+    const workMsg: ChatMessage = {
+      id: msgId,
+      tenantId: 'owner',
+      threadId: THREAD_ID,
+      role: 'assistant',
+      status: 'COMPLETED',
+      content: 'Подготовил план изменений.',
+      cards: [
+        {
+          type: 'work_prompt',
+          title: 'Добавить кнопку экспорта',
+          tasks: ['Обновить шапку', 'Покрыть тестами'],
+          prompt: 'Исходный промпт для worktree',
+        },
+      ],
+      createdAt: TS,
+    };
+
+    const { fixture, root } = await render(thread, null, [workMsg]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // В режиме READ кнопки исполнения скрыты
+    expect(root.querySelector('[data-testid="work-prompt-execute"]')).toBeNull();
+    expect(root.querySelector('[data-testid="msg-send-to-orchestrator"]')).toBeNull();
+
+    // Переключаемся в WORK — появляется кнопка «Отдать на исполнение» и редактор промпта
+    fixture.componentRef.setInput('thread', { ...thread, accessMode: 'work' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(root.querySelectorAll('[data-testid="work-prompt-task"]')).toHaveLength(2);
+    root.querySelector<HTMLButtonElement>('[data-testid="work-prompt-toggle-edit"]')?.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const editor = root.querySelector<HTMLTextAreaElement>('[data-testid="work-prompt-editor"]');
+    expect(editor?.value).toBe('Исходный промпт для worktree');
+    if (!editor) throw new Error('missing editor');
+    editor.value = 'Уточнённый промпт для нового worktree';
+    editor.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    root.querySelector<HTMLButtonElement>('[data-testid="work-prompt-execute"]')?.click();
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(createdInstructions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scopeType: 'PROJECT',
+          chatSessionId: THREAD_ID,
+          sourceMessageId: msgId,
+          targetOrchestrator: 'claude_cli',
+          promptText: 'Уточнённый промпт для нового worktree',
+          workMode: true,
+        }),
+      );
+    });
   });
 
   it('плашка ветки: дифф, превью, «Опубликовать в main» закрывает ветку', async () => {

@@ -56,6 +56,8 @@ export const CreateAgentInstructionRequestSchema = z
     targetOrchestrator: z.string().min(1).max(100),
     chatSessionId: IdSchema.optional(),
     sourceMessageId: IdSchema.optional(),
+    /** Исполнение из режима `/work` чата: открывает задачу `CHAT_WORK` (полный allowlist + превью). */
+    workMode: z.boolean().optional(),
   })
   .refine((r) => r.scopeType === 'PROJECT' || r.scopeId !== undefined, {
     message: 'scopeId обязателен для ROUTINE и ELEMENT',
@@ -201,6 +203,8 @@ export const CreateAgentInstructionRequestV3Schema = z
     localProviderId: IdSchema.optional(),
     chatSessionId: IdSchema.optional(),
     sourceMessageId: IdSchema.optional(),
+    /** Исполнение из режима `/work` чата: открывает задачу `CHAT_WORK` (полный allowlist + превью). */
+    workMode: z.boolean().optional(),
   })
   .superRefine((r, ctx) => {
     if (r.scopeType !== 'PROJECT' && r.scopeId === undefined) {
@@ -281,6 +285,18 @@ export const AgentInstructionViewSchema = z.strictObject({
   logFileUri: z.string().startsWith('file://').nullable(),
   resultSummary: z.string().nullable(),
   error: z.string().nullable(),
+  /** Публикация (`worktrees.id`) после вливания в `main` — для отката прямо из карточки чата. */
+  publicationId: IdSchema.nullable().optional(),
+  mergeCommit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .nullable()
+    .optional(),
+  revertCommit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .nullable()
+    .optional(),
   createdAt: IsoDateTimeSchema,
   finishedAt: IsoDateTimeSchema.nullable(),
 });

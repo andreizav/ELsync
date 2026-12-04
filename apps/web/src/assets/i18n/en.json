@@ -394,10 +394,16 @@
     "ACCESS": {
       "MENU": "Chat commands",
       "READ_HINT": "Read-only: the agent looks at the project, changes nothing",
-      "WORK_HINT": "Work: the agent edits the project in a separate branch — check the preview and publish to main",
+      "WORK_HINT": "Prepare changes: the model builds a task list and prompt with an Execute button for a new git worktree",
       "READ_BADGE": "READ",
       "WORK_BADGE": "WORK",
-      "WORK_DENIED": "This model is read-only — change it in Settings → CLI agents"
+      "WORK_DENIED": "WORK mode is not allowed for this model or your role — configure in Settings → CLI agents"
+    },
+    "WORK_PROMPT": {
+      "BADGE": "Execution task list · WORK",
+      "EDIT_PROMPT": "Edit prompt",
+      "HIDE_PROMPT": "Hide prompt",
+      "EXECUTE": "Execute changes"
     },
     "WORK": {
       "FILES": "files: {{count}}",
@@ -1086,6 +1092,11 @@
       "PUBLISHED": "Merged into main",
       "FAILED": "Failed"
     },
+    "SEND_TO_ORCHESTRATOR": "Execute changes",
+    "SENDING": "Sending…",
+    "SEND_TO_HINT": "Run in a new git worktree via {{target}}",
+    "UNSUPPORTED_TARGET": "No connected CLI orchestrator for the selected model",
+    "SENT_TOAST": "Task started in a new git worktree",
     "SUBAGENTS_LABEL": "Sub-agents",
     "TIER": "Tier {{tier}}",
     "FREE": "$0",
@@ -1094,14 +1105,26 @@
     "GATES_RUNNING": "Gates…",
     "PUBLISH_MAIN": "Publish to main",
     "PUBLISHING": "Publishing…",
-    "PUBLISHED_TOAST": "Changes merged into main",
+    "PUBLISHED_TOAST": "Changes merged into main, worktree removed",
     "SHOW_LOG": "Disk log",
     "HIDE_LOG": "Hide log",
     "LOG_ROTATED": "Log rotated by TTL (7–14 days) or not created yet",
     "LOG_TRUNCATED": "showing tail ({{kb}} KB)",
     "OPEN_JOB": "Job ↗",
     "OPEN_PREVIEW": "Preview ↗",
+    "EDIT": "Edit changes",
+    "EDIT_HIDE": "Hide editor",
+    "EDIT_PLACEHOLDER": "Describe follow-up edits for this worktree…",
+    "EDIT_SEND": "Apply in branch",
+    "EDIT_SENDING": "Sending…",
+    "EDIT_SENT_TOAST": "Follow-up edits sent to the worktree",
     "DISCARD": "Discard",
+    "DISCARD_CONFIRM": "Delete worktree?",
+    "REVERT": "Roll back changes",
+    "REVERT_CONFIRM": "Roll back in main?",
+    "REVERTING": "Rolling back…",
+    "REVERTED": "Rolled back",
+    "REVERTED_TOAST": "Changes rolled back in main",
     "EMPTY": "No CLI orchestrator instructions yet.",
     "NOT_FOUND": "Instruction not found"
   },

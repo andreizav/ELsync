@@ -9,8 +9,8 @@ import {
   type CreateAgentInstructionRequestV3,
 } from '@elsync/shared';
 import { z } from 'zod';
-import type { RequestOrigin } from '../auth/auth.types.js';
-import { Origin, RequireAction } from '../auth/decorators.js';
+import type { AuthContext, RequestOrigin } from '../auth/auth.types.js';
+import { CurrentAuth, Origin, RequireAction } from '../auth/decorators.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { AgentInstructionsService } from './agent-instructions.service.js';
 
@@ -68,7 +68,13 @@ export class AgentInstructionsController {
     @Origin() origin: RequestOrigin,
     @Body(new ZodValidationPipe(CreateAgentInstructionRequestV3Schema))
     body: CreateAgentInstructionRequestV3,
+    @CurrentAuth() auth?: AuthContext,
   ): Promise<AgentInstructionView> {
-    return this.instructions.create(origin.tenantId, body, { userId: origin.userId });
+    return this.instructions.create(
+      origin.tenantId,
+      body,
+      { userId: origin.userId },
+      auth?.user.role ?? 'OWNER',
+    );
   }
 }

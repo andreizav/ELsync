@@ -4,12 +4,14 @@ import {
   AGENT_LOG_TAIL_MAX_BYTES,
   ChatScopeTypeV3Schema,
   IdSchema,
+  canRoleUseChatWork,
   type AgentInstructionLogResponse,
   type AgentInstructionView,
   type ChatCard,
   type ChatScopeTypeV3,
   type CreateAgentInstructionRequestV3,
   type CreateAgentJobRequest,
+  type Role,
 } from '@elsync/shared';
 import type { AuditActor } from '../audit/audit.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -23,7 +25,11 @@ import { SecretScrubber } from '../security/secret-scrubber.js';
 import { AgentJobsQueueService, type AgentJobLifecycleHooks } from './agent-jobs-queue.service.js';
 import { AgentJobsService } from './agent-jobs.service.js';
 import { AgentLogService } from './agent-log.service.js';
-import { toAgentInstructionView } from './agent-instruction-mapper.js';
+import {
+  AGENT_INSTRUCTION_JOB_SELECT,
+  toAgentInstructionView,
+} from './agent-instruction-mapper.js';
+import { CliAgentsService } from './cli-agents.service.js';
 import { SubagentRouterService } from './subagent-router.service.js';
 
 export interface ListAgentInstructionsFilter {
@@ -57,6 +63,7 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
     private readonly agentJobs: AgentJobsService,
     private readonly queue: AgentJobsQueueService,
     private readonly agentLogs: AgentLogService,
+    private readonly cliAgents: CliAgentsService,
     private readonly subagentRouter: SubagentRouterService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
@@ -81,7 +88,7 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
       },
       include: {
         agentJob: {
-          select: { id: true, status: true, error: true, worktree: { select: { branch: true } } },
+          select: AGENT_INSTRUCTION_JOB_SELECT,
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -98,7 +105,7 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
       where: { id, tenantId },
       include: {
         agentJob: {
-          select: { id: true, status: true, error: true, worktree: { select: { branch: true } } },
+          select: AGENT_INSTRUCTION_JOB_SELECT,
         },
       },
     });
@@ -149,8 +156,47 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
     tenantId: string,
     body: CreateAgentInstructionRequestV3,
     actor: AuditActor,
+    role: Role = 'OWNER',
   ): Promise<AgentInstructionView> {
-    const resolved = await this.resolveJobPromptAndNamespace(tenantId, body);
+    if (!canRoleUseChatWork(role)) {
+      throw new ElsyncError(
+        'CHAT_WORK_ROLE_FORBIDDEN',
+        'Вашей роли не разрешено запускать изменения в репозитории',
+        { role },
+        { status: 403 },
+      );
+    }
+
+    let isWorkMode = body.workMode === true;
+    if (body.chatSessionId) {
+      const thread = await this.prisma.chatThread.findFirst({
+        where: { id: body.chatSessionId, tenantId },
+        select: { id: true, mode: true },
+      });
+      if (!thread) {
+        throw new ElsyncError(
+          'CHAT_THREAD_NOT_FOUND',
+          'Тред чата не найден',
+          { chatSessionId: body.chatSessionId },
+          { status: 404 },
+        );
+      }
+      if (thread.mode === 'FILE_WRITE') isWorkMode = true;
+    }
+
+    if (
+      isWorkMode &&
+      !(await this.cliAgents.isChatWorkAllowed(tenantId, body.targetOrchestrator, body.modelId))
+    ) {
+      throw new ElsyncError(
+        'CHAT_WORK_NOT_ALLOWED',
+        'Этой модели разрешено только чтение: права меняются в Настройки → CLI-агенты',
+        { agent: body.targetOrchestrator, modelId: body.modelId ?? null },
+        { status: 403 },
+      );
+    }
+
+    const resolved = await this.resolveJobPromptAndNamespace(tenantId, body, isWorkMode);
 
     if (body.localProviderId !== undefined) {
       // V3-11c: Claude CLI на локальной модели — только включённый LM Studio / Ollama тенанта.
@@ -170,21 +216,6 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
           'Локальный провайдер не найден, выключен или не LM Studio / Ollama',
           { localProviderId: body.localProviderId },
           { status: 400 },
-        );
-      }
-    }
-
-    if (body.chatSessionId) {
-      const thread = await this.prisma.chatThread.findFirst({
-        where: { id: body.chatSessionId, tenantId },
-        select: { id: true },
-      });
-      if (!thread) {
-        throw new ElsyncError(
-          'CHAT_THREAD_NOT_FOUND',
-          'Тред чата не найден',
-          { chatSessionId: body.chatSessionId },
-          { status: 404 },
         );
       }
     }
@@ -323,7 +354,7 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
       where: { tenantId, agentJobId: jobId },
       include: {
         agentJob: {
-          select: { id: true, status: true, error: true, worktree: { select: { branch: true } } },
+          select: AGENT_INSTRUCTION_JOB_SELECT,
         },
       },
     });
@@ -395,7 +426,7 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
       where: { id: row.id, tenantId },
       include: {
         agentJob: {
-          select: { id: true, status: true, error: true, worktree: { select: { branch: true } } },
+          select: AGENT_INSTRUCTION_JOB_SELECT,
         },
       },
     });
@@ -413,6 +444,7 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
   private async resolveJobPromptAndNamespace(
     tenantId: string,
     body: CreateAgentInstructionRequestV3,
+    isWorkMode = false,
   ): Promise<{
     jobRequest: CreateAgentJobRequest;
     namespace: string;
@@ -513,14 +545,14 @@ export class AgentInstructionsService implements OnModuleInit, AgentJobLifecycle
       };
     }
 
-    // PROJECT: из чата — `CHAT_FILE_WRITE` (allowlist docs/skills/README/reports), вне чата — `ADD_SETTING`.
+    // PROJECT: из чата в режиме `/work` — `CHAT_WORK` (полный allowlist + превью), иначе `CHAT_FILE_WRITE` (docs/skills), вне чата — `ADD_SETTING`.
     if (body.chatSessionId) {
       return {
         namespace: body.namespace,
         workflowId: null,
         nodeKey: null,
         jobRequest: {
-          kind: 'CHAT_FILE_WRITE',
+          kind: isWorkMode ? 'CHAT_WORK' : 'CHAT_FILE_WRITE',
           text: body.promptText,
           inputMode: 'text',
           chatThreadId: body.chatSessionId,

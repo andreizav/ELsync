@@ -695,6 +695,13 @@ export class MockBackend {
           }
           pub.revertCommit = `ee${String(++this.seq).padStart(5, '0')}`;
           pub.revertedAt = new Date().toISOString();
+          const inst = this.instructions.find(
+            (i) => i.publicationId === pub.id || (pub.jobId !== null && i.agentJobId === pub.jobId),
+          );
+          if (inst) {
+            inst.revertCommit = pub.revertCommit;
+            this.emit('agent.instruction.updated', { ...inst });
+          }
           return { publication: { ...pub }, revertCommit: pub.revertCommit };
         },
       },
@@ -804,6 +811,41 @@ export class MockBackend {
       },
       {
         method: 'POST',
+        pattern: /^\/agent-jobs\/([^/]+)\/messages$/,
+        populated: (m, req) => {
+          const jobId = m[1] ?? '';
+          const b = json(req);
+          const text = String(b['text'] ?? '').trim();
+          const inst = this.instructions.find((i) => i.agentJobId === jobId);
+          if (inst) {
+            inst.resultSummary = `mock: применена доработка «${text.slice(0, 80)}» в ветке ${inst.gitBranch ?? 'feat/chat-work'}.`;
+            inst.status = 'DEMO_READY';
+            inst.jobStatus = 'READY_FOR_REVIEW';
+            setTimeout(() => this.emit('agent.instruction.updated', { ...inst }), 50);
+          }
+          for (const [threadId, session] of this.workSessions) {
+            if (session.jobId === jobId) {
+              const next: ChatWorkSession = {
+                ...session,
+                filesChanged: session.filesChanged + 1,
+                additions: session.additions + 6,
+              };
+              this.workSessions.set(threadId, next);
+              setTimeout(() => this.emit('chat.work.updated', { threadId, session: next }), 50);
+            }
+          }
+          return {
+            id: mockId(++this.seq),
+            jobId,
+            role: 'user',
+            kind: 'text',
+            content: { text },
+            createdAt: new Date().toISOString(),
+          };
+        },
+      },
+      {
+        method: 'POST',
         pattern: /^\/agent-jobs\/([^/]+)\/gates$/,
         populated: (m) => {
           const jobId = m[1] ?? '';
@@ -817,17 +859,36 @@ export class MockBackend {
         pattern: /^\/agent-jobs\/([^/]+)\/publish$/,
         populated: (m) => {
           const jobId = m[1] ?? '';
+          const pub = this.closeWorkSession(jobId, true);
+          const mergeCommit = pub?.mergeCommit ?? 'aa00777';
           const inst = this.instructions.find((i) => i.agentJobId === jobId);
           if (inst) {
+            let effectivePub = pub;
+            if (!effectivePub) {
+              effectivePub = {
+                id: mockId(++this.seq),
+                jobId,
+                kind: 'CHAT',
+                jobKind: 'CHAT_WORK',
+                branch: inst.gitBranch ?? 'feat/chat-instruction',
+                title: inst.promptText.slice(0, 80),
+                mergeCommit,
+                publishedAt: new Date().toISOString(),
+                revertCommit: null,
+                revertedAt: null,
+              };
+              this.publications.unshift(effectivePub);
+            }
             inst.status = 'PUBLISHED';
             inst.jobStatus = 'PUBLISHED';
+            inst.publicationId = effectivePub.id;
+            inst.mergeCommit = effectivePub.mergeCommit;
             this.emit('agent.instruction.updated', { ...inst });
           }
           this.emit('agent.publish.progress', { jobId, stage: 'gates', ok: true });
           this.emit('agent.publish.progress', { jobId, stage: 'merge', ok: true });
           this.emit('agent.publish.progress', { jobId, stage: 'done', ok: true });
-          this.closeWorkSession(jobId, true);
-          return { jobId, status: 'PUBLISHED', mergeCommit: 'mock777' };
+          return { jobId, status: 'PUBLISHED', mergeCommit };
         },
       },
       {
@@ -857,6 +918,10 @@ export class MockBackend {
       typeof body['targetOrchestrator'] === 'string' ? body['targetOrchestrator'] : 'claude_cli';
     const promptText = String(body['promptText'] ?? 'Инструкция');
     const scopeType = (body['scopeType'] as ChatScopeTypeV3 | undefined) ?? 'PROJECT';
+    const isWork = body['workMode'] === true;
+    const branch = isWork
+      ? `feat/chat-work-${String(this.seq).padStart(3, '0')}`
+      : 'feat/chat-instruction';
     const created: AgentInstructionView = {
       id,
       tenantId: TENANT,
@@ -871,16 +936,19 @@ export class MockBackend {
       status: 'DEMO_READY',
       agentJobId: jobId,
       jobStatus: 'READY_FOR_REVIEW',
-      gitBranch: 'feat/chat-instruction',
-      previewUrl: null,
+      gitBranch: branch,
+      previewUrl: isWork ? `/preview/${jobId}/` : null,
       subagentRuns: [{ tool: 'rag_search', tier: 1, status: 'ok', durationMs: 32, costUsd: 0 }],
       logFileUri: `file:///tmp/elsync-logs/agent-jobs/${jobId}.log`,
-      resultSummary: 'mock: правки подготовлены в worktree и ждут публикации в main.',
+      resultSummary: 'mock: правки подготовлены в новом worktree и доступны в превью.',
       error: null,
       createdAt: now,
       finishedAt: now,
     };
     this.instructions.unshift(created);
+    if (chatSessionId && isWork) {
+      this.workTurn(chatSessionId, jobId, branch);
+    }
     if (chatSessionId) {
       const cardMsg: ChatMessage = {
         id: mockId(++this.seq),
@@ -988,12 +1056,13 @@ export class MockBackend {
   }
 
   /** Ветка WORK-сессии влита в main (публикация) или отменена — сессия треда закрыта. */
-  private closeWorkSession(jobId: string, published: boolean): void {
+  private closeWorkSession(jobId: string, published: boolean): PublicationView | null {
+    let createdPub: PublicationView | null = null;
     for (const [threadId, session] of this.workSessions) {
       if (session.jobId !== jobId) continue;
       this.workSessions.delete(threadId);
       if (published) {
-        this.publications.unshift({
+        createdPub = {
           id: mockId(++this.seq),
           jobId,
           kind: 'CHAT',
@@ -1004,41 +1073,30 @@ export class MockBackend {
           publishedAt: new Date().toISOString(),
           revertCommit: null,
           revertedAt: null,
-        });
+        };
+        this.publications.unshift(createdPub);
       }
       this.emit('chat.work.updated', { threadId, session: null });
     }
+    return createdPub;
   }
 
-  /** Ход в режиме `/work`: правки уходят в ветку треда, превью «собирается» и поднимается. */
-  private workTurn(threadId: string): ChatWorkSession {
-    const prev = this.workSessions.get(threadId);
-    const session: ChatWorkSession = prev
-      ? { ...prev, filesChanged: prev.filesChanged + 1, additions: prev.additions + 12 }
-      : {
-          threadId,
-          jobId: mockId(++this.seq),
-          branch: `feat/chat-work-${String(this.seq).padStart(3, '0')}`,
-          status: 'READY_FOR_REVIEW',
-          filesChanged: 1,
-          additions: 12,
-          deletions: 3,
-          previewStatus: 'building',
-          previewUrl: null,
-          previewError: null,
-        };
-    this.workSessions.set(threadId, { ...session, previewStatus: 'building', previewUrl: null });
-    setTimeout(() => {
-      const current = this.workSessions.get(threadId);
-      if (!current) return;
-      const ready: ChatWorkSession = {
-        ...current,
-        previewStatus: 'running',
-        previewUrl: `/preview/${current.jobId}/`,
-      };
-      this.workSessions.set(threadId, ready);
-      this.emit('chat.work.updated', { threadId, session: ready });
-    }, this.config.latencyMs + 1_200);
+  /** Исполнение промпта в новом worktree: поднимает сессию ветки и превью. */
+  private workTurn(threadId: string, jobId: string, branch: string): ChatWorkSession {
+    const session: ChatWorkSession = {
+      threadId,
+      jobId,
+      branch,
+      status: 'READY_FOR_REVIEW',
+      filesChanged: 2,
+      additions: 24,
+      deletions: 4,
+      previewStatus: 'running',
+      previewUrl: `/preview/${jobId}/`,
+      previewError: null,
+    };
+    this.workSessions.set(threadId, session);
+    setTimeout(() => this.emit('chat.work.updated', { threadId, session }), 20);
     return session;
   }
 
@@ -1051,8 +1109,7 @@ export class MockBackend {
       thread.accessMode = access;
       return { thread: { ...thread } };
     }
-    const work = thread?.accessMode === 'work' && thread.target.type === 'cli';
-    const workSession = work ? this.workTurn(threadId) : null;
+    const work = thread?.accessMode === 'work';
     const modelUsed = thread
       ? thread.target.type === 'provider'
         ? thread.target.modelId
@@ -1084,25 +1141,29 @@ export class MockBackend {
         ? `Запущено по команде ${slashCmd}: «${WORKFLOW_DETAIL.workflow.name}»`
         : showWorkflow
           ? `Сценарий «${WORKFLOW_DETAIL.workflow.name}» — карточка ниже: запуск, вкл/выкл, клон и граф.`
-          : workSession
-            ? `mock: правки «${text.slice(0, 80)}» сделаны в ветке ${workSession.branch} — проверьте превью и опубликуйте в main.`
+          : work
+            ? `Подготовил список задач и промпт для «${text.slice(0, 80)}». Нажмите «Отдать на исполнение», чтобы модель выполнила изменения в новом git worktree.`
             : docs
-              ? `mock: прочитал документы (${docs}) как данные. Пульт Read-Only — изменения пойдут через agent_instructions.`
-              : `mock: принято «${text.slice(0, 80)}». Пульт Read-Only — изменения пойдут через agent_instructions.`,
+              ? `mock: прочитал документы (${docs}) как данные. Пульт в режиме чтения.`
+              : `mock: принято «${text.slice(0, 80)}». Пульт в режиме чтения.`,
       ...(cmdRun && { cards: [{ type: 'run' as const, workflowRunId: cmdRun.id }] }),
       ...(showWorkflow && { cards: [{ type: 'workflow' as const, workflowId: WORKFLOW_ID }] }),
-      ...(workSession && {
-        cards: [
-          {
-            type: 'work_change' as const,
-            jobId: workSession.jobId,
-            branch: workSession.branch,
-            filesChanged: 1,
-            additions: 12,
-            deletions: 3,
-          },
-        ],
-      }),
+      ...(!cmdRun &&
+        !showWorkflow &&
+        work && {
+          cards: [
+            {
+              type: 'work_prompt' as const,
+              title: `План: ${text.slice(0, 60)}`,
+              tasks: [
+                'Проверить затрагиваемые контракты и компоненты',
+                'Внести изменения в изолированном git worktree',
+                'Прогнать сборку и тесты перед публикацией в main',
+              ],
+              prompt: `Выполни задачу в изолированном git worktree: ${text}`,
+            },
+          ],
+        }),
       status: 'COMPLETED',
       modelUsed,
       inputTokens:
@@ -1129,16 +1190,6 @@ export class MockBackend {
     };
     this.messages.push(queued);
     this.streamReply(queued, reply);
-    if (workSession) {
-      setTimeout(
-        () =>
-          this.emit('chat.work.updated', {
-            threadId,
-            session: this.workSessions.get(threadId) ?? null,
-          }),
-        this.config.latencyMs + 150,
-      );
-    }
     return { message, reply: queued };
   }
 

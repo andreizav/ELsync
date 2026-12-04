@@ -12,8 +12,8 @@ import {
   type PostChatMessageResponse,
   type UpdateChatThreadRequest,
 } from '@elsync/shared';
-import type { RequestOrigin } from '../auth/auth.types.js';
-import { Origin, RequireAction } from '../auth/decorators.js';
+import type { AuthContext, RequestOrigin } from '../auth/auth.types.js';
+import { CurrentAuth, Origin, RequireAction } from '../auth/decorators.js';
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import { ChatWorkService } from './chat-work.service.js';
 import { ChatService } from './chat.service.js';
@@ -55,8 +55,9 @@ export class ChatController {
     @Origin() origin: RequestOrigin,
     @Param('id', idPipe) id: string,
     @Body(new ZodValidationPipe(UpdateChatThreadRequestSchema)) body: UpdateChatThreadRequest,
+    @CurrentAuth() auth?: AuthContext,
   ): Promise<ChatThread> {
-    return this.chat.updateThread(origin.tenantId, id, body);
+    return this.chat.updateThread(origin.tenantId, id, body, auth?.user.role ?? 'OWNER');
   }
 
   @Delete('threads/:id')
@@ -95,7 +96,14 @@ export class ChatController {
     @Origin() origin: RequestOrigin,
     @Param('id', idPipe) id: string,
     @Body(new ZodValidationPipe(PostChatMessageRequestSchema)) body: PostChatMessageRequest,
+    @CurrentAuth() auth?: AuthContext,
   ): Promise<PostChatMessageResponse> {
-    return this.chat.postMessage(origin.tenantId, id, body, { userId: origin.userId });
+    return this.chat.postMessage(
+      origin.tenantId,
+      id,
+      body,
+      { userId: origin.userId },
+      auth?.user.role ?? 'OWNER',
+    );
   }
 }

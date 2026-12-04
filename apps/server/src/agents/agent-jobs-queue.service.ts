@@ -89,6 +89,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
   private workerConn: Redis | null = null;
   private readonly activeJobs = new Set<string>();
   private lifecycleHooks: AgentJobLifecycleHooks | null = null;
+  private readonly chatWorkListeners: Array<(tenantId: string, threadId: string) => void> = [];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -165,6 +166,17 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
     this.lifecycleHooks = hooks;
   }
 
+  onChatWorkThreadUpdated(listener: (tenantId: string, threadId: string) => void): void {
+    this.chatWorkListeners.push(listener);
+  }
+
+  private notifyChatWorkThread(tenantId: string, threadId: string | undefined): void {
+    if (!threadId) return;
+    for (const listener of this.chatWorkListeners) {
+      listener(tenantId, threadId);
+    }
+  }
+
   async enqueue(data: AgentQueueJobData): Promise<void> {
     if (!this.queue || !this.redis.isConfigured) {
       throw new ElsyncError(
@@ -207,6 +219,17 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.setStatus(data.tenantId, data.jobId, routineId, 'PREPARING');
       await this.lifecycleHooks?.onJobProgress(data.tenantId, data.jobId).catch(() => {});
+      if (prompt.kind === 'CHAT_WORK') {
+        this.notifyChatWorkThread(data.tenantId, prompt.chatThreadId);
+        if (data.mode === 'initial') {
+          const deps = await this.worktrees.ensureWorktreeDependencies(job.worktree.path);
+          if (deps && !deps.ok) {
+            this.logger.warn(
+              `CHAT_WORK ${job.id}: pnpm install в worktree не прошёл: ${deps.message ?? ''}`,
+            );
+          }
+        }
+      }
 
       await this.worktrees.ensureWorktreeGitExclude(job.worktree.path, '.elsync/');
 
@@ -307,6 +330,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
           prompt: data.promptText,
           systemPrompt,
           cwd: job.worktree.path,
+          kind: prompt.kind,
           authMode: job.cliAgent.authMode,
           modelId: explicitModelId,
           resumeSessionId: data.mode === 'resume' ? job.cliSessionId : null,
@@ -335,6 +359,7 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
           prompt: data.promptText,
           mcpConfigPath: mcpJsonPath,
           systemPrompt,
+          kind: prompt.kind,
           modelId: explicitModelId,
           resumeSessionId: data.mode === 'resume' ? job.cliSessionId : null,
         });
@@ -350,6 +375,9 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
       });
       this.emitJobStatus(data.tenantId, job.id, routineId, 'RUNNING');
       await this.lifecycleHooks?.onJobProgress(data.tenantId, job.id).catch(() => {});
+      if (prompt.kind === 'CHAT_WORK') {
+        this.notifyChatWorkThread(data.tenantId, prompt.chatThreadId);
+      }
 
       const agentInstructionId =
         (await this.lifecycleHooks
@@ -380,6 +408,15 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
       }
 
       if (outcome.ok) {
+        if (prompt.kind === 'CHAT_WORK') {
+          const line = data.promptText.trim().split('\n')[0]?.trim() ?? '';
+          const short = line.length > 72 ? `${line.slice(0, 69)}…` : line;
+          await this.worktrees.snapshotWorkChanges(
+            data.tenantId,
+            job.id,
+            `chat(work): ${short || 'правки агента'}`,
+          );
+        }
         await this.setStatus(data.tenantId, job.id, routineId, 'TESTING');
         const previewUrl = await this.tryStartPreviewInTesting({
           tenantId: data.tenantId,
@@ -389,6 +426,9 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
           worktreePath: job.worktree.path,
         });
         await this.setStatus(data.tenantId, job.id, routineId, 'READY_FOR_REVIEW', previewUrl);
+        if (prompt.kind === 'CHAT_WORK') {
+          this.notifyChatWorkThread(data.tenantId, prompt.chatThreadId);
+        }
         const handledByInstruction =
           (await this.lifecycleHooks
             ?.onJobFinished(data.tenantId, job.id, {
@@ -414,6 +454,9 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
           outcome.timedOut ? 'AGENT_JOB_TIMEOUT' : 'AGENT_JOB_FAILED',
           errMessage,
         );
+        if (prompt.kind === 'CHAT_WORK') {
+          this.notifyChatWorkThread(data.tenantId, prompt.chatThreadId);
+        }
         const handledByInstruction =
           (await this.lifecycleHooks
             ?.onJobFinished(data.tenantId, job.id, {
@@ -510,7 +553,9 @@ export class AgentJobsQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      const status = await this.preview.start(params.tenantId, params.jobId);
+      const status = this.preview.isActive(params.jobId)
+        ? await this.preview.restart(params.tenantId, params.jobId)
+        : await this.preview.start(params.tenantId, params.jobId);
       return status.url ?? undefined;
     } catch (error) {
       const message = `Превью не запущено на этапе TESTING: ${describeError(error)}`;

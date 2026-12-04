@@ -502,18 +502,12 @@ export const CliChatAccessSchema = z.strictObject({
 });
 export type CliChatAccess = z.infer<typeof CliChatAccessSchema>;
 
-/** Права по умолчанию (колонка не заполнена): `/work` разрешён всем моделям CLI. */
-export const DEFAULT_CLI_CHAT_ACCESS: CliChatAccess = { default: 'work', models: {} };
-
-/** Разрешён ли режим `/work` модели `modelId` (не задана — модель CLI по умолчанию). */
-export function isChatWorkAllowed(
-  access: CliChatAccess | null | undefined,
-  modelId: string | null | undefined,
-): boolean {
-  const policy = access ?? DEFAULT_CLI_CHAT_ACCESS;
-  const rule = policy.models[modelId?.trim() ?? ''];
-  return (rule ?? policy.default) === 'work';
-}
+export {
+  CHAT_WORK_ALLOWED_ROLES,
+  DEFAULT_CLI_CHAT_ACCESS,
+  canRoleUseChatWork,
+  isChatWorkAllowed,
+} from './console-core.js';
 
 export const CliAgentViewSchema = z.strictObject({
   id: IdSchema,

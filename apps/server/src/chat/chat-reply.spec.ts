@@ -31,4 +31,21 @@ describe('extractChatAssistantReply — openScreen (V3-11a)', () => {
       reply: 'просто текст',
     });
   });
+
+  it('workPrompt со списком задач разбирается из объекта и из ```json блока CLI', () => {
+    const payload = {
+      reply: 'Подготовил план изменений.',
+      workPrompt: {
+        title: 'Обновить кнопку отправки',
+        tasks: ['Поправить шаблон композера', 'Обновить unit-тест'],
+        prompt: 'Измени chat-composer.component.ts и добавь проверку в spec.',
+      },
+    };
+    expect(
+      extractChatAssistantReply(undefined, '```json\n' + JSON.stringify(payload) + '\n```'),
+    ).toEqual({
+      reply: 'Подготовил план изменений.',
+      workPrompt: payload.workPrompt,
+    });
+  });
 });

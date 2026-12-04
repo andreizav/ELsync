@@ -2,6 +2,8 @@
  * Лёгкое ядро контракта пульта (V3-11a) без Zod: константы и чистые функции для начального
  * бандла web и устройств-пультов (`@elsync/shared/console-core`). Схемы — в `console.ts`.
  */
+import type { CliChatAccess } from './agent.js';
+import type { Role } from './auth.js';
 import type { ConsoleContext, ConsoleScreen } from './console.js';
 
 /** Разделы настроек, которые пульт умеет показать экраном (вкладки страницы настроек). */
@@ -141,4 +143,25 @@ export function estimateTokens(text: string): number {
     else other += 1;
   }
   return Math.ceil(ascii / 4 + other / 2.5);
+}
+
+/** Права по умолчанию (колонка не заполнена): `/work` разрешён всем моделям CLI. */
+export const DEFAULT_CLI_CHAT_ACCESS: CliChatAccess = { default: 'work', models: {} };
+
+/** Разрешён ли режим `/work` модели `modelId` (не задана — модель CLI по умолчанию). */
+export function isChatWorkAllowed(
+  access: CliChatAccess | null | undefined,
+  modelId: string | null | undefined,
+): boolean {
+  const policy = access ?? DEFAULT_CLI_CHAT_ACCESS;
+  const rule = policy.models[modelId?.trim() ?? ''];
+  return (rule ?? policy.default) === 'work';
+}
+
+/** Роли аккаунтов, которым разрешён режим `/work` и отправка задач на изменение кода. */
+export const CHAT_WORK_ALLOWED_ROLES = ['OWNER', 'ADMIN'] as const satisfies readonly Role[];
+
+/** Может ли пользователь с ролью `role` переключать чат в `/work` и запускать правки в worktree. */
+export function canRoleUseChatWork(role: Role | null | undefined): boolean {
+  return role === 'OWNER' || role === 'ADMIN';
 }

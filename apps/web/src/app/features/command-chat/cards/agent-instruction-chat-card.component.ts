@@ -62,6 +62,14 @@ import { SubagentChipsComponent } from '../../../shared/subagent-chips/subagent-
                 {{ branch }}
               </span>
             }
+            @if (inst.mergeCommit; as commit) {
+              <span
+                class="rounded border border-[var(--el-border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--el-text-muted)]"
+                data-testid="instruction-merge-commit"
+              >
+                {{ commit.slice(0, 7) }}
+              </span>
+            }
           </div>
           <span
             class="rounded-full border px-2 py-0.5 text-[10px] font-medium"
@@ -138,6 +146,17 @@ import { SubagentChipsComponent } from '../../../shared/subagent-chips/subagent-
             <button
               type="button"
               class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 text-xs text-[var(--el-text)] hover:border-[var(--el-accent)] disabled:opacity-50"
+              data-testid="instruction-edit-toggle"
+              [disabled]="busy() !== null"
+              (click)="toggleEdit()"
+            >
+              {{
+                (editOpen() ? 'INSTRUCTION_CARD.EDIT_HIDE' : 'INSTRUCTION_CARD.EDIT') | translate
+              }}
+            </button>
+            <button
+              type="button"
+              class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1 text-xs text-[var(--el-text)] hover:border-[var(--el-accent)] disabled:opacity-50"
               data-testid="instruction-run-gates"
               [disabled]="busy() !== null"
               (click)="runGates()"
@@ -165,13 +184,52 @@ import { SubagentChipsComponent } from '../../../shared/subagent-chips/subagent-
             </button>
             <button
               type="button"
-              class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2 py-1 text-xs text-[var(--el-text-muted)] hover:border-[var(--el-danger)] hover:text-[var(--el-danger)] disabled:opacity-50"
+              class="rounded-[var(--el-radius)] border bg-[var(--el-bg-canvas)] px-2 py-1 text-xs disabled:opacity-50"
+              [class.border-[var(--el-danger)]]="confirmDiscard()"
+              [class.text-[var(--el-danger)]]="confirmDiscard()"
+              [class.border-[var(--el-border)]]="!confirmDiscard()"
+              [class.text-[var(--el-text-muted)]]="!confirmDiscard()"
               data-testid="instruction-discard"
               [disabled]="busy() !== null"
               (click)="discard()"
             >
-              {{ 'INSTRUCTION_CARD.DISCARD' | translate }}
+              {{
+                (confirmDiscard() ? 'INSTRUCTION_CARD.DISCARD_CONFIRM' : 'INSTRUCTION_CARD.DISCARD')
+                  | translate
+              }}
             </button>
+          }
+
+          @if (inst.status === 'PUBLISHED') {
+            @if (inst.revertCommit; as rev) {
+              <span
+                class="rounded border border-[var(--el-danger)]/50 px-2 py-0.5 text-[11px] text-[var(--el-danger)]"
+                data-testid="instruction-reverted"
+              >
+                {{ 'INSTRUCTION_CARD.REVERTED' | translate }} · {{ rev.slice(0, 7) }}
+              </span>
+            } @else if (inst.publicationId) {
+              <button
+                type="button"
+                class="rounded-[var(--el-radius)] border bg-[var(--el-bg-canvas)] px-2.5 py-1 text-xs disabled:opacity-50"
+                [class.border-[var(--el-danger)]]="confirmRevert()"
+                [class.text-[var(--el-danger)]]="confirmRevert()"
+                [class.border-[var(--el-border)]]="!confirmRevert()"
+                [class.text-[var(--el-text)]]="!confirmRevert()"
+                data-testid="instruction-revert"
+                [disabled]="busy() !== null"
+                (click)="revertPublished()"
+              >
+                {{
+                  (busy() === 'revert'
+                    ? 'INSTRUCTION_CARD.REVERTING'
+                    : confirmRevert()
+                      ? 'INSTRUCTION_CARD.REVERT_CONFIRM'
+                      : 'INSTRUCTION_CARD.REVERT'
+                  ) | translate
+                }}
+              </button>
+            }
           }
 
           <button
@@ -205,6 +263,35 @@ import { SubagentChipsComponent } from '../../../shared/subagent-chips/subagent-
             </a>
           }
         </div>
+
+        @if (editOpen() && inst.status === 'DEMO_READY') {
+          <div class="mt-2 flex flex-col gap-1.5" data-testid="instruction-edit-box">
+            <textarea
+              rows="2"
+              data-testid="instruction-edit-input"
+              class="w-full rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--el-text)] outline-none focus:border-[var(--el-accent)]"
+              [placeholder]="'INSTRUCTION_CARD.EDIT_PLACEHOLDER' | translate"
+              [value]="editDraft()"
+              (input)="onEditInput($event)"
+            ></textarea>
+            <div class="flex justify-end">
+              <button
+                type="button"
+                data-testid="instruction-edit-send"
+                class="rounded-[var(--el-radius)] bg-[var(--el-accent)] px-2.5 py-1 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
+                [disabled]="busy() !== null || !editDraft().trim()"
+                (click)="sendEdit()"
+              >
+                {{
+                  (busy() === 'edit'
+                    ? 'INSTRUCTION_CARD.EDIT_SENDING'
+                    : 'INSTRUCTION_CARD.EDIT_SEND'
+                  ) | translate
+                }}
+              </button>
+            </div>
+          </div>
+        }
 
         @if (logOpen()) {
           <div
@@ -262,8 +349,12 @@ export class AgentInstructionChatCardComponent {
   readonly gates = signal<AgentGatesResult | null>(null);
   readonly liveRuns = signal<SubagentRun[]>([]);
   readonly publishStages = signal<Array<{ stage: PublishStage; ok: boolean }>>([]);
-  readonly busy = signal<'gates' | 'publish' | 'discard' | null>(null);
+  readonly busy = signal<'gates' | 'publish' | 'discard' | 'edit' | 'revert' | null>(null);
   readonly actionError = signal<string | null>(null);
+  readonly editOpen = signal(false);
+  readonly editDraft = signal('');
+  readonly confirmDiscard = signal(false);
+  readonly confirmRevert = signal(false);
   readonly logOpen = signal(false);
   readonly logLoading = signal(false);
   readonly logData = signal<AgentInstructionLogResponse | null>(null);
@@ -392,12 +483,54 @@ export class AgentInstructionChatCardComponent {
     }
 
     this.busy.set('publish');
+    this.confirmDiscard.set(false);
     try {
-      await this.api.publishJob(jobId);
+      const res = await this.api.publishJob(jobId);
+      const refreshed = await this.api.getAgentInstruction(inst.id).catch(() => null);
       this.instruction.update((cur) =>
-        cur ? { ...cur, status: 'PUBLISHED', jobStatus: 'PUBLISHED' } : cur,
+        cur
+          ? {
+              ...cur,
+              ...(refreshed?.status === 'PUBLISHED' ? refreshed : {}),
+              status: 'PUBLISHED',
+              jobStatus: 'PUBLISHED',
+              mergeCommit: refreshed?.mergeCommit ?? res.mergeCommit,
+              publicationId: refreshed?.publicationId ?? cur.publicationId ?? null,
+            }
+          : cur,
       );
       this.store.notify(this.translate.instant('INSTRUCTION_CARD.PUBLISHED_TOAST'), 'info');
+    } catch (error) {
+      this.actionError.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
+    } finally {
+      this.busy.set(null);
+    }
+  }
+
+  toggleEdit(): void {
+    this.editOpen.update((v) => !v);
+    this.confirmDiscard.set(false);
+  }
+
+  onEditInput(event: Event): void {
+    this.editDraft.set((event.target as HTMLTextAreaElement | null)?.value ?? '');
+  }
+
+  async sendEdit(): Promise<void> {
+    const jobId = this.instruction()?.agentJobId;
+    const text = this.editDraft().trim();
+    if (!jobId || !text || this.busy() !== null) return;
+    this.busy.set('edit');
+    this.actionError.set(null);
+    try {
+      await this.api.postAgentMessage(jobId, { text, inputMode: 'text' });
+      this.editDraft.set('');
+      this.editOpen.set(false);
+      this.gates.set(null);
+      this.instruction.update((cur) =>
+        cur ? { ...cur, status: 'RUNNING', jobStatus: 'RUNNING' } : cur,
+      );
+      this.store.notify(this.translate.instant('INSTRUCTION_CARD.EDIT_SENT_TOAST'), 'info');
     } catch (error) {
       this.actionError.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
     } finally {
@@ -408,6 +541,11 @@ export class AgentInstructionChatCardComponent {
   async discard(): Promise<void> {
     const jobId = this.instruction()?.agentJobId;
     if (!jobId || this.busy() !== null) return;
+    if (!this.confirmDiscard()) {
+      this.confirmDiscard.set(true);
+      return;
+    }
+    this.confirmDiscard.set(false);
     this.busy.set('discard');
     this.actionError.set(null);
     try {
@@ -415,6 +553,27 @@ export class AgentInstructionChatCardComponent {
       this.instruction.update((cur) =>
         cur ? { ...cur, status: 'FAILED', jobStatus: 'DISCARDED' } : cur,
       );
+    } catch (error) {
+      this.actionError.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
+    } finally {
+      this.busy.set(null);
+    }
+  }
+
+  async revertPublished(): Promise<void> {
+    const pubId = this.instruction()?.publicationId;
+    if (!pubId || this.busy() !== null) return;
+    if (!this.confirmRevert()) {
+      this.confirmRevert.set(true);
+      return;
+    }
+    this.confirmRevert.set(false);
+    this.busy.set('revert');
+    this.actionError.set(null);
+    try {
+      const res = await this.api.revertPublication(pubId);
+      this.instruction.update((cur) => (cur ? { ...cur, revertCommit: res.revertCommit } : cur));
+      this.store.notify(this.translate.instant('INSTRUCTION_CARD.REVERTED_TOAST'), 'info');
     } catch (error) {
       this.actionError.set(apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC')));
     } finally {

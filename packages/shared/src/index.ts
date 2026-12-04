@@ -26,6 +26,7 @@ export * from './instructions.js';
 export * from './mcp.js';
 export * from './memory.js';
 export * from './node.js';
+export * from './orchestrator.js';
 export * from './flow.js';
 export * from './webhook.js';
 export * from './origin.js';
