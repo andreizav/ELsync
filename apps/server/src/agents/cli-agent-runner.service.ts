@@ -2,12 +2,14 @@ import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { homedir, userInfo } from 'node:os';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { CLI_LOCAL_PROVIDER_TYPES, type AgentMessage } from '@elsync/shared';
+import { ElsyncError } from '../common/elsync-error.js';
 import { describeError } from '../common/timeout.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { CliAgent, Prisma, ProviderType } from '../generated/prisma/client.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { SecretsService } from '../secrets/secrets.service.js';
 import { SecretScrubber } from '../security/secret-scrubber.js';
+import { TokenBudgetService, type BudgetCheck } from '../usage/token-budget.service.js';
 import { UsageService } from '../usage/usage.service.js';
 import { AgentLogService } from './agent-log.service.js';
 import { resolveLocalCliModel, withCliModelArg } from './cli-args.builder.js';
@@ -90,6 +92,7 @@ export interface CliReadOnlyChatRequest {
   cwd: string;
   args: readonly string[];
   routineId?: string | null;
+  sessionId?: string | null;
   explicitModelId?: string | null;
   timeoutMs?: number;
   killGraceMs?: number;
@@ -495,6 +498,16 @@ export function withGeminiAuthHint(message: string): string {
   return `${message}\n\nВход старого Gemini CLI (gemini) через аккаунт Google больше не поддерживается: установите Antigravity CLI (agy) для входа через Google либо в Настройках → CLI-агенты переключите Gemini CLI на «API-ключ» (GEMINI_API_KEY из Google AI Studio).`;
 }
 
+function insertCliFlagBeforePromptEnd(
+  args: readonly string[],
+  flag: string,
+  value: string,
+): string[] {
+  const dashIdx = args.indexOf('--');
+  if (dashIdx === -1) return [...args, flag, value];
+  return [...args.slice(0, dashIdx), flag, value, ...args.slice(dashIdx)];
+}
+
 /** Разбор строки потока по типу CLI-агента. */
 export function parseCliStreamLine(type: CliAgent['type'], line: string): StreamJsonEvent {
   return type === 'GEMINI_CLI' ? parseGeminiStreamJsonLine(line) : parseStreamJsonLine(line);
@@ -527,6 +540,7 @@ export class CliAgentRunner {
     private readonly realtime: RealtimeService,
     @Optional() @Inject(CLI_SPAWN_FN) spawnImpl?: CliSpawnFn | null,
     @Optional() @Inject(AgentLogService) private readonly agentLogs?: AgentLogService,
+    @Optional() @Inject(TokenBudgetService) private readonly budgets?: TokenBudgetService | null,
   ) {
     this.spawnImpl = spawnImpl ?? defaultSpawn;
   }
@@ -604,6 +618,7 @@ export class CliAgentRunner {
       cwd: request.cwd,
       args: request.args,
       routineId: request.routineId ?? null,
+      sessionId: request.sessionId ?? null,
       agentJobId: null,
       nodeKey: null,
       explicitModelId: request.explicitModelId ?? null,
@@ -670,6 +685,7 @@ export class CliAgentRunner {
     apiUrl?: string | null;
     jobToken?: string | null;
     routineId: string | null;
+    sessionId?: string | null;
     agentJobId: string | null;
     agentInstructionId?: string | null;
     nodeKey: string | null;
@@ -733,6 +749,31 @@ export class CliAgentRunner {
       usageProvider = local.providerType;
       explicitModelId = local.endpoint.modelId;
       args = withCliModelArg(args, local.endpoint.modelId);
+    }
+
+    const budgetCheck: BudgetCheck | null = this.budgets
+      ? await this.budgets.prepare(params.tenantId, {
+          ...(params.agentJobId && { jobId: params.agentJobId }),
+          ...(params.sessionId && { sessionId: params.sessionId }),
+        })
+      : null;
+    if (budgetCheck && this.budgets) {
+      const decision = this.budgets.decide(budgetCheck, 1_000);
+      if (decision.kind === 'local_only' && !localEndpoint) {
+        this.budgets.notifyLocalSwitch(budgetCheck, decision.budgetIds, 1_000);
+        throw new ElsyncError(
+          'TOKEN_BUDGET_EXCEEDED',
+          'Бюджет токенов исчерпан, а CLI-агент не настроен на локальную модель',
+          { budgetIds: decision.budgetIds, reason: 'NO_LOCAL_MODEL' },
+          { status: 429 },
+        );
+      }
+      if (!localEndpoint && params.cliAgent.type === 'CLAUDE_CLI') {
+        const remainingUsd = this.budgets.remainingCostUsd(budgetCheck);
+        if (remainingUsd !== null && remainingUsd > 0 && !args.includes('--max-budget-usd')) {
+          args = insertCliFlagBeforePromptEnd(args, '--max-budget-usd', remainingUsd.toFixed(4));
+        }
+      }
     }
 
     const childEnv = buildCliChildEnv({
@@ -873,6 +914,18 @@ export class CliAgentRunner {
             costSource,
           });
           tokenUsageId = usageRow.id;
+          if (budgetCheck && this.budgets) {
+            this.budgets.afterCall(
+              budgetCheck,
+              {
+                inputTokens: event.inputTokens,
+                outputTokens: event.outputTokens,
+                cacheReadTokens: event.cacheReadTokens,
+                cacheWriteTokens: event.cacheWriteTokens,
+              },
+              costUsd,
+            );
+          }
           return;
         }
       }

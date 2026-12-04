@@ -78,6 +78,9 @@ export class GeminiInteractionsAdapter {
               schema: params.schema,
             },
           }),
+          ...(params.maxOutputTokens !== undefined && {
+            generation_config: { max_output_tokens: params.maxOutputTokens },
+          }),
           store: false,
         }),
       },

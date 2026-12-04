@@ -37,6 +37,8 @@ export interface LlmCompleteRequest {
   messages: LlmMessage[];
   /** JSON Schema ответа (Structured Outputs). */
   schema?: JsonSchema;
+  /** Потолок выходных токенов для конкретного запроса (экономия на коротких/служебных вызовах). */
+  maxOutputTokens?: number;
   routineId?: string;
   runId?: string;
   nodeId?: string;

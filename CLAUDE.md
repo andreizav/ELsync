@@ -18,28 +18,25 @@
 | Задача | Команда |
 |---|---|
 | Установка | `pnpm install --frozen-lockfile` |
-| Сборка всего | `pnpm build` (`@elsync/shared`, `apps/server`, `apps/web`) |
-| Типы | `pnpm typecheck` (TS + `ngc` + `uv run --frozen mypy`) |
-| Юнит-тесты | `pnpm test` (`vitest` в `shared`/`server`/`web`/корень + `pytest` в `ai-worker`) |
+| Полный тихий гейт | `pnpm gate` (`--int`, `--e2e`, `--e2e-full`, `--ci`) → лог `/tmp/elsync-gate.log` |
+| Статический сторож / тикет | `pnpm guard`, `pnpm guard:fat`, `pnpm ticket V3-NN` |
+| Сборка / типы / тесты | `pnpm build`, `pnpm typecheck`, `pnpm test` (итеративно — один spec: `pnpm --filter <pkg> test -- <file>`) |
 | Тесты ai-worker отдельно | `pnpm --filter ai-worker test` |
-| Интеграционные тесты | `pnpm test:int` — реальные PostgreSQL/Redis/Qdrant (`ELSYNC_TEST_DATABASE_URL`, `ELSYNC_TEST_REDIS_URL`, `ELSYNC_TEST_QDRANT_URL`, `ELSYNC_TEST_QDRANT_API_KEY`; на Mac — стек `elsync-dev`, порты 15432/16379/16333) |
-| E2E-смоук web | `pnpm test:e2e` — Playwright (Chromium) на собранном `apps/web` с моками в `apps/web/e2e` |
-| Полный E2E (стек + сервер + превью) | `pnpm test:e2e:full` — реальный сервер и превью на стеке `elsync-dev` + фейковый Claude CLI/Drive (`apps/server/test/e2e`, `apps/web/e2e-full`) |
-| Линт и формат | `pnpm lint` (ESLint + Ruff), `pnpm format` / `pnpm format:check` |
+| Интеграционные тесты | `pnpm test:int` — реальные PostgreSQL/Redis/Qdrant (`ELSYNC_TEST_*`; стек `elsync-dev`, порты 15432/16379/16333) |
+| E2E web | `pnpm test:e2e` (моки) / `pnpm test:e2e:full` (реальный стек + превью) |
+| Линт и формат | `pnpm lint`, `pnpm lint:sh`, `pnpm format` / `pnpm format:check` |
 | Инфраструктура dev | `docker compose --env-file .env -f docker/docker-compose.yml up -d postgres redis qdrant` |
-| Миграции | `pnpm --filter server prisma:migrate` (dev), `pnpm --filter server prisma:deploy` (prod) |
-| Ротация мастер-ключа | `pnpm --filter server secrets:rotate [--tenant <id>]` |
-| Dev-серверы | `pnpm dev` (`server` :3000, `web` :4200, `ai-worker` :8001) |
+| Миграции / секреты | `pnpm --filter server prisma:migrate` (`prisma:deploy`), `pnpm --filter server secrets:rotate` |
+| Dev-серверы | `pnpm dev:bg` / `pnpm dev:status` / `pnpm dev:stop` (`scripts/dev.sh`) |
 
-Команд, которых нет в `package.json`, не выдумывать: сначала проверять `scripts`.
+Команд, которых нет в `package.json`, не выдумывать: сначала проверять `scripts`. Для прогона тяжёлых проверок в изолированном контексте доступен субагент `.claude/agents/gate-bot.md`.
 
 ## Регламент работы (SDD + Audit-Verified Refactoring + UI-First)
-1. **НЕ сносить рабочее ядро:** пройдены Фаза 1 (`T01`–`T10`), `P2`, `U01`–`U03`, LM Studio / Claude CLI на локальной модели; 500+ тестов. Рефакторинг V3 — эволюционный: переименования через `RENAME`-миграции и временные алиасы, криптография/OAuth/тесты сохраняются.
-2. **Одна задача = одна ветка** `feat/v3-<phase>-<slug>` от свежего `main`. Перед правками — Reality Check читаемых файлов. Код к тикету Фазы N — только после утверждения плана (Фаза 0 утверждается пользователем фразой «Утверждаю, начинай Фазу 1»).
-3. **UI-First:** каждый тикет — вертикальный срез с видимым результатом (`pnpm dev:ui` / `pnpm dev` на `127.0.0.1:4200`, серверное — через существующий экран или `/lab`); скриншоты `pnpm ui:snap` → `reports/ui/<ticket>/`; в отчёте строка «Что увидеть». (Скрипты `dev:ui` / `ui:snap` появляются в V3-01.)
-4. **После каждого тикета/задачи** обязательно:
-   `pnpm format && pnpm build && pnpm typecheck && pnpm test && pnpm lint && pnpm format:check` (и `pnpm test:int` / `pnpm test:e2e` / `pnpm test:e2e:full` при изменении БД/API/UI), затем save-point коммит (`feat(scope): V3-NN — ...`), отметка `[x]` в `docs/v3-refactor-plan.md` (для тикетов V3) и **автоматический локальный `git merge --no-ff` в `main` без запроса подтверждения** (`git push`, `--force`, удаление веток — только по подтверждению).
-5. Красный тест не «чинить» удалением или пропуском проверки без явного согласования. Миграции с пометкой 🔒 — накат только после подтверждения.
+1. **НЕ сносить рабочее ядро:** рефакторинг V3 — эволюционный (`RENAME`-миграции и временные алиасы, криптография/OAuth/тесты сохраняются).
+2. **Одна задача = одна ветка** `feat/v3-<phase>-<slug>` от свежего `main` (`pnpm ticket V3-NN` для загрузки среза задачи).
+3. **UI-First:** видимый результат (`pnpm dev:ui` / `pnpm dev` на `127.0.0.1:4200` или `/lab`); скриншоты `pnpm ui:snap` → `reports/ui/<ticket>/`; в отчёте строка «Что увидеть».
+4. **После каждого тикета/задачи:** зелёный `pnpm gate` (+ `--int` / `--e2e` при изменении БД/API/UI), коммит `feat(scope): V3-NN — ...`, отметка `[x]` в `docs/v3-refactor-plan.md` и **автоматический локальный `git merge --no-ff` в `main` без подтверждения** (`git push`, `--force`, удаление веток — только по подтверждению).
+5. Красный тест не «чинить» удалением проверки. Миграции с 🔒 — только после подтверждения.
 
 ## Формат отчёта
 Компактно, без дампов кода. Итог: ветка + коммит, изменения (файл — суть), отклонения и причины, точные числа проверок/тестов.

@@ -19,6 +19,7 @@ export interface AdapterCompleteParams {
   modelId: string;
   messages: readonly LlmMessage[];
   schema?: JsonSchema | undefined;
+  maxOutputTokens?: number | undefined;
 }
 
 export interface AdapterCompleteResult {
@@ -33,6 +34,7 @@ export class FallbackableLlmError extends Error {
     readonly code: string,
     message: string,
     readonly details?: unknown,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
   }
@@ -52,14 +54,33 @@ export async function llmFetch(
   }
 }
 
+export function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(300_000, Math.round(seconds * 1000));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - Date.now();
+    return delta > 0 ? Math.min(300_000, delta) : 0;
+  }
+  return undefined;
+}
+
 export async function assertAdapterHttpResponse(res: Response): Promise<void> {
   if (res.ok) return;
   const text = await res.text().catch(() => '');
   if (res.status === 429 || res.status >= 500) {
+    const retryAfterMs =
+      res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after')) : undefined;
     throw new FallbackableLlmError(
       res.status === 429 ? 'LLM_RATE_LIMITED' : 'LLM_UPSTREAM_5XX',
       `HTTP ${res.status}: ${text.slice(0, 300)}`,
-      { status: res.status },
+      { status: res.status, ...(retryAfterMs !== undefined && { retryAfterMs }) },
+      retryAfterMs,
     );
   }
   throw new ElsyncError(
@@ -103,8 +124,18 @@ export function zeroUsage(): LlmUsage {
   return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 }
 
-/** Эвристика прогноза входных токенов (≈ 4 символа на токен), если точного `count_tokens` нет. */
+/**
+ * Эвристика прогноза входных токенов, если точного `count_tokens` нет:
+ * ASCII ≈ 4 символа/токен, не-ASCII (кириллица и т.п.) ≈ 2 символа/токен.
+ */
 export function estimateInputTokens(messages: readonly LlmMessage[]): number {
-  const chars = messages.reduce((sum, m) => sum + m.content.length, 0);
-  return Math.ceil(chars / 4);
+  let ascii = 0;
+  let nonAscii = 0;
+  for (const m of messages) {
+    for (let i = 0; i < m.content.length; i += 1) {
+      if (m.content.charCodeAt(i) < 128) ascii += 1;
+      else nonAscii += 1;
+    }
+  }
+  return Math.ceil(ascii / 4 + nonAscii / 2);
 }

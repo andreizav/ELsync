@@ -8,6 +8,11 @@
     "node": ">=24.15.0"
   },
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "gate": "bash scripts/gate.sh",
+    "guard": "bash scripts/guard.sh check",
+    "guard:fat": "bash scripts/guard.sh fat",
+    "ticket": "bash scripts/guard.sh ticket",
     "build": "pnpm -r --if-present build",
     "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test && vitest run",
@@ -15,7 +20,7 @@
     "test:e2e": "pnpm --filter @elsync/shared build && pnpm --filter web e2e",
     "test:e2e:full": "pnpm --filter @elsync/shared build && pnpm --filter server build && pnpm --filter web e2e:full",
     "lint": "eslint . && pnpm -r --if-present lint",
-    "lint:sh": "shellcheck scripts/*.sh",
+    "lint:sh": "bash -c 'bash -n scripts/*.sh .githooks/pre-commit .githooks/commit-msg && (! command -v shellcheck >/dev/null 2>&1 || shellcheck scripts/*.sh .githooks/pre-commit .githooks/commit-msg)'",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "dev": "pnpm -r --parallel --if-present dev",

@@ -46,6 +46,8 @@ describe('CliArgsBuilder (§10.2)', () => {
       '/tmp/wt/.elsync/mcp.json',
       '--append-system-prompt',
       'Системный промпт',
+      '--max-turns',
+      '40',
     ]);
     expect(args).not.toContain('--model');
     expect(args).not.toContain('--resume');
@@ -131,6 +133,8 @@ describe('CliArgsBuilder (§10.2)', () => {
       CLAUDE_READONLY_DISALLOWED_TOOLS,
       '--append-system-prompt',
       'Read-only prompt',
+      '--max-turns',
+      '10',
     ]);
     expect(args).not.toContain('--mcp-config');
     expect(args).not.toContain('--model');

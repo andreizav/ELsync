@@ -25,6 +25,9 @@ export class OllamaAdapter {
         model: params.modelId,
         messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
         stream: false,
+        ...(params.maxOutputTokens !== undefined && {
+          options: { num_predict: params.maxOutputTokens },
+        }),
         ...(params.schema && { format: params.schema }),
       }),
     });
@@ -64,6 +67,9 @@ export class OllamaAdapter {
           model: params.modelId,
           messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
           stream: true,
+          ...(params.maxOutputTokens !== undefined && {
+            options: { num_predict: params.maxOutputTokens },
+          }),
           ...(params.schema && { format: params.schema }),
         }),
       },

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# elsync commit-msg: проверка формата заголовка коммита.
+set -euo pipefail
+
+MSG_FILE="${1:-}"
+[[ -f "$MSG_FILE" ]] || exit 0
+FIRST_LINE="$(head -n 1 "$MSG_FILE")"
+
+if echo "$FIRST_LINE" | grep -Eq '^((feat|fix|refactor|perf|test|docs|chore|build|ci)(\([^)]+\))?: .+|merge: .+|Merge .+|Revert .+)'; then
+  exit 0
+fi
+
+echo "COMMIT-MSG BLOCKED: ожидается формат 'feat(scope): описание' или 'merge: ...', получено: $FIRST_LINE" >&2
+exit 1

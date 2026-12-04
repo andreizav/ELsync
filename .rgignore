@@ -5,3 +5,6 @@ docs/archive/
 reports/ui/
 .ai/*.log
 pnpm-lock.yaml
+dist/
+.angular/
+coverage/

@@ -35,7 +35,7 @@ No Supabase/Railway, no per-node processes, no `GramJS` (use `teleproto`), no Ge
 - TS `strict`, no `any`/`!`; Zod DTOs from `@elsync/shared`; `ElsyncError`; i18n via `@ngx-translate`.
 - Boy-scout rule: when a ticket touches a file > 700 lines, extract the touched cohesive part into a new file (target 200–350 lines) within that ticket. Priority: `worktree.service.ts`, `run-executor.service.ts`, `chat-panel.component.ts`, `workflows.service.ts`, `mcp-tools.service.ts`. Never a separate mega-refactor.
 - Logs: only `tail -n 50 <log>` or `rg -n "ERROR" <log>`; dev servers via `pnpm dev:bg|dev:stop|dev:status` (`scripts/dev.sh`) → logs in `/tmp/elsync-<svc>.log`, never into the repo or `.ai/`.
-- Never read whole: lock files, `dist`, `.angular`, `node_modules`, `generated/`, `.venv`, `docs/archive/`, `reports/ui/`, media.
+- Ticket context: run `pnpm ticket V3-NN` instead of reading `docs/v3-refactor-plan.md` whole. Never read whole: lock files, `dist`, `.angular`, `node_modules`, `generated/`, `.venv`, `docs/spec.md`, `docs/archive/`, `reports/ui/`, media (enforced by `.agents/hooks.json`).
 
 ## Gates
-Before ticket commit: `pnpm format && pnpm build && pnpm typecheck && pnpm test && pnpm lint && pnpm format:check` (+ `test:int`/`test:e2e` for DB/API/UI). While iterating run only the affected spec. Commit `feat(scope): V3-NN — …`, mark `[x]` in plan, local `git merge --no-ff` into `main` without asking.
+Before ticket commit: run `pnpm gate` (adds `--int`/`--e2e` when DB/API/UI touched; writes full output to `/tmp/elsync-gate.log` and prints only step summary or failure tail) instead of running individual noisy build/test commands. While iterating run only the affected spec (`pnpm --filter <pkg> test -- <file>`). Commit `feat(scope): V3-NN — …` (checked by `.githooks/`), mark `[x]` in plan, local `git merge --no-ff` into `main` without asking.

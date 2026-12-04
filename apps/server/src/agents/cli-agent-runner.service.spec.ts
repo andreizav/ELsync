@@ -571,3 +571,55 @@ describe('toAnthropicBaseUrl', () => {
     expect(toAnthropicBaseUrl(' http://127.0.0.1:11434 ')).toBe('http://127.0.0.1:11434');
   });
 });
+
+describe('CliAgentRunner budget check', () => {
+  it('блокирует запуск CLI до spawn при исчерпанном бюджете', async () => {
+    const spawnFn = vi.fn<CliSpawnFn>();
+    const fakeBudgets = {
+      prepare: vi.fn().mockResolvedValue({ tenantId: 'owner', windows: [] }),
+      decide: vi.fn().mockImplementation(() => {
+        throw new Error('TOKEN_BUDGET_EXCEEDED');
+      }),
+      remainingCostUsd: vi.fn().mockReturnValue(null),
+      afterCall: vi.fn(),
+      notifyLocalSwitch: vi.fn(),
+    };
+    const runner = new CliAgentRunner(
+      {} as PrismaService,
+      {} as SecretsService,
+      {} as UsageService,
+      {} as RealtimeService,
+      spawnFn,
+      undefined,
+      fakeBudgets as never,
+    );
+    await expect(
+      runner.run({
+        tenantId: 'owner',
+        jobId: 'job-budget-1',
+        cliAgent: {
+          id: 'cli-1',
+          tenantId: 'owner',
+          type: 'CLAUDE_CLI',
+          name: 'Claude',
+          binPath: 'claude',
+          authMode: 'subscription_login',
+          secretId: null,
+          localProviderId: null,
+          localModelId: null,
+          enabled: true,
+          version: '2.1.0',
+          lastCheckAt: null,
+          lastCheckOk: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        } as unknown as CliAgent,
+        cwd: '/tmp/wt',
+        args: ['-p', 'test'],
+        apiUrl: 'http://127.0.0.1:3000',
+        jobToken: 'tok',
+      }),
+    ).rejects.toThrow('TOKEN_BUDGET_EXCEEDED');
+    expect(spawnFn).not.toHaveBeenCalled();
+  });
+});
