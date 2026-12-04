@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# elsync pre-commit: блок прямых коммитов в main (кроме merge) + быстрая проверка staged.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+BRANCH="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+MERGE_HEAD_PATH="$(git rev-parse --git-path MERGE_HEAD)"
+
+if [[ "$BRANCH" == "main" && ! -f "$MERGE_HEAD_PATH" ]]; then
+  echo "PRE-COMMIT BLOCKED: прямые коммиты в main запрещены (создайте ветку feat/* и влейте git merge --no-ff)." >&2
+  exit 1
+fi
+
+bash "$ROOT/scripts/guard.sh" staged
