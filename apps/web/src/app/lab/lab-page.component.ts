@@ -730,7 +730,7 @@ export class LabPageComponent implements OnDestroy {
   readonly configSchema = CONFIG_SCHEMA;
   readonly chatThread = MOCK_CHAT_THREADS[0] ?? null;
   readonly streamThread = MOCK_STREAM_THREAD;
-  /** V3-11c: тред с выбранным Gemini CLI — «Отдать CLI-оркестратору» уходит ему. */
+  /** V3-11c: тред с выбранным Gemini CLI (в режиме /work работает через него). */
   readonly geminiThread = this.chatThread
     ? { ...this.chatThread, target: { type: 'cli' as const, agent: 'gemini_cli' as const } }
     : null;

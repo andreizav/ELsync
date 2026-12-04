@@ -705,7 +705,7 @@
       },
       "CLI_ORCHESTRATORS": {
         "TITLE": "CLI-оркестраторы: Claude CLI и Gemini CLI",
-        "DESC": "Gemini CLI выбирается так же, как Claude CLI; «Отдать CLI-оркестратору» уходит тому, кто выбран в списке моделей (на кнопке — адресат)"
+        "DESC": "Gemini CLI выбирается так же, как Claude CLI; в режиме /work тред работает через CLI, выбранный в списке моделей"
       },
       "SUBAGENT_INSTRUCTIONS": {
         "TITLE": "Инструкции CLI-оркестратору и субагенты",
@@ -1048,11 +1048,6 @@
   },
   "INSTRUCTION_CARD": {
     "TITLE": "Инструкция CLI-оркестратору",
-    "SEND_TO_ORCHESTRATOR": "Отдать CLI-оркестратору",
-    "SEND_TO_HINT": "Инструкция уйдёт: {{target}} (выбрано в списке моделей)",
-    "UNSUPPORTED_TARGET": "Выбранная модель не запускается CLI-оркестратором: выберите CLI-агента, модель Anthropic / Gemini или локальную модель",
-    "SENDING": "Отправка…",
-    "SENT_TOAST": "Инструкция поставлена в очередь worktree",
     "STATUS": {
       "QUEUED": "В очереди",
       "RUNNING": "Выполняется",

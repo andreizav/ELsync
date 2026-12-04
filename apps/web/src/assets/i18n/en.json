@@ -705,7 +705,7 @@
       },
       "CLI_ORCHESTRATORS": {
         "TITLE": "CLI orchestrators: Claude CLI and Gemini CLI",
-        "DESC": "Gemini CLI is selectable just like Claude CLI; “Hand off to CLI orchestrator” goes to whoever is selected in the model list (the button shows the target)"
+        "DESC": "Gemini CLI is selectable just like Claude CLI; in /work mode the thread works through the CLI selected in the model list"
       },
       "SUBAGENT_INSTRUCTIONS": {
         "TITLE": "CLI orchestrator instructions & sub-agents",
@@ -1048,11 +1048,6 @@
   },
   "INSTRUCTION_CARD": {
     "TITLE": "CLI orchestrator instruction",
-    "SEND_TO_ORCHESTRATOR": "Hand off to CLI orchestrator",
-    "SEND_TO_HINT": "Instruction goes to: {{target}} (selected in the model list)",
-    "UNSUPPORTED_TARGET": "The selected model cannot run a CLI orchestrator: pick a CLI agent, an Anthropic / Gemini model or a local model",
-    "SENDING": "Sending…",
-    "SENT_TOAST": "Instruction queued in git worktree",
     "STATUS": {
       "QUEUED": "Queued",
       "RUNNING": "Running",

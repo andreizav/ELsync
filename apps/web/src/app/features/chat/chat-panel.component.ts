@@ -24,12 +24,10 @@ import {
   type ChatToolCall,
   type ConsoleContext,
   type ConsoleScreen,
-  type CreateAgentInstructionRequestV3,
   type DraftPrompt,
   type RealtimeRoom,
 } from '@elsync/shared';
 import { estimateTokens } from '@elsync/shared/console-core';
-import { orchestratorForChatTarget } from '@elsync/shared/orchestrator';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { ApiService } from '../../core/api.service';
 import {
@@ -286,45 +284,7 @@ const CONSOLE_HINTS: readonly string[] = [
                     >
                       {{ 'CHAT.DRAFT_PROMPT.CREATE_NODE' | translate }}
                     </button>
-                    <button
-                      type="button"
-                      data-testid="draft-send-to-orchestrator"
-                      class="rounded-[var(--el-radius)] border border-[var(--el-accent)] bg-[var(--el-bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--el-accent)] hover:bg-[rgba(47,129,247,0.12)] disabled:opacity-50"
-                      [disabled]="handingOffId() !== null || !handoffTargetLabel()"
-                      [attr.title]="handoffHint()"
-                      [attr.data-orchestrator]="handoffTargetLabel() || null"
-                      (click)="handOffToOrchestrator(draft.text, msg.id)"
-                    >
-                      {{
-                        (handingOffId() === msg.id
-                          ? 'INSTRUCTION_CARD.SENDING'
-                          : 'INSTRUCTION_CARD.SEND_TO_ORCHESTRATOR'
-                        ) | translate
-                      }}
-                      {{ handoffTargetLabel() && '· ' + handoffTargetLabel() }}
-                    </button>
                   </div>
-                </div>
-              } @else if (canHandOffMessage(msg)) {
-                <div class="mt-2 flex justify-end">
-                  <button
-                    type="button"
-                    data-testid="msg-send-to-orchestrator"
-                    class="rounded-[var(--el-radius)] border border-[var(--el-border)] bg-[var(--el-bg-surface)] px-2 py-0.5 text-[11px] text-[var(--el-text-muted)] hover:border-[var(--el-accent)] hover:text-[var(--el-text)] disabled:opacity-50"
-                    [disabled]="handingOffId() !== null || !handoffTargetLabel()"
-                    [attr.title]="handoffHint()"
-                    [attr.data-orchestrator]="handoffTargetLabel() || null"
-                    (click)="handOffToOrchestrator(msg.content, msg.id)"
-                  >
-                    ⚡
-                    {{
-                      (handingOffId() === msg.id
-                        ? 'INSTRUCTION_CARD.SENDING'
-                        : 'INSTRUCTION_CARD.SEND_TO_ORCHESTRATOR'
-                      ) | translate
-                    }}
-                    {{ handoffTargetLabel() && '· ' + handoffTargetLabel() }}
-                  </button>
                 </div>
               }
             </li>
@@ -473,7 +433,6 @@ export class ChatPanelComponent {
   readonly streams = signal<Record<string, { seq: number; text: string }>>({});
   /** V3-19: живые вызовы субагентов (`chat.tool_call`) во время печати ответа — только RAM. */
   readonly liveToolCalls = signal<Record<string, ChatToolCall[]>>({});
-  readonly handingOffId = signal<string | null>(null);
   /** В треде есть ответ в работе (`QUEUED`): сервер принимает один ответ на тред за раз. */
   readonly replying = computed(() => this.messages().some((m) => m.status === 'QUEUED'));
   private readonly feed = viewChild<ElementRef<HTMLElement>>('feed');
@@ -491,29 +450,6 @@ export class ChatPanelComponent {
 
   readonly isConsole = computed(() => this.variant() !== 'drawer');
   readonly isPhone = computed(() => this.variant() === 'phone');
-  /**
-   * V3-11c: «Отдать CLI-оркестратору» уходит тому, кто выбран в списке моделей
-   * (CLI-агент, модель Anthropic/Gemini → свой CLI, локальная модель → Claude CLI на ней).
-   */
-  readonly handoffChoice = computed(() => {
-    const target = this.selectedTarget();
-    const key = this.selectedTargetKey();
-    const option = this.models.options().find((o) => o.key === key);
-    return orchestratorForChatTarget(target, option?.providerType);
-  });
-  readonly handoffTargetLabel = computed(() => {
-    const choice = this.handoffChoice();
-    if (!choice.ok) return '';
-    const agent = this.translate.instant(`WIZARD.AGENT_${choice.agent}`);
-    return choice.modelId ? `${agent} · ${choice.modelId}` : agent;
-  });
-  readonly handoffHint = computed(() => {
-    const target = this.handoffTargetLabel();
-    return target
-      ? this.translate.instant('INSTRUCTION_CARD.SEND_TO_HINT', { target })
-      : this.translate.instant('INSTRUCTION_CARD.UNSUPPORTED_TARGET');
-  });
-
   readonly selectedTargetLabel = computed(
     () => this.targetOptions().find((o) => o.key === this.selectedTargetKey())?.label ?? null,
   );
@@ -620,83 +556,6 @@ export class ChatPanelComponent {
   toolCallsFor(msg: ChatMessage): readonly ChatToolCall[] {
     if (msg.toolCalls && msg.toolCalls.length > 0) return msg.toolCalls;
     return this.liveToolCalls()[msg.id] ?? [];
-  }
-
-  canHandOffMessage(msg: ChatMessage): boolean {
-    if (msg.role !== 'assistant' || msg.status === 'QUEUED' || msg.status === 'FAILED') {
-      return false;
-    }
-    if (!msg.content.trim()) return false;
-    return !(msg.cards ?? []).some((c) => c.type === 'agent_instruction');
-  }
-
-  async handOffToOrchestrator(promptText: string, sourceMessageId: string): Promise<void> {
-    const trimmed = promptText.trim();
-    if (!trimmed || this.handingOffId() !== null) return;
-    this.handingOffId.set(sourceMessageId);
-    this.errorText.set(null);
-    try {
-      const ctx = this.consoleContext();
-      const currentThread = this.thread();
-      const choice = this.handoffChoice();
-      if (!choice.ok) {
-        throw new Error(this.translate.instant('INSTRUCTION_CARD.UNSUPPORTED_TARGET'));
-      }
-      const targetOrchestrator = choice.agent;
-      const model = {
-        ...(choice.modelId !== undefined && { modelId: choice.modelId }),
-        ...(choice.localProviderId !== undefined && { localProviderId: choice.localProviderId }),
-      };
-
-      let body: CreateAgentInstructionRequestV3;
-      if (ctx?.scopeType === 'NODE' && ctx.nodeId && ctx.workflowId) {
-        body = {
-          scopeType: 'NODE',
-          scopeId: ctx.nodeId,
-          workflowId: ctx.workflowId,
-          namespace: `workflow:${ctx.workflowId}`,
-          promptText: trimmed,
-          targetOrchestrator,
-          ...model,
-          ...(currentThread && { chatSessionId: currentThread.id }),
-          sourceMessageId,
-        };
-      } else if (
-        (ctx?.scopeType === 'WORKFLOW' && ctx.workflowId) ||
-        currentThread?.routineId !== undefined
-      ) {
-        const wfId = ctx?.workflowId ?? currentThread?.routineId ?? '';
-        body = {
-          scopeType: 'WORKFLOW',
-          scopeId: wfId,
-          namespace: `workflow:${wfId}`,
-          promptText: trimmed,
-          targetOrchestrator,
-          ...model,
-          ...(currentThread && { chatSessionId: currentThread.id }),
-          sourceMessageId,
-        };
-      } else {
-        body = {
-          scopeType: 'PROJECT',
-          namespace: 'default',
-          promptText: trimmed,
-          targetOrchestrator,
-          ...model,
-          ...(currentThread && { chatSessionId: currentThread.id }),
-          sourceMessageId,
-        };
-      }
-
-      await this.api.createAgentInstruction(body);
-      this.store.notify(this.translate.instant('INSTRUCTION_CARD.SENT_TOAST'), 'info');
-    } catch (error) {
-      const msg = apiErrorMessage(error, this.translate.instant('COMMON.ERROR_GENERIC'));
-      this.errorText.set(msg);
-      this.store.notify(msg, 'error');
-    } finally {
-      this.handingOffId.set(null);
-    }
   }
 
   /** Перечитать реально подключённые модели (после подключения провайдера из баннера). */

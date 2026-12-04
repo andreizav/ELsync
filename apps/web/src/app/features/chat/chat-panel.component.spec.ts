@@ -72,7 +72,6 @@ describe('ChatPanelComponent (§14.8)', () => {
       providers: AiProvider[];
       agents: CliAgentView[];
       optionCount: number;
-      createAgentInstruction?: (body: unknown) => Promise<unknown>;
     } = {
       providers: [provider],
       agents: [cliAgent],
@@ -90,9 +89,6 @@ describe('ChatPanelComponent (§14.8)', () => {
             listProviderModels: () => Promise.resolve([{ id: 'model-from-list' }]),
             listCliAgents: () => Promise.resolve(setup.agents),
             listChatMessages: () => Promise.resolve([draftReply]),
-            ...(setup.createAgentInstruction && {
-              createAgentInstruction: setup.createAgentInstruction,
-            }),
           },
         }),
         { provide: DialogsService, useValue: dialogs },
@@ -364,89 +360,10 @@ describe('ChatPanelComponent (§14.8)', () => {
     expect(bubble?.textContent).toContain('TOKEN_BUDGET_EXCEEDED');
   });
 
-  it('V3-11c: «Отдать CLI-оркестратору» уходит тому, кто выбран в списке моделей', async () => {
-    const lmStudio = {
-      ...provider,
-      id: LOCAL_PROVIDER_ID,
-      type: 'LM_STUDIO',
-      name: 'LM Studio',
-      baseUrl: 'http://127.0.0.1:1234',
-    } as AiProvider;
-    const openAiCompat = {
-      ...provider,
-      id: '01937a5e-00ff-7000-8000-0000000000ff',
-      type: 'OPENAI_COMPAT',
-      name: 'Совместимый',
-      baseUrl: 'http://127.0.0.1:9000',
-    } as AiProvider;
-    const geminiCli = {
-      ...cliAgent,
-      id: '01937a5e-00cd-7000-8000-0000000000cd',
-      type: 'GEMINI_CLI',
-      binPath: '/usr/local/bin/gemini',
-      isDefault: false,
-    } as CliAgentView;
-    const sent: Array<Record<string, unknown>> = [];
-    const { fixture, root } = await render(true, {
-      providers: [provider, lmStudio, openAiCompat],
-      agents: [cliAgent, geminiCli],
-      optionCount: 5,
-      createAgentInstruction: (body) => {
-        sent.push(body as Record<string, unknown>);
-        return Promise.resolve({});
-      },
-    });
-    const panel = fixture.componentInstance;
-    const button = (): HTMLButtonElement | null =>
-      root.querySelector<HTMLButtonElement>('[data-testid="draft-send-to-orchestrator"]');
-
-    // Gemini CLI выбран → инструкция уходит Gemini CLI, на кнопке видно адресата.
-    panel.selectedTarget.set({ type: 'cli', agent: 'gemini_cli' });
-    fixture.detectChanges();
-    expect(button()?.getAttribute('data-orchestrator')).toBe('Gemini CLI');
-    expect(button()?.textContent).toContain('Gemini CLI');
-    await panel.handOffToOrchestrator('Сделай узел', draftReply.id);
-    expect(sent.at(-1)).toMatchObject({ targetOrchestrator: 'gemini_cli', scopeType: 'PROJECT' });
-    expect(sent.at(-1)).not.toHaveProperty('localProviderId');
-
-    // Модель Anthropic → Claude CLI с этой моделью.
-    panel.selectedTarget.set({
-      type: 'provider',
-      providerId: PROVIDER_ID,
-      modelId: 'model-from-list',
-    });
-    await panel.handOffToOrchestrator('Сделай узел', draftReply.id);
-    expect(sent.at(-1)).toMatchObject({
-      targetOrchestrator: 'claude_cli',
-      modelId: 'model-from-list',
-    });
-
-    // Локальная модель LM Studio → Claude CLI на этой модели (не молча claude_cli по умолчанию).
-    panel.selectedTarget.set({
-      type: 'provider',
-      providerId: LOCAL_PROVIDER_ID,
-      modelId: 'model-from-list',
-    });
-    fixture.detectChanges();
-    expect(button()?.getAttribute('data-orchestrator')).toBe('Claude CLI · model-from-list');
-    await panel.handOffToOrchestrator('Сделай узел', draftReply.id);
-    expect(sent.at(-1)).toMatchObject({
-      targetOrchestrator: 'claude_cli',
-      modelId: 'model-from-list',
-      localProviderId: LOCAL_PROVIDER_ID,
-    });
-
-    // OpenAI-совместимый API CLI-оркестратор не запускает: кнопка выключена, запроса нет.
-    panel.selectedTarget.set({
-      type: 'provider',
-      providerId: openAiCompat.id,
-      modelId: 'model-from-list',
-    });
-    fixture.detectChanges();
-    expect(button()?.disabled).toBe(true);
-    expect(button()?.getAttribute('data-orchestrator')).toBeNull();
-    const before = sent.length;
-    await panel.handOffToOrchestrator('Сделай узел', draftReply.id);
-    expect(sent).toHaveLength(before);
+  it('кнопки «Отдать CLI-оркестратору» нет: работа идёт через режим /work', async () => {
+    const { root } = await render(true);
+    expect(root.querySelector('[data-testid="draft-prompt-card"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="draft-send-to-orchestrator"]')).toBeNull();
+    expect(root.querySelector('[data-testid="msg-send-to-orchestrator"]')).toBeNull();
   });
 });
