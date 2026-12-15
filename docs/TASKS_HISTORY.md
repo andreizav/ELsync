@@ -4,3 +4,4 @@
 
 | Дата | Коммит | Автор | Описание |
 | :--- | :--- | :--- | :--- |
+| 2026-12-16 | `3965c73` | Andrey Zavoznenko | merge: feat/servel-standard-bootstrap |
