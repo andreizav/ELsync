@@ -40,3 +40,8 @@
 
 ## Формат отчёта
 Компактно, без дампов кода. Итог: ветка + коммит, изменения (файл — суть), отклонения и причины, точные числа проверок/тестов.
+
+## Shared Constitution & Queue Bridge (Servel Standard)
+- Read `AGENTS.md` for shared constraints (`Zero-Seed`, `Action-First`, Smoke-Only UI, peer-to-peer handoff, routing matrix).
+- **Queue (`next` / `/run-task`):** check `scripts/drive-relay.sh status` (exit `3` → safe fallback without Drive), then `gh issue list --repo andreizav/ELsync --label ready --state open` → Drive `projects/elsync` (`19J6vt2sZCIL_GQfV6akM8NPNWg4bqMMj`) `NEXT_TASK*` → `HANDOFF.md` / `SPEC.md`.
+- After each verified ticket: update `HANDOFF.md` (≤ 40 lines), make an atomic commit (`Closes #<id>` for Issues), push to `origin/main`, and sync `HANDOFF.md` to Drive in place (or report `Drive: skipped (<reason>)`).

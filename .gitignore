@@ -44,3 +44,10 @@ playwright-report/
 
 # UI-First скриншоты (pnpm ui:snap → reports/ui/<ticket>/)
 reports/ui/
+
+# Zero-Seed & Standard Exclusions
+.env
+.env.*
+*cookies*
+*credentials*
+build/
