@@ -631,6 +631,9 @@ vitest.config.ts
 ```
 
 ## Последние 15 коммитов
+- `a1ba4cc` 2026-12-16 — merge: feat/t-003-magnitude-local-llm (Andrey Zavoznenko)
+- `25cd151` 2026-12-16 — feat(llm): migrate local LangChain and provider settings from LM Studio to Magnitude (T-003) (Andrey Zavoznenko)
+- `a5153e4` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
 - `bab533c` 2026-12-16 — merge: feat/t-002-audit-token-hygiene (Andrey Zavoznenko)
 - `ad5a981` 2026-12-16 — chore(audit): full project audit, token budget hygiene and V2 config cleanup (T-002) (Andrey Zavoznenko)
 - `1495489` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
@@ -643,9 +646,6 @@ vitest.config.ts
 - `3965c73` 2026-12-16 — merge: feat/servel-standard-bootstrap (Andrey Zavoznenko)
 - `c89239b` 2026-12-16 — chore(init): bootstrap Servel Standard constitution, queue bridge and context sync (Andrey Zavoznenko)
 - `814fda5` 2026-12-04 — merge: feat/token-diet-and-guards (Andrey Zavoznenko)
-- `8d9c474` 2026-12-04 — feat(scripts,rules): минималистичные скрипты-гейты, хуки и боты экономии токенов (Andrey Zavoznenko)
-- `73350a5` 2026-12-04 — perf(usage,chat,agents): оптимизация расхода токенов, кэша и лимитов LLM (Andrey Zavoznenko)
-- `3392b4c` 2026-12-04 — merge: feat/delete-workflows-folders-project (Andrey Zavoznenko)
 
 ## Актуальный `HANDOFF.md`
 # Elsync — Session Handoff State
@@ -654,14 +654,17 @@ Compact disk sync between **Antigravity IDE**, **Claude Code** and **Local Model
 
 ## Completed (`main`)
 
-- **T-002:** Full project & token-hygiene audit documented in `docs/AUDIT_REPORT.md`; added `.claudeignore` and `.geminiignore`; verified `git worktree prune`, compact rules/skills (496L total), runtime token budgets, BullMQ retention, `127.0.0.1` Docker bindings, AES-256-GCM, `wrapExternalData`, Interactions API, and Qdrant dim checks.
-- **T-001:** Updated `SPEC.md`, `docs/PROJECT_CONTEXT.md`, `docs/TASKS_HISTORY.md`, and verified Drive relay + `pnpm gate`.
+- **T-003:** Migrated local LLM contour from LM Studio to **Magnitude** (`http://127.0.0.1:10100/inference/v1`, `Qwen3.8 Flash Next`) with full backward compatibility for existing `LM_STUDIO` DB records:
+  - `packages/shared`: `MAGNITUDE_DEFAULT_BASE_URL`, `MAGNITUDE_DEFAULT_MODEL_ID`, `normalizeMagnitudeBaseUrl`, `normalizeProviderTypeAlias`, `MagnitudeConfigSchema`, `TestMagnitudeRequestSchema`.
+  - `apps/server`: Magnitude `/models` (`name` + `context_length`), `POST /api/v1/providers/magnitude/test`, `GET /api/v1/providers/magnitude/models`, local discovery on `:10100/inference/v1`, `[Magnitude]` badge, and Claude CLI `toAnthropicBaseUrl` (`/inference/anthropic`).
+  - `apps/web`: Magnitude settings card (Base URL, Test Connection + latency, model selector, Tier-1/Alerts/Fallback roles, Save), `[Magnitude]` badge across selectors, RU/EN i18n.
+- **T-002:** Full audit (`docs/AUDIT_REPORT.md`) + `.claudeignore` / `.geminiignore`.
 
 ## Verification
 
+- Live smoke probe of `http://127.0.0.1:10100/inference/v1/models` OK (`Qwen3.8 Flash Next`, `context_length: 262144`).
 - `bash -n scripts/*.sh` OK · `pnpm gate` (`format`, `guard`, `build`, `typecheck`, `test`, `lint`, `lint:sh`, `format:check`) verified green.
-- Pending owner confirmation: cleanup of 10 merged local branches; incremental Boy-Scout split of 13 files > 700L (`pnpm guard:fat`).
 
 ## Next Atomic Step
 
-- Execute **`V3-20` — MCP/API gateway & artifact sandbox** (`feat/v3-p2-mcp-gateway`, inspect via `pnpm ticket V3-20`) per `docs/AUDIT_REPORT.md`.
+- Execute **`V3-20` — MCP/API gateway & artifact sandbox** (`feat/v3-p2-mcp-gateway`, inspect via `pnpm ticket V3-20`).
