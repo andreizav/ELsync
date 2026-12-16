@@ -5,6 +5,7 @@ import type {
   NodeOutput,
   JsonSchema,
   ModelPurpose,
+  ModelRef,
   NodeInput,
   OriginContext,
   PipelineDataPayload,
@@ -49,6 +50,10 @@ export interface LlmCompleteRequest {
   budget?: { jobId?: string; sessionId?: string };
   /** V3-19: атрибуция в `token_usage` — уровень делегирования, задача worktree, инструкция. */
   attribution?: { tier?: 1 | 2 | 3; agentJobId?: string; agentInstructionId?: string };
+  /** T-004: явная основная модель шага (приоритетнее `ModelProfile`). */
+  primaryModel?: ModelRef;
+  /** T-004: резервная цепочка моделей шага при сбое/таймауте/квоте. */
+  fallbackModels?: readonly ModelRef[];
 }
 
 export interface LlmCompleteResult {
@@ -57,6 +62,8 @@ export interface LlmCompleteResult {
   text: string;
   /** Разобранный ответ, если передана `schema`. */
   data?: unknown;
+  /** T-004: `true`, если ответ получен от резервной модели после сбоя основной. */
+  fallbackUsed?: boolean;
   tokenUsageId?: string;
   costUsd?: number | null;
   costSource?: string;

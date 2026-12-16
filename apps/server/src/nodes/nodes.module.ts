@@ -26,6 +26,7 @@ import { createFlowIfHandler } from './actions/flow.if.action/handler.js';
 import { createFlowMergeHandler } from './actions/flow.merge.action/handler.js';
 import { createImageGrayscaleHandler } from './actions/image.grayscale.action/handler.js';
 import { createLlmTransformHandler } from './actions/llm.transform.action/handler.js';
+import { createTextTranslateHandler } from './actions/text.translate.action/handler.js';
 import { createGdriveFolderReceiverHandler } from './destinations/gdrive.folder.destination/handler.js';
 import { createLocalFolderReceiverHandler } from './destinations/local.folder.destination/handler.js';
 import { createUiNotifyReceiverHandler } from './destinations/ui.notify.delivery/handler.js';
@@ -98,6 +99,7 @@ export class NodesModule implements OnModuleInit {
     this.registry.registerHandler('flow.merge.action', createFlowMergeHandler());
     this.registry.registerHandler('code.quickjs.action', createCodeQuickJsHandler(this.sandbox));
     this.registry.registerHandler('llm.transform.action', createLlmTransformHandler());
+    this.registry.registerHandler('text.translate.action', createTextTranslateHandler());
     this.registry.registerHandler('ui.notify.delivery', createUiNotifyReceiverHandler());
   }
 }

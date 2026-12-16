@@ -233,6 +233,11 @@ export class LlmGatewayService implements LlmGateway {
 
   async complete(request: LlmCompleteRequest): Promise<LlmCompleteResult> {
     const tenantId = request.tenantId ?? LOCAL_TENANT_ID;
+    const explicitCandidates: ModelRef[] = [
+      ...(request.primaryModel ? [request.primaryModel] : []),
+      ...(request.fallbackModels ?? []),
+    ];
+
     const profile = await this.prisma.modelProfile.findUnique({
       where: { tenantId_purpose: { tenantId, purpose: request.purpose } },
     });
@@ -242,10 +247,20 @@ export class LlmGatewayService implements LlmGateway {
       .array(ModelRefSchema)
       .catch([])
       .parse(profile?.fallbacks ?? []);
-    const candidates: ModelRef[] = [
+    const profileCandidates: ModelRef[] = [
       ...(primaryParsed.success && primaryParsed.data ? [primaryParsed.data] : []),
       ...fallbacksParsed,
     ];
+
+    const seen = new Set<string>();
+    const candidates: ModelRef[] = [];
+    for (const ref of [...explicitCandidates, ...profileCandidates]) {
+      const key = `${ref.providerId}::${ref.modelId}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        candidates.push(ref);
+      }
+    }
 
     if (candidates.length === 0) {
       throw new ElsyncError(
@@ -423,11 +438,17 @@ export class LlmGatewayService implements LlmGateway {
           costUsd: cost.costUsd,
         });
 
+        const primaryRef = initialCandidates[0];
+        const fallbackUsed =
+          primaryRef !== undefined &&
+          (ref.providerId !== primaryRef.providerId || ref.modelId !== primaryRef.modelId);
+
         return {
           provider: provider.type,
           modelId: ref.modelId,
           text: raw.text,
           ...(raw.data !== undefined && { data: raw.data }),
+          ...(fallbackUsed && { fallbackUsed: true }),
           tokenUsageId: usageRow.id,
           costUsd: cost.costUsd,
           costSource: cost.costSource,

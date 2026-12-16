@@ -4,6 +4,7 @@ import { flowIf } from './actions/flow.if.action/manifest.js';
 import { flowMerge } from './actions/flow.merge.action/manifest.js';
 import { imageGrayscale } from './actions/image.grayscale.action/manifest.js';
 import { llmTransform } from './actions/llm.transform.action/manifest.js';
+import { textTranslate } from './actions/text.translate.action/manifest.js';
 import { gdriveFolderReceiver } from './destinations/gdrive.folder.destination/manifest.js';
 import { localFolderReceiver } from './destinations/local.folder.destination/manifest.js';
 import { uiNotifyReceiver } from './destinations/ui.notify.delivery/manifest.js';
@@ -29,6 +30,7 @@ export const BUILTIN_ELEMENTS: readonly DefinedElement[] = [
   telegramTeleprotoTrigger,
   imageGrayscale,
   llmTransform,
+  textTranslate,
   flowIf,
   flowMerge,
   codeQuickJs,

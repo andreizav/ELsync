@@ -1,4 +1,4 @@
-import { JsonSchemaSchema } from '@elsync/shared';
+import { JsonSchemaSchema, ModelRefSchema } from '@elsync/shared';
 import { z } from 'zod';
 import { defineElement } from '../../define-node.js';
 
@@ -17,5 +17,10 @@ export const llmTransform = defineElement({
   config: z.strictObject({
     instructions: z.string().min(1).max(20_000).describe('Что сделать с входными данными'),
     outputSchema: JsonSchemaSchema.optional().describe('JSON Schema ответа; без неё — текст'),
+    primaryModel: ModelRefSchema.optional().describe('Основная модель шага (Primary Model)'),
+    fallbackModels: z
+      .array(ModelRefSchema)
+      .optional()
+      .describe('Резервная цепочка моделей (Fallback Models)'),
   }),
 });
