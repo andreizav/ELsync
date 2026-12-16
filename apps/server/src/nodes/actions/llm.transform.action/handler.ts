@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { JsonSchema, NodeInput, PipelineDataPayload } from '@elsync/shared';
+import type { JsonSchema, ModelRef, NodeInput, PipelineDataPayload } from '@elsync/shared';
 import { wrapExternalData } from '../../../security/external-data.js';
 import type { ElementContext, ManipulatorHandler } from '../../node-handler.js';
 
 export interface LlmTransformConfig {
   instructions: string;
   outputSchema?: JsonSchema;
+  primaryModel?: ModelRef;
+  fallbackModels?: readonly ModelRef[];
 }
 
 const LLM_TRANSFORM_MAX_INPUT_CHARS = 32_000;
@@ -41,6 +43,8 @@ export function createLlmTransformHandler(): ManipulatorHandler {
           },
         ],
         ...(cfg.outputSchema !== undefined && { schema: cfg.outputSchema }),
+        ...(cfg.primaryModel !== undefined && { primaryModel: cfg.primaryModel }),
+        ...(cfg.fallbackModels !== undefined && { fallbackModels: cfg.fallbackModels }),
         ...(ctx.node.routineId !== undefined && { routineId: ctx.node.routineId }),
         runId: ctx.origin.runId,
         nodeId: ctx.node.id,
@@ -57,6 +61,7 @@ export function createLlmTransformHandler(): ManipulatorHandler {
           ...input.current.meta,
           llmProvider: res.provider,
           llmModel: res.modelId,
+          ...(res.fallbackUsed && { fallbackUsed: true }),
         },
         lineage: [...input.current.lineage, input.current.payloadId],
         producedBy: {

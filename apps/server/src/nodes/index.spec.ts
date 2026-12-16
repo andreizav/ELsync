@@ -29,6 +29,7 @@ describe('BUILTIN_ELEMENTS', () => {
         'gdrive.folder.trigger',
         'image.grayscale.action',
         'llm.transform.action',
+        'text.translate.action',
         'local.folder.destination',
         'local.folder.trigger',
         'ui.notify.delivery',
