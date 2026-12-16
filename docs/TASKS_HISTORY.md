@@ -9,3 +9,4 @@
 | 2026-12-16 | `T-001` | Antigravity IDE | docs(spec): update SPEC.md, project context and verify ELsync pipeline (T-001) |
 | 2026-12-16 | `T-002` | Antigravity IDE | chore(audit): full project audit, token budget hygiene and V2/V3 config cleanup (T-002) — added .claudeignore/.geminiignore + docs/AUDIT_REPORT.md |
 | 2026-12-16 | `d8725ad` | Andrey Zavoznenko | merge: feat/t-001-spec-context-smoke |
+| 2026-12-16 | `bab533c` | Andrey Zavoznenko | merge: feat/t-002-audit-token-hygiene |

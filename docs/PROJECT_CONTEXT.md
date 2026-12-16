@@ -20,8 +20,10 @@
 .claude/skills/core/node-author/SKILL.md
 .claude/skills/core/settings-extender/SKILL.md
 .claude/skills/core/workflow-builder/SKILL.md
+.claudeignore
 .dockerignore
 .editorconfig
+.geminiignore
 .gitguardian.yaml
 .githooks/commit-msg
 .githooks/pre-commit
@@ -536,6 +538,7 @@ docker/docker-compose.yml
 docker/nginx.conf
 docker/server.Dockerfile
 docker/web.Dockerfile
+docs/AUDIT_REPORT.md
 docs/PROJECT_CONTEXT.md
 docs/PROJECT_INIT_TEMPLATE.md
 docs/TASKS_HISTORY.md
@@ -628,6 +631,9 @@ vitest.config.ts
 ```
 
 ## Последние 15 коммитов
+- `bab533c` 2026-12-16 — merge: feat/t-002-audit-token-hygiene (Andrey Zavoznenko)
+- `ad5a981` 2026-12-16 — chore(audit): full project audit, token budget hygiene and V2 config cleanup (T-002) (Andrey Zavoznenko)
+- `1495489` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
 - `d8725ad` 2026-12-16 — merge: feat/t-001-spec-context-smoke (Andrey Zavoznenko)
 - `9f28951` 2026-12-16 — docs(spec): update SPEC.md, project context and verify ELsync pipeline (T-001) (Andrey Zavoznenko)
 - `a7c99b3` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
@@ -640,9 +646,6 @@ vitest.config.ts
 - `8d9c474` 2026-12-04 — feat(scripts,rules): минималистичные скрипты-гейты, хуки и боты экономии токенов (Andrey Zavoznenko)
 - `73350a5` 2026-12-04 — perf(usage,chat,agents): оптимизация расхода токенов, кэша и лимитов LLM (Andrey Zavoznenko)
 - `3392b4c` 2026-12-04 — merge: feat/delete-workflows-folders-project (Andrey Zavoznenko)
-- `cecfd04` 2026-12-04 — feat(workflows,web): удаление сценариев, каскадное удаление папок и очистка проекта (Andrey Zavoznenko)
-- `21d6f18` 2026-12-04 — merge: feat/chat-tree-empty-folder (Andrey Zavoznenko)
-- `12043e0` 2026-12-04 — feat(web): пустая папка в дереве предлагает создать сценарий в ней (Andrey Zavoznenko)
 
 ## Актуальный `HANDOFF.md`
 # Elsync — Session Handoff State
@@ -651,14 +654,14 @@ Compact disk sync between **Antigravity IDE**, **Claude Code** and **Local Model
 
 ## Completed (`main`)
 
-- **T-001:** Audited Elsync V3 monorepo (`packages/shared`, `apps/server`, `apps/web`, `apps/ai-worker`), updated `SPEC.md`, `docs/PROJECT_CONTEXT.md`, and `docs/TASKS_HISTORY.md` (Zero-Seed), and verified the full Drive relay (`inbox/` → `in-progress/` → `done/`) and project build/test pipeline.
-- Project initialized via `/project-init` (GitHub: `andreizav/ELsync`, Google Drive: `projects/elsync` / `19J6vt2sZCIL_GQfV6akM8NPNWg4bqMMj`).
+- **T-002:** Full project & token-hygiene audit documented in `docs/AUDIT_REPORT.md`; added `.claudeignore` and `.geminiignore`; verified `git worktree prune`, compact rules/skills (496L total), runtime token budgets, BullMQ retention, `127.0.0.1` Docker bindings, AES-256-GCM, `wrapExternalData`, Interactions API, and Qdrant dim checks.
+- **T-001:** Updated `SPEC.md`, `docs/PROJECT_CONTEXT.md`, `docs/TASKS_HISTORY.md`, and verified Drive relay + `pnpm gate`.
 
 ## Verification
 
-- `bash -n scripts/*.sh` OK; `scripts/drive-relay.sh status` OK (`gdrive`).
-- `pnpm gate` **OK (110s)**: `format`, `guard`, `build`, `typecheck`, `test`, `lint`, `lint:sh`, `format:check` all passed.
+- `bash -n scripts/*.sh` OK · `pnpm gate` (`format`, `guard`, `build`, `typecheck`, `test`, `lint`, `lint:sh`, `format:check`) verified green.
+- Pending owner confirmation: cleanup of 10 merged local branches; incremental Boy-Scout split of 13 files > 700L (`pnpm guard:fat`).
 
 ## Next Atomic Step
 
-- Execute **`V3-20` — MCP/API gateway & artifact sandbox** (`feat/v3-p2-mcp-gateway`, inspect via `pnpm ticket V3-20`) or the next `ready` GitHub Issue / Drive `inbox/` task.
+- Execute **`V3-20` — MCP/API gateway & artifact sandbox** (`feat/v3-p2-mcp-gateway`, inspect via `pnpm ticket V3-20`) per `docs/AUDIT_REPORT.md`.
