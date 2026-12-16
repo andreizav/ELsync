@@ -1,0 +1,45 @@
+# Exclude noisy/generated/binary/worktree paths from Claude Code search & context
+node_modules/
+dist/
+build/
+.angular/
+coverage/
+*.tsbuildinfo
+
+# Generated & Python venvs
+apps/server/src/generated/
+apps/ai-worker/.venv/
+apps/ai-worker/.mypy_cache/
+apps/ai-worker/.pytest_cache/
+apps/ai-worker/.ruff_cache/
+__pycache__/
+
+# Lockfiles & heavy archives/reports
+pnpm-lock.yaml
+apps/ai-worker/uv.lock
+docs/archive/
+reports/ui/
+test-results/
+playwright-report/
+
+# Local runtime state, logs, dumps & worktrees
+.ai/
+.elsync/
+.worktrees/
+.deploy-staging/
+data/
+artifacts/
+backups/
+*.log
+*.dump
+*.sql.gz
+
+# Zero-Seed secrets (never index)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+*cookies*
+*credentials*
