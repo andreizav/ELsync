@@ -59,7 +59,7 @@ describe('LocalProvidersBannerComponent', () => {
       expect(emitted).toHaveBeenCalledWith('LM_STUDIO');
     });
     expect(created).toEqual([
-      { type: 'LM_STUDIO', name: 'LM Studio', baseUrl: 'http://127.0.0.1:1234', enabled: true },
+      { type: 'LM_STUDIO', name: 'Magnitude', baseUrl: 'http://127.0.0.1:1234', enabled: true },
     ]);
     expect(root.querySelectorAll('[data-testid="local-provider-found"]')).toHaveLength(0);
   });

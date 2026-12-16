@@ -62,9 +62,9 @@ describe('ProviderConnectivityService', () => {
     expect(options).toEqual([
       expect.objectContaining({
         key: `${lm.id}::qwen2.5-7b`,
-        label: '[LM Studio] LM: qwen2.5-7b',
+        label: '[Magnitude] LM: qwen2.5-7b',
         isLocal: true,
-        badge: 'LM Studio',
+        badge: 'Magnitude',
       }),
     ]);
   });
@@ -91,11 +91,22 @@ describe('ProviderConnectivityService', () => {
 });
 
 describe('ProviderConnectivityService.discoverLocal', () => {
-  it('находит LM Studio, помечает уже подключённую Ollama и не падает на недоступном', async () => {
+  it('находит Magnitude, помечает уже подключённую Ollama и не падает на недоступном', async () => {
     const ollama = provider({ id: '00000000-0000-4000-8000-00000000000d', type: 'OLLAMA' });
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.startsWith('http://127.0.0.1:1234')) {
-        return { ok: true, json: async () => ({ data: [{ id: 'hermes-4-70b-mlx' }] }) };
+      if (url.startsWith('http://127.0.0.1:10100')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                id: 'hf:AtomicChat/Qwen3.8-Flash-Next-GGUF/model.gguf',
+                name: 'Qwen3.8 Flash Next',
+                context_length: 262144,
+              },
+            ],
+          }),
+        };
       }
       throw new Error('ECONNREFUSED');
     });
@@ -106,20 +117,46 @@ describe('ProviderConnectivityService.discoverLocal', () => {
 
     const found = await service.discoverLocal('t1');
 
-    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:1234/v1/models', expect.anything());
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://127.0.0.1:10100/inference/v1/models',
+      expect.anything(),
+    );
     expect(found).toEqual([
       expect.objectContaining({
         type: 'LM_STUDIO',
-        baseUrl: 'http://127.0.0.1:1234',
+        baseUrl: 'http://127.0.0.1:10100/inference/v1',
         reachable: true,
         configuredProviderId: null,
-        models: [expect.objectContaining({ id: 'hermes-4-70b-mlx' })],
+        models: [
+          expect.objectContaining({
+            id: 'hf:AtomicChat/Qwen3.8-Flash-Next-GGUF/model.gguf',
+            displayName: 'Qwen3.8 Flash Next',
+          }),
+        ],
       }),
       expect.objectContaining({
         type: 'OLLAMA',
         reachable: false,
         configuredProviderId: ollama.id,
       }),
+    ]);
+  });
+
+  it('testMagnitude и listMagnitudeModels работают с 127.0.0.1:10100', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        data: [{ id: 'qwen3.8-flash-next', name: 'Qwen3.8 Flash Next', context_length: 262144 }],
+      }),
+    }));
+    const service = makeService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const testRes = await service.testMagnitude();
+    expect(testRes.ok).toBe(true);
+    expect(testRes.models[0]?.displayName).toBe('Qwen3.8 Flash Next');
+
+    const models = await service.listMagnitudeModels('t1');
+    expect(models).toEqual([
+      { id: 'qwen3.8-flash-next', displayName: 'Qwen3.8 Flash Next', contextWindow: 262144 },
     ]);
   });
 });

@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
-  normalizeLmStudioBaseUrl,
+  normalizeMagnitudeBaseUrl,
   type JsonSchema,
   type ProviderModelInfo,
   type TestProviderConnectionResponse,
@@ -65,7 +65,7 @@ export class LmStudioProviderService {
   }
 
   normalizeBaseUrl(url?: string | null): string {
-    return normalizeLmStudioBaseUrl(url);
+    return normalizeMagnitudeBaseUrl(url);
   }
 
   async testConnection(
@@ -91,21 +91,34 @@ export class LmStudioProviderService {
           ok: false,
           latencyMs,
           models: [],
-          error: `LM Studio ответил ошибкой HTTP ${res.status}: ${errorText || res.statusText}`,
+          error: `Magnitude ответил ошибкой HTTP ${res.status}: ${errorText || res.statusText}`,
         };
       }
 
       const body = (await res.json()) as {
-        data?: Array<{ id?: string; owned_by?: string }>;
+        data?: Array<{
+          id?: string;
+          name?: string;
+          owned_by?: string;
+          context_length?: unknown;
+          max_context_length?: unknown;
+          top_provider?: { context_length?: unknown };
+        }>;
       };
 
       const models = (body.data ?? [])
-        .filter((m): m is { id: string; owned_by?: string } => typeof m.id === 'string')
-        .map((m) => ({
-          id: m.id,
-          ownedBy: m.owned_by,
-          displayName: m.id,
-        }));
+        .filter((m): m is typeof m & { id: string } => typeof m.id === 'string')
+        .map((m) => {
+          const ctx = [m.context_length, m.max_context_length, m.top_provider?.context_length].find(
+            (v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0,
+          );
+          return {
+            id: m.id,
+            ...(m.owned_by !== undefined && { ownedBy: m.owned_by }),
+            displayName: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.id,
+            ...(ctx !== undefined && { contextWindow: ctx }),
+          };
+        });
 
       return {
         ok: true,
@@ -115,12 +128,12 @@ export class LmStudioProviderService {
     } catch (error) {
       const latencyMs = Math.round(performance.now() - start);
       const errMsg = describeError(error);
-      this.logger.debug(`LM Studio connection test failed at ${normalizedUrl}: ${errMsg}`);
+      this.logger.debug(`Magnitude connection test failed at ${normalizedUrl}: ${errMsg}`);
       return {
         ok: false,
         latencyMs,
         models: [],
-        error: `Не удалось связаться с LM Studio по адресу ${normalizedUrl}. Убедитесь, что сервер запущен: ${errMsg}`,
+        error: `Не удалось связаться с Magnitude по адресу ${normalizedUrl}. Убедитесь, что сервер запущен: ${errMsg}`,
       };
     }
   }
@@ -138,34 +151,56 @@ export class LmStudioProviderService {
         const err = await res.text().catch(() => '');
         throw new ElsyncError(
           'LM_STUDIO_ERROR',
-          `LM Studio вернул статус ${res.status}: ${err || res.statusText}`,
+          `Magnitude вернул статус ${res.status}: ${err || res.statusText}`,
           { url: normalizedUrl, status: res.status },
           { status: 502 },
         );
       }
 
       const body = (await res.json()) as {
-        data?: Array<{ id?: string; owned_by?: string }>;
+        data?: Array<{
+          id?: string;
+          name?: string;
+          owned_by?: string;
+          context_length?: unknown;
+          max_context_length?: unknown;
+          top_provider?: { context_length?: unknown };
+        }>;
       };
 
-      const contextWindows = await this.loadContextWindows(normalizedUrl, apiKey);
-      // Эмбеддинг-модели (`text-embedding-*`) не умеют chat/completions — в выбор модели не попадают.
-      return (body.data ?? [])
-        .filter((m): m is { id: string; owned_by?: string } => typeof m.id === 'string')
-        .filter((m) => !/embed/i.test(m.id))
-        .map((m) => {
-          const contextWindow = contextWindows.get(m.id);
-          return {
-            id: m.id,
-            displayName: m.id,
-            ...(contextWindow !== undefined && { contextWindow }),
-          };
-        });
+      const valid = (body.data ?? [])
+        .filter((m): m is typeof m & { id: string } => typeof m.id === 'string')
+        // Эмбеддинг-модели (`text-embedding-*`) не умеют chat/completions — в выбор модели не попадают.
+        .filter((m) => !/embed/i.test(m.id));
+
+      const needsLegacyContext = valid.some(
+        (m) =>
+          typeof m.context_length !== 'number' &&
+          typeof m.max_context_length !== 'number' &&
+          typeof m.top_provider?.context_length !== 'number',
+      );
+      const contextWindows = needsLegacyContext
+        ? await this.loadContextWindows(normalizedUrl, apiKey)
+        : new Map<string, number>();
+
+      return valid.map((m) => {
+        const inlineCtx = [
+          m.context_length,
+          m.max_context_length,
+          m.top_provider?.context_length,
+        ].find((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0);
+        const contextWindow = inlineCtx ?? contextWindows.get(m.id);
+        return {
+          id: m.id,
+          displayName: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.id,
+          ...(contextWindow !== undefined && { contextWindow }),
+        };
+      });
     } catch (error) {
       if (error instanceof ElsyncError) throw error;
       throw new ElsyncError(
         'LM_STUDIO_UNREACHABLE',
-        `Не удалось получить список моделей LM Studio по адресу ${normalizedUrl}: ${describeError(error)}`,
+        `Не удалось получить список моделей Magnitude по адресу ${normalizedUrl}: ${describeError(error)}`,
         { url: normalizedUrl },
         { status: 503 },
       );

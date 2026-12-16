@@ -189,7 +189,7 @@ describe('ChatPanelComponent (§14.8)', () => {
     });
     const options = fixture.componentInstance.targetOptions();
     expect(options.map((o) => o.group)).toEqual(['local', 'cli', 'cli']);
-    expect(options[2]?.label).toContain('claude_cli → [LM Studio] model-from-list');
+    expect(options[2]?.label).toContain('claude_cli → [Magnitude] model-from-list');
     const localCli = options[2];
     if (!localCli) throw new Error('нет пункта CLI на локальной модели');
     await fixture.componentInstance.onTargetSelected(localCli.target);

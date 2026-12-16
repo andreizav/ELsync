@@ -67,7 +67,7 @@ describe('ConnectedModelsService (V3-11a)', () => {
     const { service, listProviderModels } = setup([cli(true)]);
     await service.refresh();
     expect(service.options().map((o) => o.label)).toEqual([
-      '[LM Studio] LM Studio: qwen2.5-coder-32b-instruct-mlx',
+      '[Magnitude] LM Studio: qwen2.5-coder-32b-instruct-mlx',
       expect.stringContaining('claude_cli'),
     ]);
     expect(listProviderModels).not.toHaveBeenCalledWith(OFF);

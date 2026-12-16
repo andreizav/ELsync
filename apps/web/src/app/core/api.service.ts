@@ -545,6 +545,18 @@ export class ApiService {
     );
   }
 
+  testMagnitudeProvider(baseUrl?: string): Promise<TestProviderConnectionResponse> {
+    return firstValueFrom(
+      this.http.post<TestProviderConnectionResponse>(`${BASE}/providers/magnitude/test`, {
+        ...(baseUrl?.trim() ? { baseUrl: baseUrl.trim() } : {}),
+      }),
+    );
+  }
+
+  listMagnitudeModels(): Promise<ProviderModelInfo[]> {
+    return firstValueFrom(this.http.get<ProviderModelInfo[]>(`${BASE}/providers/magnitude/models`));
+  }
+
   listAvailableModels(): Promise<AvailableModelOption[]> {
     return firstValueFrom(
       this.http.get<AvailableModelOption[]>(`${BASE}/providers/available-models`),

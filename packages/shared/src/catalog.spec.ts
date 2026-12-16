@@ -19,11 +19,17 @@ import {
 import { ExperiencePayloadSchema } from './memory.js';
 import {
   LmStudioConfigSchema,
+  MAGNITUDE_DEFAULT_BASE_URL,
+  MAGNITUDE_DEFAULT_MODEL_ID,
+  MagnitudeConfigSchema,
   ModelProfileSchema,
   ProviderTypeSchema,
   SettingDefinitionSchema,
+  TestMagnitudeRequestSchema,
   TestProviderConnectionResponseSchema,
   normalizeLmStudioBaseUrl,
+  normalizeMagnitudeBaseUrl,
+  normalizeProviderTypeAlias,
 } from './settings.js';
 
 const grayscale: ElementManifest = {
@@ -439,5 +445,47 @@ describe('LM Studio Provider contracts and normalization', () => {
     });
     expect(res.ok).toBe(true);
     expect(res.models[0]?.id).toBe('qwen2.5-coder-7b');
+  });
+});
+
+describe('Magnitude Provider contracts and normalization', () => {
+  it('normalizeMagnitudeBaseUrl приводит порт 10100 к /inference/v1 и сохраняет legacy URL', () => {
+    expect(normalizeMagnitudeBaseUrl()).toBe(MAGNITUDE_DEFAULT_BASE_URL);
+    expect(normalizeMagnitudeBaseUrl('')).toBe('http://127.0.0.1:10100/inference/v1');
+    expect(normalizeMagnitudeBaseUrl('http://127.0.0.1:10100')).toBe(
+      'http://127.0.0.1:10100/inference/v1',
+    );
+    expect(normalizeMagnitudeBaseUrl('http://127.0.0.1:10100/v1')).toBe(
+      'http://127.0.0.1:10100/inference/v1',
+    );
+    expect(normalizeMagnitudeBaseUrl('http://127.0.0.1:10100/inference/')).toBe(
+      'http://127.0.0.1:10100/inference/v1',
+    );
+    expect(normalizeMagnitudeBaseUrl('http://host.docker.internal:10100')).toBe(
+      'http://host.docker.internal:10100/inference/v1',
+    );
+    expect(normalizeMagnitudeBaseUrl('127.0.0.1:10100')).toBe(
+      'http://127.0.0.1:10100/inference/v1',
+    );
+    expect(normalizeMagnitudeBaseUrl('http://localhost:1234/v1')).toBe('http://localhost:1234/v1');
+  });
+
+  it('normalizeProviderTypeAlias поддерживает magnitude и legacy lm_studio', () => {
+    expect(normalizeProviderTypeAlias('magnitude')).toBe('LM_STUDIO');
+    expect(normalizeProviderTypeAlias('MAGNITUDE')).toBe('LM_STUDIO');
+    expect(normalizeProviderTypeAlias('lm_studio')).toBe('LM_STUDIO');
+    expect(normalizeProviderTypeAlias('lm-studio')).toBe('LM_STUDIO');
+    expect(normalizeProviderTypeAlias('ollama')).toBe('OLLAMA');
+    expect(normalizeProviderTypeAlias('unknown')).toBeNull();
+  });
+
+  it('MagnitudeConfigSchema и TestMagnitudeRequestSchema валидируют дефолты', () => {
+    expect(MAGNITUDE_DEFAULT_MODEL_ID).toBe('Qwen3.8 Flash Next');
+    const cfg = MagnitudeConfigSchema.parse({ defaultModelId: MAGNITUDE_DEFAULT_MODEL_ID });
+    expect(cfg.roleAssignments?.tier1Subagent).toBe(true);
+    expect(cfg.roleAssignments?.alertResolver).toBe(true);
+    expect(TestMagnitudeRequestSchema.parse({ baseUrl: 'http://127.0.0.1:10100' }).baseUrl).toBe(
+      'http://127.0.0.1:10100',
+    );
   });
 });

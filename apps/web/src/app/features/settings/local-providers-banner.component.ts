@@ -12,7 +12,7 @@ import { apiErrorMessage } from '../../core/api-error';
 import { ApiService } from '../../core/api.service';
 
 const PRODUCT_NAME: Record<LocalProviderDiscovery['type'], string> = {
-  LM_STUDIO: 'LM Studio',
+  LM_STUDIO: 'Magnitude',
   OLLAMA: 'Ollama',
 };
 
