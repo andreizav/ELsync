@@ -10,6 +10,7 @@
 | 2026-12-16 | `T-002` | Antigravity IDE | chore(audit): full project audit, token budget hygiene and V2/V3 config cleanup (T-002) — added .claudeignore/.geminiignore + docs/AUDIT_REPORT.md |
 | 2026-12-16 | `T-003` | Antigravity IDE | feat(llm): migrate local LLM provider & settings from LM Studio to Magnitude (127.0.0.1:10100, Qwen3.8 Flash Next) (T-003) |
 | 2026-12-16 | `T-004` | Antigravity IDE | feat(routine): add translation pipeline (text.translate.action), Primary→Fallback model override, and NUC DB isolation (elsync_db / platform_shared) (T-004) |
+| 2026-12-16 | `T-005` | Antigravity IDE | fix(providers): resilient local Magnitude/Qwen-Next connectivity (Docker + HTML SPA fallback + mock routes) and clean fake Google accounts/LM Studio demo (T-005) |
 | 2026-12-16 | `d8725ad` | Andrey Zavoznenko | merge: feat/t-001-spec-context-smoke |
 | 2026-12-16 | `bab533c` | Andrey Zavoznenko | merge: feat/t-002-audit-token-hygiene |
 | 2026-12-16 | `a1ba4cc` | Andrey Zavoznenko | merge: feat/t-003-magnitude-local-llm |
