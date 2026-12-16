@@ -26,8 +26,19 @@ export interface LmStudioStreamChunk {
   usage?: LlmCompleteResult['usage'];
 }
 
-const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_TIMEOUT_MS = 180_000;
 const TEST_TIMEOUT_MS = 10_000;
+
+function resolveCompletionTimeoutMs(): number {
+  const raw = Number(process.env['ELSYNC_LOCAL_LLM_TIMEOUT_MS']);
+  return Number.isFinite(raw) && raw >= 5_000 ? Math.round(raw) : DEFAULT_TIMEOUT_MS;
+}
+
+function magnitudeReasoningPayload(normalizedUrl: string): Record<string, unknown> {
+  if (!normalizedUrl.endsWith('/inference/v1')) return {};
+  const effort = process.env['ELSYNC_MAGNITUDE_REASONING_EFFORT']?.trim() || 'low';
+  return effort === 'default' ? {} : { reasoning_effort: effort };
+}
 
 /**
  * Кандидаты базового URL для локального Magnitude / OpenAI-compatible сервера:
@@ -317,6 +328,7 @@ export class LmStudioProviderService {
       messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
       temperature: params.temperature ?? 0.7,
       stream: true,
+      ...magnitudeReasoningPayload(normalizedUrl),
       ...(params.maxTokens && { max_tokens: params.maxTokens }),
     };
 
@@ -324,7 +336,7 @@ export class LmStudioProviderService {
       method: 'POST',
       headers: this.buildHeaders(params.apiKey),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(resolveCompletionTimeoutMs()),
     });
 
     if (!res.ok) {
@@ -423,6 +435,7 @@ export class LmStudioProviderService {
       messages,
       temperature: params.temperature ?? 0.7,
       stream: false,
+      ...magnitudeReasoningPayload(normalizedUrl),
       ...(params.maxTokens && { max_tokens: params.maxTokens }),
       ...(useStructuredOutputs &&
         params.schema && {
@@ -441,7 +454,7 @@ export class LmStudioProviderService {
       method: 'POST',
       headers: this.buildHeaders(params.apiKey),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(resolveCompletionTimeoutMs()),
     });
 
     if (!res.ok) {

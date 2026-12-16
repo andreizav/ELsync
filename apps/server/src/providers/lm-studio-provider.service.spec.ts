@@ -187,6 +187,25 @@ describe('LmStudioProviderService', () => {
     expect(res.usage.outputTokens).toBe(8);
   });
 
+  it('complete: для Magnitude (/inference/v1) передаёт reasoning_effort=low, чтобы избежать таймаута xhigh', async () => {
+    const fakeFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: 'Привет' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 4 },
+      }),
+    });
+    const service = new LmStudioProviderService(fakeFetch as unknown as typeof fetch);
+    await service.complete({
+      baseUrl: 'http://127.0.0.1:10100/inference/v1',
+      modelId: 'Qwen3.8 Flash Next',
+      messages: [{ role: 'user', content: 'Привет' }],
+    });
+    const init = fakeFetch.mock.calls[0]?.[1] as { body?: string };
+    const sent = JSON.parse(init.body ?? '{}') as { reasoning_effort?: string };
+    expect(sent.reasoning_effort).toBe('low');
+  });
+
   it('complete: fallback-оценка токенов, если usage отсутствует в ответе', async () => {
     const fakeFetch = vi.fn().mockResolvedValue({
       ok: true,
