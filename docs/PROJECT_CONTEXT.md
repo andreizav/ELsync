@@ -613,6 +613,7 @@ pnpm-lock.yaml
 pnpm-workspace.yaml
 scripts/bootstrap.sh
 scripts/bootstrap.spec.ts
+scripts/claude-agent.sh
 scripts/deploy.sh
 scripts/dev.sh
 scripts/docker-entrypoint-server.sh
@@ -620,12 +621,16 @@ scripts/drive-relay.sh
 scripts/gate.sh
 scripts/guard.sh
 scripts/guard.spec.ts
+scripts/local-agent.sh
 tsconfig.base.json
 tsconfig.json
 vitest.config.ts
 ```
 
 ## Последние 15 коммитов
+- `a144ddc` 2026-12-16 — merge: feat/project-init-inbox-relay (Andrey Zavoznenko)
+- `1d9c52b` 2026-12-16 — chore(init): upgrade project-init constitution, inbox relay and worker scripts (Andrey Zavoznenko)
+- `5e45ae3` 2026-12-15 — chore(docs): sync project context [skip ci] (github-actions[bot])
 - `3965c73` 2026-12-16 — merge: feat/servel-standard-bootstrap (Andrey Zavoznenko)
 - `c89239b` 2026-12-16 — chore(init): bootstrap Servel Standard constitution, queue bridge and context sync (Andrey Zavoznenko)
 - `814fda5` 2026-12-04 — merge: feat/token-diet-and-guards (Andrey Zavoznenko)
@@ -638,19 +643,17 @@ vitest.config.ts
 - `66a65e8` 2026-12-04 — fix(scripts): dev.sh экспортирует корневой .env в окружение сервисов (Andrey Zavoznenko)
 - `eb3f3f9` 2026-12-04 — chore(docs,scripts): правила агентов V3 и scripts/dev.sh — dev-серверы в фоне с логами в /tmp/elsync-*.log (Andrey Zavoznenko)
 - `e26102c` 2026-12-04 — feat(chat,agents,web): режим /work через план-промпт и кнопку отдачи в новый worktree (Andrey Zavoznenko)
-- `ce35e64` 2026-12-04 — feat(chat,server,web): режим /work в ветке-worktree, права моделей, публикации и откат (Andrey Zavoznenko)
-- `ec1c9a0` 2026-12-04 — feat(web): убрать кнопку «Отдать CLI-оркестратору» из чата — работа через /work (Andrey Zavoznenko)
-- `32b226f` 2026-12-04 — merge: chore/gitguardian-ignore-tests (Andrey Zavoznenko)
 
 ## Актуальный `HANDOFF.md`
 # Elsync — Session Handoff State
-Compact disk sync between **Antigravity IDE** and **Claude Code**. Keep under 40 lines.
+Compact disk sync between **Antigravity IDE**, **Claude Code** and **Local Model**. Keep under 40 lines.
 
 ## Completed (`main`)
-- Bootstrapped Servel Standard constitution, queue bridge, and context sync (GitHub: `andreizav/ELsync`, Google Drive: `projects/elsync` / `19J6vt2sZCIL_GQfV6akM8NPNWg4bqMMj`).
+- Project initialized via `/project-init` (GitHub: `andreizav/ELsync`, Google Drive: `projects/elsync` / `19J6vt2sZCIL_GQfV6akM8NPNWg4bqMMj` with `inbox/` → `in-progress/` → `done/`).
+- Installed portable `scripts/drive-relay.sh`, `scripts/claude-agent.sh`, `scripts/local-agent.sh` and updated `.agents/project.conf`, constitution, and queue skills.
 
 ## Verification
-- Bridges checked (`gh auth status`, Google Drive folder `projects/elsync` + `NEXT_TASK.md` verified), Zero-Seed `.gitignore` active.
+- Bridges checked (`gh auth status`, `scripts/drive-relay.sh status` + `ensure-folder` OK via `gdrive`), Zero-Seed `.gitignore` active.
 
 ## Next Atomic Step
-- Run `next`, `/run-task`, or `/auto-task` to execute `T-001` or the first `ready` GitHub Issue.
+- Run `next`, `/run-task`, or `/auto-task` to execute `T-001` or the first `ready` GitHub Issue / Drive `inbox/` task.

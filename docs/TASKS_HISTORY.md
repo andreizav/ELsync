@@ -5,3 +5,4 @@
 | Дата | Коммит | Автор | Описание |
 | :--- | :--- | :--- | :--- |
 | 2026-12-16 | `3965c73` | Andrey Zavoznenko | merge: feat/servel-standard-bootstrap |
+| 2026-12-16 | `a144ddc` | Andrey Zavoznenko | merge: feat/project-init-inbox-relay |
