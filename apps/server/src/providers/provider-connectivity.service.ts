@@ -1,9 +1,12 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
+  MAGNITUDE_DEFAULT_BASE_URL,
   type AiProvider,
   type AvailableModelOption,
   type LocalProviderDiscovery,
+  type ProviderModelInfo,
   type ProviderType,
+  type TestMagnitudeRequest,
   type TestProviderConnectionResponse,
   type TestProviderRequest,
 } from '@elsync/shared';
@@ -18,12 +21,20 @@ const TEST_TIMEOUT_MS = 6_000;
 /** Короткий таймаут автообнаружения: неработающий локальный сервер не должен тормозить UI. */
 const DISCOVERY_TIMEOUT_MS = 1_500;
 
+function defaultMagnitudeUrl(): string {
+  return (
+    process.env['ELSYNC_MAGNITUDE_URL']?.trim() ||
+    process.env['ELSYNC_LMSTUDIO_URL']?.trim() ||
+    MAGNITUDE_DEFAULT_BASE_URL
+  );
+}
+
 /** Стандартные адреса локальных серверов; в Docker переопределяются (`host.docker.internal`). */
 function localDiscoveryTargets(): Array<{ type: 'LM_STUDIO' | 'OLLAMA'; baseUrl: string }> {
   return [
     {
       type: 'LM_STUDIO',
-      baseUrl: process.env['ELSYNC_LMSTUDIO_URL']?.trim() || 'http://127.0.0.1:1234',
+      baseUrl: defaultMagnitudeUrl(),
     },
     {
       type: 'OLLAMA',
@@ -37,7 +48,7 @@ export function isLocalProviderType(type: ProviderType): boolean {
 }
 
 function localBadge(type: ProviderType): string | undefined {
-  if (type === 'LM_STUDIO') return 'LM Studio';
+  if (type === 'LM_STUDIO') return 'Magnitude';
   if (type === 'OLLAMA') return 'Ollama';
   return undefined;
 }
@@ -114,6 +125,21 @@ export class ProviderConnectivityService {
       models: [],
       error: `Проверка без сохранения для ${body.type} не поддерживается — сохраните провайдера и нажмите «Проверить»`,
     };
+  }
+
+  /** Диагностика подключения к локальному Magnitude (`POST /providers/magnitude/test`). */
+  async testMagnitude(body?: TestMagnitudeRequest): Promise<TestProviderConnectionResponse> {
+    return this.lmStudio.testConnection(body?.baseUrl ?? defaultMagnitudeUrl(), body?.apiKey);
+  }
+
+  /** Каталог моделей локального Magnitude (`GET /providers/magnitude/models`). */
+  async listMagnitudeModels(tenantId: string): Promise<ProviderModelInfo[]> {
+    const providers = await this.providers.list(tenantId);
+    const configured = providers.find((p) => p.type === 'LM_STUDIO' && p.enabled);
+    if (configured) {
+      return this.llmGateway.listProviderModels(tenantId, configured.id);
+    }
+    return this.lmStudio.listModels(defaultMagnitudeUrl(), null);
   }
 
   /** Проверка сохранённого провайдера: ключ берёт gateway, результат пишется в `lastCheck*`. */

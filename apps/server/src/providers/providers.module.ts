@@ -12,6 +12,7 @@ import {
 import {
   CreateAiProviderRequestSchema,
   IdSchema,
+  TestMagnitudeRequestSchema,
   TestProviderRequestSchema,
   UpdateAiProviderRequestSchema,
   type AiProvider,
@@ -20,6 +21,7 @@ import {
   type LocalProviderDiscovery,
   type ProviderCheckResponse,
   type ProviderModelInfo,
+  type TestMagnitudeRequest,
   type TestProviderConnectionResponse,
   type TestProviderRequest,
   type UpdateAiProviderRequest,
@@ -69,6 +71,23 @@ export class ProvidersController {
     @Body(new ZodValidationPipe(TestProviderRequestSchema)) body: TestProviderRequest,
   ): Promise<TestProviderConnectionResponse> {
     return this.connectivity.testUnsaved(body);
+  }
+
+  /** Диагностика подключения к локальному серверу Magnitude (`127.0.0.1:10100`). */
+  @Post('magnitude/test')
+  @HttpCode(200)
+  @RequireAction('admin')
+  testMagnitude(
+    @Body(new ZodValidationPipe(TestMagnitudeRequestSchema.optional())) body?: TestMagnitudeRequest,
+  ): Promise<TestProviderConnectionResponse> {
+    return this.connectivity.testMagnitude(body);
+  }
+
+  /** Каталог моделей локального сервера Magnitude. */
+  @Get('magnitude/models')
+  @RequireAction('view')
+  magnitudeModels(@Origin() origin: RequestOrigin): Promise<ProviderModelInfo[]> {
+    return this.connectivity.listMagnitudeModels(origin.tenantId);
   }
 
   @Post()

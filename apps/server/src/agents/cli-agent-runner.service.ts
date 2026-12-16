@@ -137,7 +137,11 @@ export interface CliLocalEndpoint {
 
 /** `http://127.0.0.1:1234/v1/` → `http://127.0.0.1:1234`. */
 export function toAnthropicBaseUrl(baseUrl: string): string {
-  return baseUrl.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
+  const trimmed = baseUrl.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
+  if (trimmed.endsWith('/inference')) {
+    return `${trimmed}/anthropic`;
+  }
+  return trimmed;
 }
 
 export function buildCliChildEnv(params: {

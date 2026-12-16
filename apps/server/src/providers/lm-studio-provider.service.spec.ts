@@ -2,10 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { LmStudioProviderService } from './lm-studio-provider.service.js';
 
 describe('LmStudioProviderService', () => {
-  it('нормализует baseUrl: добавляет /v1, защищает от дублирования и слэшей', () => {
+  it('нормализует baseUrl: Magnitude (:10100 → /inference/v1) и legacy (:1234 → /v1)', () => {
     const service = new LmStudioProviderService();
-    expect(service.normalizeBaseUrl()).toBe('http://localhost:1234/v1');
-    expect(service.normalizeBaseUrl('')).toBe('http://localhost:1234/v1');
+    expect(service.normalizeBaseUrl()).toBe('http://127.0.0.1:10100/inference/v1');
+    expect(service.normalizeBaseUrl('')).toBe('http://127.0.0.1:10100/inference/v1');
+    expect(service.normalizeBaseUrl('http://127.0.0.1:10100')).toBe(
+      'http://127.0.0.1:10100/inference/v1',
+    );
+    expect(service.normalizeBaseUrl('http://127.0.0.1:10100/v1')).toBe(
+      'http://127.0.0.1:10100/inference/v1',
+    );
+    expect(service.normalizeBaseUrl('http://host.docker.internal:10100')).toBe(
+      'http://host.docker.internal:10100/inference/v1',
+    );
     expect(service.normalizeBaseUrl('http://localhost:1234')).toBe('http://localhost:1234/v1');
     expect(service.normalizeBaseUrl('http://localhost:1234/')).toBe('http://localhost:1234/v1');
     expect(service.normalizeBaseUrl('http://localhost:1234/v1')).toBe('http://localhost:1234/v1');
@@ -16,6 +25,44 @@ describe('LmStudioProviderService', () => {
     expect(service.normalizeBaseUrl('http://192.168.1.50:1234/v1/')).toBe(
       'http://192.168.1.50:1234/v1',
     );
+  });
+
+  it('testConnection: распознаёт Magnitude (name + context_length) и ошибку на выключенном порту 10100', async () => {
+    const fakeFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [
+          {
+            id: 'hf:AtomicChat/Qwen3.8-Flash-Next-GGUF/model.gguf',
+            name: 'Qwen3.8 Flash Next',
+            owned_by: 'huggingface',
+            context_length: 262144,
+          },
+        ],
+      }),
+    });
+    const service = new LmStudioProviderService(fakeFetch as unknown as typeof fetch);
+    const okRes = await service.testConnection('http://127.0.0.1:10100');
+    expect(fakeFetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:10100/inference/v1/models',
+      expect.objectContaining({ method: 'GET' }),
+    );
+    expect(okRes.ok).toBe(true);
+    expect(okRes.models).toEqual([
+      {
+        id: 'hf:AtomicChat/Qwen3.8-Flash-Next-GGUF/model.gguf',
+        ownedBy: 'huggingface',
+        displayName: 'Qwen3.8 Flash Next',
+        contextWindow: 262144,
+      },
+    ]);
+
+    const downFetch = vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:10100'));
+    const downService = new LmStudioProviderService(downFetch as unknown as typeof fetch);
+    const errRes = await downService.testConnection();
+    expect(errRes.ok).toBe(false);
+    expect(errRes.error).toContain('127.0.0.1:10100/inference/v1');
+    expect(errRes.error).toContain('ECONNREFUSED');
   });
 
   it('testConnection: успешно возвращает latencyMs и обнаруженные модели', async () => {

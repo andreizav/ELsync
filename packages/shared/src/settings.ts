@@ -146,7 +146,40 @@ export const PROVIDER_REQUIREMENTS = {
   LM_STUDIO: { apiKey: false, baseUrl: true },
 } as const satisfies Record<ProviderType, { apiKey: boolean; baseUrl: boolean }>;
 
-/** Нормализует Base URL для LM Studio (защита от дублей /v1, слэшей и дефолт http://localhost:1234/v1). */
+export const MAGNITUDE_DEFAULT_BASE_URL = 'http://127.0.0.1:10100/inference/v1';
+export const MAGNITUDE_DEFAULT_MODEL_ID = 'Qwen3.8 Flash Next';
+
+/**
+ * Нормализует Base URL для локального сервера Magnitude (OpenAI-compatible `/inference/v1`).
+ * Поддерживает `127.0.0.1:10100`, `localhost:10100`, `host.docker.internal:10100`,
+ * а также legacy-адреса LM Studio (`:1234`) и произвольные OpenAI-compatible URL.
+ */
+export function normalizeMagnitudeBaseUrl(rawUrl?: string | null): string {
+  let url = (rawUrl ?? '').trim();
+  if (!url) return MAGNITUDE_DEFAULT_BASE_URL;
+  if (!/^https?:\/\//i.test(url)) {
+    url = `http://${url}`;
+  }
+  url = url.replace(/\/+$/, '');
+  const magnitudeRoot = /^(https?:\/\/[^/]+:10100)(?:\/(?:inference(?:\/v1)?|v1))?$/i.exec(url);
+  if (magnitudeRoot?.[1]) {
+    return `${magnitudeRoot[1]}/inference/v1`;
+  }
+  if (!url.endsWith('/v1')) {
+    url = `${url}/v1`;
+  }
+  return url;
+}
+
+/** Алиас провайдера (`magnitude` / `lm_studio` / `lm-studio` → `LM_STUDIO`) для обратной совместимости с БД. */
+export function normalizeProviderTypeAlias(raw: string): ProviderType | null {
+  const key = raw.trim().toUpperCase().replace(/-/g, '_');
+  if (key === 'MAGNITUDE' || key === 'LM_STUDIO') return 'LM_STUDIO';
+  const parsed = ProviderTypeSchema.safeParse(key);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Нормализует Base URL для legacy LM Studio (защита от дублей /v1, слэшей и дефолт http://localhost:1234/v1). */
 export function normalizeLmStudioBaseUrl(rawUrl?: string | null): string {
   let url = (rawUrl ?? '').trim();
   if (!url) return 'http://localhost:1234/v1';
@@ -166,6 +199,8 @@ export const LmStudioCapabilitiesSchema = z.strictObject({
   structuredOutputs: z.boolean().default(true),
 });
 export type LmStudioCapabilities = z.infer<typeof LmStudioCapabilitiesSchema>;
+export const MagnitudeCapabilitiesSchema = LmStudioCapabilitiesSchema;
+export type MagnitudeCapabilities = LmStudioCapabilities;
 
 export const LmStudioRoleAssignmentsSchema = z.strictObject({
   tier1Subagent: z.boolean().default(true),
@@ -173,6 +208,8 @@ export const LmStudioRoleAssignmentsSchema = z.strictObject({
   fallbackProvider: z.boolean().default(true),
 });
 export type LmStudioRoleAssignments = z.infer<typeof LmStudioRoleAssignmentsSchema>;
+export const MagnitudeRoleAssignmentsSchema = LmStudioRoleAssignmentsSchema;
+export type MagnitudeRoleAssignments = LmStudioRoleAssignments;
 
 export const LmStudioConfigSchema = z.strictObject({
   defaultModelId: z.string().optional(),
@@ -190,6 +227,14 @@ export const LmStudioConfigSchema = z.strictObject({
   }).optional(),
 });
 export type LmStudioConfig = z.infer<typeof LmStudioConfigSchema>;
+export const MagnitudeConfigSchema = LmStudioConfigSchema;
+export type MagnitudeConfig = LmStudioConfig;
+
+export const TestMagnitudeRequestSchema = z.strictObject({
+  baseUrl: z.string().optional(),
+  apiKey: z.string().optional(),
+});
+export type TestMagnitudeRequest = z.infer<typeof TestMagnitudeRequestSchema>;
 
 export const DiscoveredModelSchema = z.strictObject({
   id: z.string(),

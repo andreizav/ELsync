@@ -14,7 +14,7 @@ export function modelKey(ref: Pick<ModelRef, 'providerId' | 'modelId'>): string 
 
 /** Префикс подписи модели для локальных провайдеров (имена продуктов не переводятся). */
 export function providerBadge(type: ProviderType): string {
-  if (type === 'LM_STUDIO') return '[LM Studio] ';
+  if (type === 'LM_STUDIO') return '[Magnitude] ';
   if (type === 'OLLAMA') return '[Ollama] ';
   return '';
 }

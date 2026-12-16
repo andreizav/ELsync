@@ -243,12 +243,12 @@
     "CLI": {
       "AUTH": "Authentication",
       "AUTH_API_KEY": "API key",
-      "AUTH_LOCAL": "Local model (LM Studio / Ollama)",
+      "AUTH_LOCAL": "Local model (Magnitude / Ollama)",
       "AUTH_SUBSCRIPTION": "Subscription login",
       "BIN": "Binary",
       "EMPTY": "No CLI agents found",
       "MAKE_DEFAULT": "Make default",
-      "NO_LOCAL_MODELS": "No local models connected — connect LM Studio or Ollama in the AI providers tab",
+      "NO_LOCAL_MODELS": "No local models connected — connect Magnitude or Ollama in the AI providers tab",
       "TYPE": "Agent",
       "VERSION": "Version",
       "ACCESS_TITLE": "Model permissions in chat",
@@ -298,6 +298,19 @@
       "INPUT": "Input, $/1M",
       "MODEL": "Model",
       "OUTPUT": "Output, $/1M"
+    },
+    "MAGNITUDE": {
+      "TITLE": "Magnitude (Local · Qwen3.8 Flash Next)",
+      "ENABLED": "Enabled",
+      "BASE_URL": "Base URL",
+      "DOCKER_HINT": "In Docker use http://host.docker.internal:10100/inference/v1",
+      "TEST": "Test connection & refresh models",
+      "CONNECTED": "Connected · {{latency}} ms",
+      "MODEL": "Active model",
+      "TIER1": "Tier-1 subagent delegation",
+      "ALERTS": "Alert analysis (Alert & Resume)",
+      "FALLBACK": "Local fallback route",
+      "SAVED": "Magnitude settings saved"
     },
     "PROVIDERS": {
       "ADD": "Add provider",
@@ -683,7 +696,7 @@
       },
       "LOCAL_PROVIDERS": {
         "TITLE": "Local providers",
-        "DESC": "LM Studio / Ollama discovery (API)"
+        "DESC": "Magnitude / Ollama discovery (API)"
       },
       "SIMILAR_EXPERIENCE": {
         "TITLE": "Similar experience",

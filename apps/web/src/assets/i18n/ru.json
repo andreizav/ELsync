@@ -243,12 +243,12 @@
     "CLI": {
       "AUTH": "Аутентификация",
       "AUTH_API_KEY": "API-ключ",
-      "AUTH_LOCAL": "Локальная модель (LM Studio / Ollama)",
+      "AUTH_LOCAL": "Локальная модель (Magnitude / Ollama)",
       "AUTH_SUBSCRIPTION": "Подписка (логин)",
       "BIN": "Бинарь",
       "EMPTY": "CLI-агенты не обнаружены",
       "MAKE_DEFAULT": "По умолчанию",
-      "NO_LOCAL_MODELS": "Нет подключённых локальных моделей — подключите LM Studio или Ollama во вкладке «ИИ-провайдеры»",
+      "NO_LOCAL_MODELS": "Нет подключённых локальных моделей — подключите Magnitude или Ollama во вкладке «ИИ-провайдеры»",
       "TYPE": "Агент",
       "VERSION": "Версия",
       "ACCESS_TITLE": "Права моделей в чате",
@@ -298,6 +298,19 @@
       "INPUT": "Вход, $/1M",
       "MODEL": "Модель",
       "OUTPUT": "Выход, $/1M"
+    },
+    "MAGNITUDE": {
+      "TITLE": "Magnitude (Local · Qwen3.8 Flash Next)",
+      "ENABLED": "Активен",
+      "BASE_URL": "Base URL",
+      "DOCKER_HINT": "В Docker используйте http://host.docker.internal:10100/inference/v1",
+      "TEST": "Проверить подключение и обновить модели",
+      "CONNECTED": "Подключено · {{latency}} мс",
+      "MODEL": "Активная модель",
+      "TIER1": "Tier-1 делегирование субагентов",
+      "ALERTS": "Анализ алертов (Alert & Resume)",
+      "FALLBACK": "Локальный fallback-маршрут",
+      "SAVED": "Настройки Magnitude сохранены"
     },
     "PROVIDERS": {
       "ADD": "Добавить провайдера",
@@ -683,7 +696,7 @@
       },
       "LOCAL_PROVIDERS": {
         "TITLE": "Локальные провайдеры",
-        "DESC": "Автообнаружение LM Studio / Ollama (API)"
+        "DESC": "Автообнаружение Magnitude / Ollama (API)"
       },
       "SIMILAR_EXPERIENCE": {
         "TITLE": "Похожий опыт",
