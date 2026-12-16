@@ -2,12 +2,6 @@
 
 > Автоматически обновляется workflow `.github/workflows/sync-context.yml` при каждом push в `main`.
 
-## Архитектура и команды (ELsync V3)
-- **Стек:** pnpm monorepo (`packages/shared`, `apps/server` NestJS/Prisma/BullMQ/Qdrant, `apps/web` Angular 22, `apps/ai-worker` Python 3.12 FastAPI).
-- **Контракты и ядро:** DAG `Workflow` (`TRIGGER → ACTION → DESTINATION`), `INodeExecutionData[]`, tenant `owner`, Queue Mode, QuickJS sandbox, DB-First chat, `agent_instructions` + worktree codegen.
-- **Команды проверки:** `pnpm gate`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm lint`, `pnpm lint:sh`, `pnpm guard`.
-- **Текущий прогресс:** `V3-00`…`V3-19` завершены; следующий вертикальный срез — `V3-20` (MCP/API gateway & artifact sandbox).
-
 ## Структура файлов
 ```text
 .agents/hooks.json
@@ -634,6 +628,9 @@ vitest.config.ts
 ```
 
 ## Последние 15 коммитов
+- `d8725ad` 2026-12-16 — merge: feat/t-001-spec-context-smoke (Andrey Zavoznenko)
+- `9f28951` 2026-12-16 — docs(spec): update SPEC.md, project context and verify ELsync pipeline (T-001) (Andrey Zavoznenko)
+- `a7c99b3` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
 - `a144ddc` 2026-12-16 — merge: feat/project-init-inbox-relay (Andrey Zavoznenko)
 - `1d9c52b` 2026-12-16 — chore(init): upgrade project-init constitution, inbox relay and worker scripts (Andrey Zavoznenko)
 - `5e45ae3` 2026-12-15 — chore(docs): sync project context [skip ci] (github-actions[bot])
@@ -646,20 +643,22 @@ vitest.config.ts
 - `cecfd04` 2026-12-04 — feat(workflows,web): удаление сценариев, каскадное удаление папок и очистка проекта (Andrey Zavoznenko)
 - `21d6f18` 2026-12-04 — merge: feat/chat-tree-empty-folder (Andrey Zavoznenko)
 - `12043e0` 2026-12-04 — feat(web): пустая папка в дереве предлагает создать сценарий в ней (Andrey Zavoznenko)
-- `66a65e8` 2026-12-04 — fix(scripts): dev.sh экспортирует корневой .env в окружение сервисов (Andrey Zavoznenko)
-- `eb3f3f9` 2026-12-04 — chore(docs,scripts): правила агентов V3 и scripts/dev.sh — dev-серверы в фоне с логами в /tmp/elsync-*.log (Andrey Zavoznenko)
-- `e26102c` 2026-12-04 — feat(chat,agents,web): режим /work через план-промпт и кнопку отдачи в новый worktree (Andrey Zavoznenko)
 
 ## Актуальный `HANDOFF.md`
 # Elsync — Session Handoff State
+
 Compact disk sync between **Antigravity IDE**, **Claude Code** and **Local Model**. Keep under 40 lines.
 
 ## Completed (`main`)
-- Project initialized via `/project-init` (GitHub: `andreizav/ELsync`, Google Drive: `projects/elsync` / `19J6vt2sZCIL_GQfV6akM8NPNWg4bqMMj` with `inbox/` → `in-progress/` → `done/`).
-- Installed portable `scripts/drive-relay.sh`, `scripts/claude-agent.sh`, `scripts/local-agent.sh` and updated `.agents/project.conf`, constitution, and queue skills.
+
+- **T-001:** Audited Elsync V3 monorepo (`packages/shared`, `apps/server`, `apps/web`, `apps/ai-worker`), updated `SPEC.md`, `docs/PROJECT_CONTEXT.md`, and `docs/TASKS_HISTORY.md` (Zero-Seed), and verified the full Drive relay (`inbox/` → `in-progress/` → `done/`) and project build/test pipeline.
+- Project initialized via `/project-init` (GitHub: `andreizav/ELsync`, Google Drive: `projects/elsync` / `19J6vt2sZCIL_GQfV6akM8NPNWg4bqMMj`).
 
 ## Verification
-- Bridges checked (`gh auth status`, `scripts/drive-relay.sh status` + `ensure-folder` OK via `gdrive`), Zero-Seed `.gitignore` active.
+
+- `bash -n scripts/*.sh` OK; `scripts/drive-relay.sh status` OK (`gdrive`).
+- `pnpm gate` **OK (110s)**: `format`, `guard`, `build`, `typecheck`, `test`, `lint`, `lint:sh`, `format:check` all passed.
 
 ## Next Atomic Step
-- Run `next`, `/run-task`, or `/auto-task` to execute `T-001` or the first `ready` GitHub Issue / Drive `inbox/` task.
+
+- Execute **`V3-20` — MCP/API gateway & artifact sandbox** (`feat/v3-p2-mcp-gateway`, inspect via `pnpm ticket V3-20`) or the next `ready` GitHub Issue / Drive `inbox/` task.
