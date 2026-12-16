@@ -2,6 +2,12 @@
 
 > Автоматически обновляется workflow `.github/workflows/sync-context.yml` при каждом push в `main`.
 
+## Архитектура и команды (ELsync V3)
+- **Стек:** pnpm monorepo (`packages/shared`, `apps/server` NestJS/Prisma/BullMQ/Qdrant, `apps/web` Angular 22, `apps/ai-worker` Python 3.12 FastAPI).
+- **Контракты и ядро:** DAG `Workflow` (`TRIGGER → ACTION → DESTINATION`), `INodeExecutionData[]`, tenant `owner`, Queue Mode, QuickJS sandbox, DB-First chat, `agent_instructions` + worktree codegen.
+- **Команды проверки:** `pnpm gate`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm lint`, `pnpm lint:sh`, `pnpm guard`.
+- **Текущий прогресс:** `V3-00`…`V3-19` завершены; следующий вертикальный срез — `V3-20` (MCP/API gateway & artifact sandbox).
+
 ## Структура файлов
 ```text
 .agents/hooks.json
