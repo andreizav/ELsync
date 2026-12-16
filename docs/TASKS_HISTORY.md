@@ -16,3 +16,4 @@
 | 2026-12-16 | `a1ba4cc` | Andrey Zavoznenko | merge: feat/t-003-magnitude-local-llm |
 | 2026-12-16 | `cb05705` | Andrey Zavoznenko | merge: feat/t-004-translation-fallback-nuc-db |
 | 2026-12-16 | `accaf13` | Andrey Zavoznenko | merge: fix/t-005-local-provider-cleanup |
+| 2026-12-16 | `81b7839` | Andrey Zavoznenko | fix(llm): raise Magnitude timeout to 180s and default reasoning_effort=low |

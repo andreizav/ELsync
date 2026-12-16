@@ -637,6 +637,8 @@ vitest.config.ts
 ```
 
 ## Последние 15 коммитов
+- `81b7839` 2026-12-16 — fix(llm): raise Magnitude timeout to 180s and default reasoning_effort=low (Andrey Zavoznenko)
+- `0e093be` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
 - `accaf13` 2026-12-16 — merge: fix/t-005-local-provider-cleanup (Andrey Zavoznenko)
 - `f460b8e` 2026-12-16 — fix(providers): connect local Win-Next provider and clean mock accounts/examples (T-005) (Andrey Zavoznenko)
 - `e7313d0` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
@@ -650,8 +652,6 @@ vitest.config.ts
 - `ad5a981` 2026-12-16 — chore(audit): full project audit, token budget hygiene and V2 config cleanup (T-002) (Andrey Zavoznenko)
 - `1495489` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
 - `d8725ad` 2026-12-16 — merge: feat/t-001-spec-context-smoke (Andrey Zavoznenko)
-- `9f28951` 2026-12-16 — docs(spec): update SPEC.md, project context and verify ELsync pipeline (T-001) (Andrey Zavoznenko)
-- `a7c99b3` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
 
 ## Актуальный `HANDOFF.md`
 # Elsync — Session Handoff State
