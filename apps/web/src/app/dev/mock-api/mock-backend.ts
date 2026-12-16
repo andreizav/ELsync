@@ -663,6 +663,31 @@ export class MockBackend {
         populated: () => this.localDiscovery(),
       },
       {
+        method: 'POST',
+        pattern: /^\/providers\/magnitude\/test$/,
+        populated: () => ({
+          ok: true,
+          latencyMs: 12,
+          models: MOCK_LOCAL_DISCOVERY.find((d) => d.type === 'LM_STUDIO')?.models ?? [],
+        }),
+      },
+      {
+        method: 'GET',
+        pattern: /^\/providers\/magnitude\/models$/,
+        populated: () => MOCK_LOCAL_DISCOVERY.find((d) => d.type === 'LM_STUDIO')?.models ?? [],
+      },
+      {
+        method: 'POST',
+        pattern: /^\/providers\/([^/]+)\/check$/,
+        populated: (m) => {
+          const found = this.providers.find((p) => p.id === m[1]);
+          if (!found) return { status: 404, code: 'PROVIDER_NOT_FOUND', message: 'Not found' };
+          found.lastCheckOk = true;
+          found.lastCheckAt = new Date().toISOString();
+          return { ok: true, checkedAt: found.lastCheckAt, message: 'OK', provider: found };
+        },
+      },
+      {
         method: 'GET',
         pattern: /^\/providers\/([^/]+)\/models$/,
         populated: (m) => this.providerModels(m[1] ?? ''),

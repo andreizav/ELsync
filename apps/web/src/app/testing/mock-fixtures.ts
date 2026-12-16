@@ -9,7 +9,6 @@ import {
   CliAgentViewSchema,
   DeviceSchema,
   ExperienceSearchResponseSchema,
-  GoogleAccountViewSchema,
   HealthResponseSchema,
   MeResponseSchema,
   LocalProviderDiscoverySchema,
@@ -263,12 +262,16 @@ export const MOCK_PROVIDERS: AiProvider[] = [
   AiProviderSchema.parse({
     id: PROVIDER_LMSTUDIO,
     type: 'LM_STUDIO',
-    name: 'LM Studio (локально)',
-    baseUrl: 'http://localhost:1234/v1',
+    name: 'Magnitude',
+    baseUrl: 'http://127.0.0.1:10100/inference/v1',
     enabled: true,
     apiKey: null,
-    lastCheckAt: '2026-12-01T08:00:00.000Z',
-    lastCheckOk: false,
+    lastCheckAt: '2026-12-16T12:00:00.000Z',
+    lastCheckOk: true,
+    config: {
+      defaultModelId: 'Qwen3.8 Flash Next',
+      roleAssignments: { tier1Subagent: true, alertResolver: true, fallbackProvider: true },
+    },
   }),
 ];
 
@@ -281,19 +284,18 @@ export const MOCK_PROVIDER_MODELS = [
 export const MOCK_LOCAL_DISCOVERY: LocalProviderDiscovery[] = [
   LocalProviderDiscoverySchema.parse({
     type: 'LM_STUDIO',
-    baseUrl: 'http://localhost:1234/v1',
+    baseUrl: 'http://127.0.0.1:10100/inference/v1',
     reachable: true,
     models: [
-      { id: 'qwen3-coder-30b', displayName: 'Qwen3 Coder 30B', contextWindow: 32_768 },
-      { id: 'text-embedding-nomic-embed-text-v1.5' },
+      { id: 'Qwen3.8 Flash Next', displayName: 'Qwen3.8 Flash Next', contextWindow: 262_144 },
     ],
     configuredProviderId: null,
   }),
   LocalProviderDiscoverySchema.parse({
     type: 'OLLAMA',
-    baseUrl: 'http://localhost:11434',
+    baseUrl: 'http://127.0.0.1:11434',
     reachable: true,
-    models: [{ id: 'llama3.2:3b' }, { id: 'nomic-embed-text' }],
+    models: [{ id: 'llama3.2:3b' }],
     configuredProviderId: null,
   }),
 ];
@@ -498,18 +500,8 @@ export const MOCK_PUBLICATIONS: PublicationView[] = [
   }),
 ];
 
-export const MOCK_GOOGLE_ACCOUNTS: GoogleAccountView[] = [
-  GoogleAccountViewSchema.parse({
-    id: '01937a5e-0e01-7000-8000-00000000e001',
-    accountId: 'google:owner@example.com',
-    accountEmail: 'owner@example.com',
-    scopes: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file'],
-    hasDriveReadonly: false,
-    refreshSecret: { ...secretMeta, label: 'Google refresh token' },
-    scopeUpgrades: [],
-    createdAt: '2026-11-15T10:00:00.000Z',
-  }),
-];
+/** T-005: фейковые Google-аккаунты убраны — чистый рабочий список без демо-шума. */
+export const MOCK_GOOGLE_ACCOUNTS: GoogleAccountView[] = [];
 
 export const MOCK_SETTING_DEFINITIONS: SettingDefinition[] = [
   SettingDefinitionSchema.parse({

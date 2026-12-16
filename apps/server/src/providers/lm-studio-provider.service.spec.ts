@@ -65,6 +65,53 @@ describe('LmStudioProviderService', () => {
     expect(errRes.error).toContain('ECONNREFUSED');
   });
 
+  it('testConnection: автоматически переключается на host.docker.internal (Docker) и на /inference/v1 (HTML SPA)', async () => {
+    const dockerFetch = vi.fn(async (url: string) => {
+      if (url.startsWith('http://127.0.0.1:10100')) {
+        throw new Error('connect ECONNREFUSED 127.0.0.1:10100');
+      }
+      return {
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          data: [{ id: 'qwen3.8-flash-next', name: 'Qwen3.8 Flash Next', context_length: 262144 }],
+        }),
+      };
+    });
+    const service = new LmStudioProviderService(dockerFetch as unknown as typeof fetch);
+    const res = await service.testConnection('http://127.0.0.1:10100');
+    expect(res.ok).toBe(true);
+    expect(res.models[0]?.displayName).toBe('Qwen3.8 Flash Next');
+    expect(dockerFetch).toHaveBeenCalledWith(
+      'http://host.docker.internal:10100/inference/v1/models',
+      expect.anything(),
+    );
+
+    const htmlFallbackFetch = vi.fn(async (url: string) => {
+      if (url === 'http://192.168.1.50:9000/v1/models') {
+        return {
+          ok: true,
+          headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+          text: async () => '<!doctype html><title>Magnitude</title>',
+        };
+      }
+      return {
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          data: [{ id: 'qwen3.8-flash-next', name: 'Qwen3.8 Flash Next', context_length: 262144 }],
+        }),
+      };
+    });
+    const lanService = new LmStudioProviderService(htmlFallbackFetch as unknown as typeof fetch);
+    const lanRes = await lanService.testConnection('http://192.168.1.50:9000');
+    expect(lanRes.ok).toBe(true);
+    expect(htmlFallbackFetch).toHaveBeenCalledWith(
+      'http://192.168.1.50:9000/inference/v1/models',
+      expect.anything(),
+    );
+  });
+
   it('testConnection: успешно возвращает latencyMs и обнаруженные модели', async () => {
     const fakeFetch = vi.fn().mockResolvedValue({
       ok: true,

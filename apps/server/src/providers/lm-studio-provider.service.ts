@@ -27,7 +27,33 @@ export interface LmStudioStreamChunk {
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
-const TEST_TIMEOUT_MS = 6_000;
+const TEST_TIMEOUT_MS = 10_000;
+
+/**
+ * Кандидаты базового URL для локального Magnitude / OpenAI-compatible сервера:
+ * 1) сам нормализованный адрес;
+ * 2) для LAN/Tailscale/нестандартного порта без `/inference` — вариант `/inference/v1` (защита от SPA HTML);
+ * 3) для `127.0.0.1`/`localhost` — fallback на `host.docker.internal` (если сервер запущен в Docker).
+ */
+export function buildLocalCandidateBaseUrls(normalizedUrl: string): string[] {
+  const out: string[] = [];
+  const push = (u: string): void => {
+    if (!out.includes(u)) out.push(u);
+  };
+  push(normalizedUrl);
+  if (normalizedUrl.endsWith('/v1') && !normalizedUrl.endsWith('/inference/v1')) {
+    push(normalizedUrl.replace(/\/v1$/, '/inference/v1'));
+  }
+  const dockerSwap = (u: string): string | null =>
+    /^https?:\/\/(?:127\.0\.0\.1|localhost)(?=[:/]|$)/i.test(u)
+      ? u.replace(/^(https?:\/\/)(?:127\.0\.0\.1|localhost)/i, '$1host.docker.internal')
+      : null;
+  for (const existing of [...out]) {
+    const swapped = dockerSwap(existing);
+    if (swapped) push(swapped);
+  }
+  return out;
+}
 
 function tryParseJson(text: string): unknown {
   try {
@@ -74,68 +100,79 @@ export class LmStudioProviderService {
     timeoutMs = TEST_TIMEOUT_MS,
   ): Promise<TestProviderConnectionResponse> {
     const normalizedUrl = this.normalizeBaseUrl(baseUrl);
+    const candidates = buildLocalCandidateBaseUrls(normalizedUrl);
     const start = performance.now();
+    let lastError = '';
 
-    try {
-      const res = await this.fetchImpl(`${normalizedUrl}/models`, {
-        method: 'GET',
-        headers: this.buildHeaders(apiKey),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-
-      const latencyMs = Math.round(performance.now() - start);
-
-      if (!res.ok) {
-        const errorText = await res.text().catch(() => '');
-        return {
-          ok: false,
-          latencyMs,
-          models: [],
-          error: `Magnitude ответил ошибкой HTTP ${res.status}: ${errorText || res.statusText}`,
-        };
-      }
-
-      const body = (await res.json()) as {
-        data?: Array<{
-          id?: string;
-          name?: string;
-          owned_by?: string;
-          context_length?: unknown;
-          max_context_length?: unknown;
-          top_provider?: { context_length?: unknown };
-        }>;
-      };
-
-      const models = (body.data ?? [])
-        .filter((m): m is typeof m & { id: string } => typeof m.id === 'string')
-        .map((m) => {
-          const ctx = [m.context_length, m.max_context_length, m.top_provider?.context_length].find(
-            (v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0,
-          );
-          return {
-            id: m.id,
-            ...(m.owned_by !== undefined && { ownedBy: m.owned_by }),
-            displayName: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.id,
-            ...(ctx !== undefined && { contextWindow: ctx }),
-          };
+    for (const candidate of candidates) {
+      try {
+        const res = await this.fetchImpl(`${candidate}/models`, {
+          method: 'GET',
+          headers: this.buildHeaders(apiKey),
+          signal: AbortSignal.timeout(timeoutMs),
         });
 
-      return {
-        ok: true,
-        latencyMs,
-        models,
-      };
-    } catch (error) {
-      const latencyMs = Math.round(performance.now() - start);
-      const errMsg = describeError(error);
-      this.logger.debug(`Magnitude connection test failed at ${normalizedUrl}: ${errMsg}`);
-      return {
-        ok: false,
-        latencyMs,
-        models: [],
-        error: `Не удалось связаться с Magnitude по адресу ${normalizedUrl}. Убедитесь, что сервер запущен: ${errMsg}`,
-      };
+        const latencyMs = Math.round(performance.now() - start);
+
+        if (!res.ok) {
+          const errorText = await res.text().catch(() => '');
+          lastError = `Magnitude ответил ошибкой HTTP ${res.status}: ${errorText || res.statusText}`;
+          continue;
+        }
+
+        const contentType = res.headers?.get?.('content-type') ?? '';
+        if (contentType.includes('text/html')) {
+          lastError = `По адресу ${candidate}/models получена HTML-страница вместо JSON API`;
+          continue;
+        }
+
+        const body = (await res.json()) as {
+          data?: Array<{
+            id?: string;
+            name?: string;
+            owned_by?: string;
+            context_length?: unknown;
+            max_context_length?: unknown;
+            top_provider?: { context_length?: unknown };
+          }>;
+        };
+
+        const models = (body.data ?? [])
+          .filter((m): m is typeof m & { id: string } => typeof m.id === 'string')
+          .map((m) => {
+            const ctx = [
+              m.context_length,
+              m.max_context_length,
+              m.top_provider?.context_length,
+            ].find((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0);
+            return {
+              id: m.id,
+              ...(m.owned_by !== undefined && { ownedBy: m.owned_by }),
+              displayName: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.id,
+              ...(ctx !== undefined && { contextWindow: ctx }),
+            };
+          });
+
+        return {
+          ok: true,
+          latencyMs,
+          models,
+        };
+      } catch (error) {
+        const errMsg = describeError(error);
+        this.logger.debug(`Magnitude connection test failed at ${candidate}: ${errMsg}`);
+        lastError = `Не удалось связаться с Magnitude по адресу ${normalizedUrl}. Убедитесь, что сервер запущен: ${errMsg}`;
+      }
     }
+
+    return {
+      ok: false,
+      latencyMs: Math.round(performance.now() - start),
+      models: [],
+      error:
+        lastError ||
+        `Не удалось связаться с Magnitude по адресу ${normalizedUrl}. Убедитесь, что сервер запущен.`,
+    };
   }
 
   async listModels(baseUrl?: string | null, apiKey?: string | null): Promise<ProviderModelInfo[]> {
