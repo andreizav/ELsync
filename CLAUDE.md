@@ -42,6 +42,6 @@
 Компактно, без дампов кода. Итог: ветка + коммит, изменения (файл — суть), отклонения и причины, точные числа проверок/тестов.
 
 ## Shared Constitution & Queue Bridge (Servel Standard)
-- Read `AGENTS.md` for shared constraints (`Zero-Seed`, `Action-First`, Smoke-Only UI, peer-to-peer handoff, routing matrix).
-- **Queue (`next` / `/run-task`):** check `scripts/drive-relay.sh status` (exit `3` → safe fallback without Drive), then `gh issue list --repo andreizav/ELsync --label ready --state open` → Drive `projects/elsync` (`19J6vt2sZCIL_GQfV6akM8NPNWg4bqMMj`) `NEXT_TASK*` → `HANDOFF.md` / `SPEC.md`.
-- After each verified ticket: update `HANDOFF.md` (≤ 40 lines), make an atomic commit (`Closes #<id>` for Issues), push to `origin/main`, and sync `HANDOFF.md` to Drive in place (or report `Drive: skipped (<reason>)`).
+- Read `AGENTS.md` for shared constraints (`Zero-Seed`, `Action-First`, Smoke-Only UI, peer-to-peer handoff, routing matrix, mandatory worker availability banner).
+- **Queue (`next` / `/run-task` / `/auto-task [M]`):** check `scripts/drive-relay.sh poll` (exit `3` → safe fallback without Drive, report `Drive: skipped (<reason>)`), then `gh issue list --repo andreizav/ELsync --label ready --state open` → Drive `projects/elsync/inbox/` (`18fsY3VNU47FpyCokQaI_sbM1PRiRlKZp`, atomic `claim` → `done`) → `HANDOFF.md` / `SPEC.md`.
+- After each verified ticket: update `HANDOFF.md` (≤ 40 lines), make an atomic commit (`Closes #<id>` for Issues), merge/push `origin/main`, move Drive task to `done/` + sync `HANDOFF.md` in place (`scripts/drive-relay.sh push HANDOFF.md`, no duplicates; or report `Drive: skipped (<reason>)`), and include `Workers: Claude=<...> · Local=<...>` in `HANDOFF REPORT`.
