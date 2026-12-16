@@ -13,3 +13,4 @@
 | 2026-12-16 | `d8725ad` | Andrey Zavoznenko | merge: feat/t-001-spec-context-smoke |
 | 2026-12-16 | `bab533c` | Andrey Zavoznenko | merge: feat/t-002-audit-token-hygiene |
 | 2026-12-16 | `a1ba4cc` | Andrey Zavoznenko | merge: feat/t-003-magnitude-local-llm |
+| 2026-12-16 | `cb05705` | Andrey Zavoznenko | merge: feat/t-004-translation-fallback-nuc-db |

@@ -211,6 +211,9 @@ apps/server/src/nodes/actions/image.grayscale.action/handler.ts
 apps/server/src/nodes/actions/image.grayscale.action/manifest.ts
 apps/server/src/nodes/actions/llm.transform.action/handler.ts
 apps/server/src/nodes/actions/llm.transform.action/manifest.ts
+apps/server/src/nodes/actions/text.translate.action/handler.ts
+apps/server/src/nodes/actions/text.translate.action/manifest.ts
+apps/server/src/nodes/actions/text.translate.action/text-translate.spec.ts
 apps/server/src/nodes/artifacts.service.ts
 apps/server/src/nodes/config-fields.ts
 apps/server/src/nodes/define-node.ts
@@ -539,6 +542,7 @@ docker/nginx.conf
 docker/server.Dockerfile
 docker/web.Dockerfile
 docs/AUDIT_REPORT.md
+docs/NUC_DB_RUNBOOK.md
 docs/PROJECT_CONTEXT.md
 docs/PROJECT_INIT_TEMPLATE.md
 docs/TASKS_HISTORY.md
@@ -624,6 +628,8 @@ scripts/drive-relay.sh
 scripts/gate.sh
 scripts/guard.sh
 scripts/guard.spec.ts
+scripts/init-nuc-db.sh
+scripts/init-nuc-db.spec.ts
 scripts/local-agent.sh
 tsconfig.base.json
 tsconfig.json
@@ -631,6 +637,9 @@ vitest.config.ts
 ```
 
 ## Последние 15 коммитов
+- `cb05705` 2026-12-16 — merge: feat/t-004-translation-fallback-nuc-db (Andrey Zavoznenko)
+- `af17492` 2026-12-16 — feat(routine): add translation pipeline with model fallback, provider profiles and NUC DB layout (T-004) (Andrey Zavoznenko)
+- `4598a80` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
 - `a1ba4cc` 2026-12-16 — merge: feat/t-003-magnitude-local-llm (Andrey Zavoznenko)
 - `25cd151` 2026-12-16 — feat(llm): migrate local LangChain and provider settings from LM Studio to Magnitude (T-003) (Andrey Zavoznenko)
 - `a5153e4` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
@@ -643,9 +652,6 @@ vitest.config.ts
 - `a144ddc` 2026-12-16 — merge: feat/project-init-inbox-relay (Andrey Zavoznenko)
 - `1d9c52b` 2026-12-16 — chore(init): upgrade project-init constitution, inbox relay and worker scripts (Andrey Zavoznenko)
 - `5e45ae3` 2026-12-15 — chore(docs): sync project context [skip ci] (github-actions[bot])
-- `3965c73` 2026-12-16 — merge: feat/servel-standard-bootstrap (Andrey Zavoznenko)
-- `c89239b` 2026-12-16 — chore(init): bootstrap Servel Standard constitution, queue bridge and context sync (Andrey Zavoznenko)
-- `814fda5` 2026-12-04 — merge: feat/token-diet-and-guards (Andrey Zavoznenko)
 
 ## Актуальный `HANDOFF.md`
 # Elsync — Session Handoff State
@@ -654,16 +660,14 @@ Compact disk sync between **Antigravity IDE**, **Claude Code** and **Local Model
 
 ## Completed (`main`)
 
-- **T-003:** Migrated local LLM contour from LM Studio to **Magnitude** (`http://127.0.0.1:10100/inference/v1`, `Qwen3.8 Flash Next`) with full backward compatibility for existing `LM_STUDIO` DB records:
-  - `packages/shared`: `MAGNITUDE_DEFAULT_BASE_URL`, `MAGNITUDE_DEFAULT_MODEL_ID`, `normalizeMagnitudeBaseUrl`, `normalizeProviderTypeAlias`, `MagnitudeConfigSchema`, `TestMagnitudeRequestSchema`.
-  - `apps/server`: Magnitude `/models` (`name` + `context_length`), `POST /api/v1/providers/magnitude/test`, `GET /api/v1/providers/magnitude/models`, local discovery on `:10100/inference/v1`, `[Magnitude]` badge, and Claude CLI `toAnthropicBaseUrl` (`/inference/anthropic`).
-  - `apps/web`: Magnitude settings card (Base URL, Test Connection + latency, model selector, Tier-1/Alerts/Fallback roles, Save), `[Magnitude]` badge across selectors, RU/EN i18n.
+- **T-004:** Added `text.translate.action` (WA/TG message translation with `allowedChatIds`, `wrapExternalData`, full metadata + SHA-256 `dedupKey`), per-node `primaryModel` → `fallbackModels` override + `fallbackUsed` tracking in `LlmGatewayService` and `llm.transform.action`, plus Intel NUC PostgreSQL isolation (`scripts/init-nuc-db.sh` for `elsync_db` + `platform_shared`, `docs/NUC_DB_RUNBOOK.md`, `.env.example`) and automated tests (`text-translate.spec.ts`, `init-nuc-db.spec.ts`).
+- **T-003:** Migrated local LLM contour to Magnitude (`127.0.0.1:10100/inference/v1`, `Qwen3.8 Flash Next`) across shared, server, and web Settings.
 - **T-002:** Full audit (`docs/AUDIT_REPORT.md`) + `.claudeignore` / `.geminiignore`.
 
 ## Verification
 
-- Live smoke probe of `http://127.0.0.1:10100/inference/v1/models` OK (`Qwen3.8 Flash Next`, `context_length: 262144`).
 - `bash -n scripts/*.sh` OK · `pnpm gate` (`format`, `guard`, `build`, `typecheck`, `test`, `lint`, `lint:sh`, `format:check`) verified green.
+- Covered: Primary → Fallback failover, WA→TG idempotent translation + anti-loop, NUC DB isolation (`--dry-run`, Zero-Seed, SQL identifier guard).
 
 ## Next Atomic Step
 
