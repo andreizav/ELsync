@@ -637,6 +637,9 @@ vitest.config.ts
 ```
 
 ## Последние 15 коммитов
+- `accaf13` 2026-12-16 — merge: fix/t-005-local-provider-cleanup (Andrey Zavoznenko)
+- `f460b8e` 2026-12-16 — fix(providers): connect local Win-Next provider and clean mock accounts/examples (T-005) (Andrey Zavoznenko)
+- `e7313d0` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
 - `cb05705` 2026-12-16 — merge: feat/t-004-translation-fallback-nuc-db (Andrey Zavoznenko)
 - `af17492` 2026-12-16 — feat(routine): add translation pipeline with model fallback, provider profiles and NUC DB layout (T-004) (Andrey Zavoznenko)
 - `4598a80` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
@@ -649,9 +652,6 @@ vitest.config.ts
 - `d8725ad` 2026-12-16 — merge: feat/t-001-spec-context-smoke (Andrey Zavoznenko)
 - `9f28951` 2026-12-16 — docs(spec): update SPEC.md, project context and verify ELsync pipeline (T-001) (Andrey Zavoznenko)
 - `a7c99b3` 2026-12-16 — chore(docs): sync project context [skip ci] (github-actions[bot])
-- `a144ddc` 2026-12-16 — merge: feat/project-init-inbox-relay (Andrey Zavoznenko)
-- `1d9c52b` 2026-12-16 — chore(init): upgrade project-init constitution, inbox relay and worker scripts (Andrey Zavoznenko)
-- `5e45ae3` 2026-12-15 — chore(docs): sync project context [skip ci] (github-actions[bot])
 
 ## Актуальный `HANDOFF.md`
 # Elsync — Session Handoff State
@@ -660,14 +660,14 @@ Compact disk sync between **Antigravity IDE**, **Claude Code** and **Local Model
 
 ## Completed (`main`)
 
-- **T-004:** Added `text.translate.action` (WA/TG message translation with `allowedChatIds`, `wrapExternalData`, full metadata + SHA-256 `dedupKey`), per-node `primaryModel` → `fallbackModels` override + `fallbackUsed` tracking in `LlmGatewayService` and `llm.transform.action`, plus Intel NUC PostgreSQL isolation (`scripts/init-nuc-db.sh` for `elsync_db` + `platform_shared`, `docs/NUC_DB_RUNBOOK.md`, `.env.example`) and automated tests (`text-translate.spec.ts`, `init-nuc-db.spec.ts`).
-- **T-003:** Migrated local LLM contour to Magnitude (`127.0.0.1:10100/inference/v1`, `Qwen3.8 Flash Next`) across shared, server, and web Settings.
-- **T-002:** Full audit (`docs/AUDIT_REPORT.md`) + `.claudeignore` / `.geminiignore`.
+- **T-005:** Fixed local Magnitude (`Qwen3.8 Flash Next`) `connection failed` in Providers tab: added automatic `host.docker.internal` fallback (Docker → host) and `/inference/v1` HTML-SPA fallback + 10s test timeout in `LmStudioProviderService`, added `/providers/magnitude/test`, `/providers/magnitude/models`, `/providers/:id/check` routes in `MockBackend`, and cleaned fake `owner@example.com` Google account & legacy LM Studio demo fixture.
+- **T-004:** Added `text.translate.action` (V3), per-node `primaryModel` → `fallbackModels`, and Intel NUC PostgreSQL isolation (`scripts/init-nuc-db.sh`, `docs/NUC_DB_RUNBOOK.md`).
+- **T-003:** Migrated local LLM contour to Magnitude (`127.0.0.1:10100/inference/v1`, `Qwen3.8 Flash Next`).
 
 ## Verification
 
 - `bash -n scripts/*.sh` OK · `pnpm gate` (`format`, `guard`, `build`, `typecheck`, `test`, `lint`, `lint:sh`, `format:check`) verified green.
-- Covered: Primary → Fallback failover, WA→TG idempotent translation + anti-loop, NUC DB isolation (`--dry-run`, Zero-Seed, SQL identifier guard).
+- Covered: Docker `host.docker.internal` fallback, LAN HTML-SPA → `/inference/v1` fallback, clean runtime seed (zero fake accounts).
 
 ## Next Atomic Step
 
