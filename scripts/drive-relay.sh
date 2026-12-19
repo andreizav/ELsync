@@ -19,7 +19,7 @@
 #
 # Exit codes:
 #   0  ready, scripted backend (rclone or gdrive)
-#   2  manual backend (gws authorized): use docs/PROJECT_INIT_TEMPLATE.md §1
+#   2  manual backend (gws authorized): use ~/Development/projects/servel/docs/PROJECT_INIT_TEMPLATE.md §1
 #   3  fallback: no CLI, not authorized, or Drive unreachable (never fatal)
 #   4  duplicate project folders/files found: do not create, ask user to dedupe
 #   64 usage error
@@ -65,20 +65,14 @@ GDRIVE_IN_PROGRESS_ID="$(setting GDRIVE_IN_PROGRESS_ID)"
 GDRIVE_DONE_ID="$(setting GDRIVE_DONE_ID)"
 GDRIVE_RCLONE_REMOTE="$(setting GDRIVE_RCLONE_REMOTE)"
 
-TMP_FILES=()
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/drive-relay.XXXXXX")"
 cleanup() {
-  local f
-  for f in "${TMP_FILES[@]-}"; do
-    [[ -n "$f" && -e "$f" ]] && rm -f "$f"
-  done
+  [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]] && rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
 
 make_tmp() {
-  local f
-  f="$(mktemp "${TMPDIR:-/tmp}/drive-relay.XXXXXX")"
-  TMP_FILES+=("$f")
-  printf '%s' "$f"
+  mktemp "$TMP_DIR/tmp.XXXXXX"
 }
 
 fallback() {
@@ -169,10 +163,44 @@ rclone_remote() {
 
 REMOTE=""
 BACKEND=""
+VAULT_RCLONE_CONF=""
 GDRIVE_ROOT_CACHE=""
 GDRIVE_ROOT_LOADED=0
 GDRIVE_INPROG_CACHE=""
 GDRIVE_INPROG_LOADED=0
+
+cleanup_vault_rclone_conf() {
+  if [[ -n "${VAULT_RCLONE_CONF:-}" ]]; then
+    rm -f "$VAULT_RCLONE_CONF" 2>/dev/null || true
+  fi
+}
+
+# Load rclone config from Servel Secrets Vault into an ephemeral file when no local config exists.
+load_rclone_from_vault() {
+  [[ -n "${RCLONE_CONFIG:-}" ]] && return 1
+  local helper="" candidate
+  # Project copy first, then the shared one (~/.agents/.../scripts) so every project reaches the Vault.
+  for candidate in \
+    "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/servel-secret.sh" \
+    "${SERVEL_SECRET_CLI:-}" \
+    "$HOME/.agents/skills/project-init/scripts/servel-secret.sh"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then helper="$candidate"; break; fi
+  done
+  [[ -n "$helper" ]] || return 1
+  local tmp_base="${TMPDIR:-/tmp}"
+  [[ -d /dev/shm && -w /dev/shm ]] && tmp_base="/dev/shm"
+  local tmp_conf
+  tmp_conf="$(umask 077 && mktemp "${tmp_base%/}/servel-relay-rclone.XXXXXX")" || return 1
+  if "$helper" get "${SERVEL_RCLONE_SECRET:-rclone/gdrive}" > "$tmp_conf" 2>/dev/null && [[ -s "$tmp_conf" ]]; then
+    chmod 600 "$tmp_conf"
+    VAULT_RCLONE_CONF="$tmp_conf"
+    export RCLONE_CONFIG="$tmp_conf"
+    trap cleanup_vault_rclone_conf EXIT INT TERM
+    return 0
+  fi
+  rm -f "$tmp_conf" 2>/dev/null || true
+  return 1
+}
 
 # Optional probe mode: "poll" probes in-progress/ directly when folder IDs are cached
 # to avoid a redundant root listing API call on every Watch-Loop tick.
@@ -181,6 +209,9 @@ detect() {
   local mode="${1-default}" rclone_reason="" gdrive_reason=""
   if has rclone; then
     REMOTE="$(rclone_remote)"
+    if [[ -z "$REMOTE" ]] && load_rclone_from_vault; then
+      REMOTE="$(rclone_remote)"
+    fi
     if [[ -n "$REMOTE" ]]; then
       if rclone lsf "$REMOTE" --max-depth 1 --dirs-only "${RCLONE_FLAGS[@]}" >/dev/null 2>&1; then
         BACKEND=rclone; return 0
@@ -224,7 +255,7 @@ detect() {
 require_scripted() {
   if [[ "$BACKEND" != rclone && "$BACKEND" != gdrive ]]; then
     echo "DRIVE=manual backend=$BACKEND folder=$GDRIVE_FOLDER_NAME"
-    echo "NEXT: run the $BACKEND commands from docs/PROJECT_INIT_TEMPLATE.md §1 (ls before create)."
+    echo "NEXT: run the $BACKEND commands from ~/Development/projects/servel/docs/PROJECT_INIT_TEMPLATE.md §1 (ls before create)."
     exit "$EXIT_MANUAL"
   fi
 }
@@ -367,13 +398,6 @@ gdrive_resolve_subfolders() {
   if [[ -z "$GDRIVE_DONE_ID" ]]; then GDRIVE_DONE_ID="$(gdrive_find_subdir_id done)"; fi
 }
 
-is_legacy_ready_name() {
-  local name="$1"
-  [[ "$name" == NEXT_TASK* ]] || return 1
-  [[ "$name" == *"(DONE)"* ]] && return 1
-  return 0
-}
-
 # ---- commands ----
 
 cmd_status() {
@@ -512,15 +536,6 @@ cmd_poll() {
       printf 'TASK\t%s\t%s\n' "$id" "$name"
       return 0
     done <<<"$inbox_rows"
-  elif [[ "$GDRIVE_ROOT_LOADED" -eq 1 ]]; then
-    # Legacy fallback when project has no inbox/ folder yet.
-    while IFS=$'\t' read -r id mime mtime name; do
-      [[ -n "$id" && "$mime" != "$FOLDER_MIME" ]] || continue
-      if is_legacy_ready_name "$name"; then
-        printf 'TASK\t%s\t%s\n' "$id" "$name"
-        return 0
-      fi
-    done <<<"$GDRIVE_ROOT_CACHE"
   fi
 
   echo "EMPTY"
@@ -542,7 +557,7 @@ cmd_read() {
     return 0
   fi
 
-  local info mime tmp_out
+  local info mime tmp_out fmt
   info="$(gdrive_call readonly info "$ref" --json)" || fallback "$(gdrive_error_reason)"
   if has jq; then
     mime="$(printf '%s' "$info" | jq -r '.mimeType // ""' 2>/dev/null || true)"
@@ -554,8 +569,26 @@ cmd_read() {
   tmp_out="$(make_tmp)"
   if [[ "$mime" == "$GDOC_MIME" ]]; then
     gdrive_call readonly export "$ref" "$tmp_out" --format md >/dev/null || fallback "export-failed"
+    if [[ ! -s "$tmp_out" ]]; then
+      gdrive_call readonly export "$ref" "$tmp_out" --format txt >/dev/null || fallback "export-failed"
+    fi
+  elif [[ "$mime" == application/vnd.google-apps.* ]]; then
+    case "$mime" in
+      application/vnd.google-apps.spreadsheet) fmt="csv" ;;
+      *) fmt="txt" ;;
+    esac
+    gdrive_call readonly export "$ref" "$tmp_out" --format "$fmt" >/dev/null || fallback "export-failed"
   else
-    gdrive_call readonly download "$ref" --out "$tmp_out" >/dev/null || fallback "download-failed"
+    if ! gdrive_call readonly download "$ref" --out "$tmp_out" >/dev/null; then
+      if grep -qi "fileNotDownloadable\|Use Export" <<<"$GDRIVE_LAST_ERR"; then
+        gdrive_call readonly export "$ref" "$tmp_out" --format md >/dev/null || fallback "export-failed"
+        if [[ ! -s "$tmp_out" ]]; then
+          gdrive_call readonly export "$ref" "$tmp_out" --format txt >/dev/null || fallback "export-failed"
+        fi
+      else
+        fallback "download-failed"
+      fi
+    fi
   fi
   cat "$tmp_out"
 }
@@ -644,8 +677,8 @@ cmd_push() {
   [[ -n "$src" && -f "$src" ]] || { echo "usage: drive-relay.sh push <existing-file>" >&2; exit "$EXIT_USAGE"; }
   fname="$(basename "$src")"
   case "$fname" in
-    HANDOFF.md|NEXT_TASK*) ;;
-    *) echo "refused: only HANDOFF.md and NEXT_TASK* belong in the relay" >&2; exit "$EXIT_USAGE" ;;
+    HANDOFF.md) ;;
+    *) echo "refused: only HANDOFF.md is pushed to the relay root (tasks go through inbox/)" >&2; exit "$EXIT_USAGE" ;;
   esac
   detect; require_scripted
 

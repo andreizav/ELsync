@@ -1,13 +1,16 @@
 ---
 name: dispatch
-description: Plan and route a Elsync task using GitHub (andreizav/ELsync) as Source of Truth and Google Drive (projects/elsync inbox/in-progress/done) as optional lightweight task relay, outputting a terse current-step Routing Card.
+description: Manual prompt-only routing for Elsync (`/dispatch` or an explicit request for copy-paste prompts) — picks the current task and outputs a terse Launch Card (tool, model, effort, ready prompt); no execution.
 ---
 
-# Dispatch (Elsync)
+# /dispatch — Launch Card (no execution)
 
-1. Read `HANDOFF.md` and check queue (`gh issue list --repo andreizav/ELsync --label ready --state open`; in Drive mode also `scripts/drive-relay.sh poll`, safe fallback on exit `3` → `Drive: skipped (<reason>)`).
-2. Route according to `AGENTS.md` (auto-delegation: `scripts/claude-agent.sh` for complex backend, `scripts/local-agent.sh` for safe routine, direct execution as fallback).
-3. Output **only** the current step:
-   - **Режим:** Последовательно (or Параллельно only if non-overlapping).
-   - **Куда и какой моделью:** `Antigravity` / `Claude Code` / `Local Model` + exact model + `Low`/`Medium`/`High`.
-   - **Готовый промпт:** concise copy-paste prompt scoped to 1 module/slice.
+1. **Task:** the one given; otherwise `python3 ~/.agents/skills/project-init/scripts/queue-next.py --root .` (read-only pick: GitHub `ready` → Drive `inbox/` → `HANDOFF.md`).
+2. **Context:** `HANDOFF.md` + the relevant `SPEC.md` section only.
+3. **Route:** tool + model + effort per the routing matrix in `AGENTS.md`; strong models for architecture, contracts and security, Local Model only for safe routine. Delegate complex backend to `scripts/claude-agent.sh`, safe routine to `scripts/local-agent.sh` (direct execution as fallback).
+4. **Mode:** Sequential by default; Parallel only for independent areas without file overlap (say why). Current step only — never "after the report, open X".
+
+## Output
+- **Mode:** Sequential | Parallel (`<reason>`)
+- **Where & model:** `<Antigravity | Claude Code | Local Model>` — **`<model>` (`<Low|Medium|High>`)**
+- **Ready prompt:** target module/slice, goal, acceptance criteria, Zero-Seed / Action-First, tests; close with `HANDOFF.md`, commit, `finish`.

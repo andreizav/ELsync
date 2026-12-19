@@ -1,15 +1,15 @@
 ---
 name: start-ticket
-description: Execute an assigned single-module Elsync ticket end-to-end (or pick the next READY task via `next` / `/run-task`) with verification, atomic commit, HANDOFF.md update, anti-duplicate Drive sync, and worker availability banner.
+description: Elsync per-ticket pipeline — one module/slice, implement, verify, HANDOFF.md, commit, finish (push + Drive sync). Called by the global `run-task` queue skill for every task, or directly for an assigned ticket.
 ---
 
-# Start Ticket (Elsync)
+# /start-ticket — One Elsync Ticket End-to-End
 
-1. Read `AGENTS.md`, `HANDOFF.md`, and `.agents/project.conf`.
-2. Run `scripts/drive-relay.sh poll` (`0` = Drive mode; `2` = manual `gws`; `3` = safe fallback without Drive → report `Drive: skipped (<reason>)`).
-3. Select task: explicit Issue/ticket → Drive `in-progress/` → `gh issue list --repo andreizav/ELsync --label ready --state open` → Drive `projects/elsync/inbox/` (`18fsY3VNU47FpyCokQaI_sbM1PRiRlKZp`, `read <ref>` + atomic `claim <ref>`) → `HANDOFF.md` / `SPEC.md`.
-4. Implement in 1 isolated module/slice (`Zero-Seed`, `Action-First`, Smoke-Only UI). Auto-delegate complex backend to `scripts/claude-agent.sh` and safe routine to `scripts/local-agent.sh` (direct execution as fallback).
-5. Run project verification (`pnpm gate` or targeted checks).
-6. Update `HANDOFF.md` (≤ 40 lines), commit on branch (`Closes #<id>` for Issues), merge `--no-ff` into `main`, `git pull --rebase`, `git push origin main`.
-7. In Drive mode: move task to `done/` (`scripts/drive-relay.sh done <ref> "DONE (<sha>)"`) and update `HANDOFF.md` in place (`scripts/drive-relay.sh push HANDOFF.md`, never duplicate).
-8. Output compact `HANDOFF REPORT` (≤ 25 lines) including `Workers: Claude=<OK|UNAVAILABLE|not-used> · Local=<OK|UNAVAILABLE|not-used>` (and top `> ⚠️ DEGRADED WORKERS: ...` banner if any worker is unavailable).
+Task selection and queue modes (`next`, `/run-task [#id]`, `/auto-task [M]`) live in the global skill `run-task`; this skill is one ticket.
+
+1. **Context:** `AGENTS.md`, `HANDOFF.md`, the relevant `SPEC.md` section, the target module only.
+2. **Scope:** one module/slice; `Zero-Seed`, `Action-First`; UI is Smoke-Only (visual QA by Andrey). Delegate complex backend to `scripts/claude-agent.sh`, safe routine to `scripts/local-agent.sh` (direct execution as fallback).
+3. **Verify:** `pnpm gate` (`scripts/gate.sh`) or targeted `pnpm --filter <pkg> test` — never commit red.
+4. **Commit:** rewrite `HANDOFF.md` (≤ 40 lines); conventional commit (`Closes #<n>` for Issues). Work on a branch; merge `--no-ff` into `main` before finishing.
+5. **Finish:** `node ~/.agents/skills/project-init/scripts/finish.mjs --root . [--drive-ref <ref>]` — rebase + push, Drive `done` + `push HANDOFF.md`, Workers line.
+6. **Report:** `HANDOFF REPORT` (≤ 25 lines) per global `AGENTS.md`: what changed, checks, who did what, the `finish` block, 1–3 sentences of direction.
