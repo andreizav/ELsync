@@ -56,10 +56,23 @@ if [ "$read_only" -eq 1 ]; then
   work="$repo"
   tools="Read,Glob,Grep"
   mode="default"
+  perm_args=()
 else
   work="$(dirname "$repo")/${slug}-claude"
-  tools="Read,Glob,Grep,Edit,Write"
+  tools="Read,Glob,Grep,Edit,Write,Bash"
   mode="acceptEdits"
+  # Allow only read-only verification commands (no git, no rm, no arbitrary shell).
+  perm_args=(
+    --allowedTools
+    "Read" "Glob" "Grep" "Edit" "Write"
+    "Bash(pnpm typecheck)"
+    "Bash(pnpm lint)"
+    "Bash(pnpm lint *)"
+    "Bash(pnpm --filter * test*)"
+    "Bash(pnpm --filter * build*)"
+    --disallowedTools
+    "Bash(git *)" "Bash(rm *)" "Bash(curl *)" "Bash(sh *)" "Bash(bash *)"
+  )
   if [ ! -d "$work" ]; then
     if git -C "$repo" show-ref --quiet refs/heads/claude/task; then
       git -C "$repo" worktree add "$work" claude/task >&2
@@ -82,26 +95,104 @@ This overrides the commit/handoff steps in CLAUDE.md:
 - Do NOT run git commit, git push, or edit HANDOFF.md.
 - Work strictly inside the current directory and touch at most ONE module unless the prompt explicitly states otherwise.
 - Preserve Zero-Seed, Action-First, strict typing, validation, and security.
-- Finish with a concise summary: changed files, key decisions, and any edge cases for the orchestrator to verify."
+- Before finishing, run targeted verification for the touched module using only the allowed pnpm commands (e.g. \`pnpm lint --quiet\`, \`pnpm typecheck\`, \`pnpm --filter <package> test -- --reporter=dot\`) so the diff is already green.
+- Finish with a concise summary: changed files, verification results, key decisions, and any edge cases for the orchestrator to verify."
 
 cd "$work"
 err_file="$(mktemp "${TMPDIR:-/tmp}/claude-agent.XXXXXX")"
 out_file="$(mktemp "${TMPDIR:-/tmp}/claude-agent.XXXXXX")"
+live_log="${TMPDIR:-/tmp}/${slug}-claude-agent.log"
 trap 'rm -f "$err_file" "$out_file"; cleanup' EXIT
 
+echo "[claude-agent] model=$model effort=$effort mode=$([ "$read_only" -eq 1 ] && echo read-only || echo edit) work=$work" | tee "$live_log"
+
+format_stream() {
+  python3 -u -c '
+import json, sys
+
+out_path, log_path = sys.argv[1], sys.argv[2]
+streamed_text = False
+
+def emit(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    out_f.write(text)
+    out_f.flush()
+    log_f.write(text)
+    log_f.flush()
+
+with open(out_path, "w", encoding="utf-8") as out_f, open(log_path, "a", encoding="utf-8") as log_f:
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except Exception:
+            emit(raw)
+            continue
+
+        etype = ev.get("type")
+        if etype == "stream_event":
+            inner = ev.get("event") or {}
+            itype = inner.get("type")
+            if itype == "content_block_delta":
+                delta = inner.get("delta") or {}
+                if delta.get("type") == "text_delta":
+                    txt = delta.get("text") or ""
+                    if txt:
+                        streamed_text = True
+                        emit(txt)
+            elif itype == "content_block_start":
+                cb = inner.get("content_block") or {}
+                if cb.get("type") == "tool_use":
+                    name = cb.get("name", "tool")
+                    emit(f"\n[claude -> {name}] ")
+        elif etype == "assistant":
+            msg = ev.get("message") or {}
+            for block in msg.get("content") or []:
+                btype = block.get("type")
+                if btype == "tool_use":
+                    inp = block.get("input") or {}
+                    target = inp.get("file_path") or inp.get("path") or inp.get("pattern") or ""
+                    if target:
+                        emit(f"{target}\n")
+                elif btype == "text" and not streamed_text:
+                    txt = block.get("text") or ""
+                    if txt:
+                        emit(txt + "\n")
+        elif etype == "result":
+            dur_ms = ev.get("duration_ms")
+            is_err = ev.get("is_error")
+            res_txt = ev.get("result") or ""
+            if is_err and res_txt:
+                emit(f"\n[claude error] {res_txt}\n")
+            elif not streamed_text and res_txt:
+                emit(res_txt + "\n")
+            if dur_ms is not None:
+                emit(f"\n[claude-agent] finished in {dur_ms / 1000:.1f}s\n")
+' "$out_file" "$live_log"
+}
+
 status=0
+set +e
 printf '%s' "$task" | run_with_timeout "$timeout_secs" \
   env -u CLAUDECODE SERVEL_CLAUDE_AGENT=1 \
   claude -p --model "$model" --effort "$effort" \
   --tools "$tools" --permission-mode "$mode" \
+  ${perm_args[@]+"${perm_args[@]}"} \
+  --output-format stream-json --verbose --include-partial-messages \
   --no-session-persistence --strict-mcp-config \
-  --append-system-prompt "$rules" >"$out_file" 2>"$err_file" || status=$?
+  --append-system-prompt "$rules" \
+  2> >(tee "$err_file" | tee -a "$live_log" >&2) \
+  | format_stream
+status=${PIPESTATUS[1]}
+set -e
 
-cat "$out_file"
 if [ "$status" -ne 0 ]; then
   err_text="$(cat "$err_file" 2>/dev/null || true)"
-  [ -n "$err_text" ] && printf '%s\n' "$err_text" >&2
-  if grep -Eqi "not logged in|login|auth|unauthorized|rate.?limit|quota|credit|overloaded|usage limit" <<<"$err_text$(cat "$out_file" 2>/dev/null || true)"; then
+  out_text="$(cat "$out_file" 2>/dev/null || true)"
+  if grep -Eqi "not logged in|login|auth|unauthorized|rate.?limit|quota|credit|overloaded|usage limit" <<<"$err_text$out_text"; then
     unavailable "auth-or-quota-limit"
   fi
   exit "$status"
