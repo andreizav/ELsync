@@ -1,45 +1,45 @@
-# elsync — правила для Claude Code и Antigravity IDE (V3)
+# elsync — Rules for Claude Code and Antigravity IDE (V3)
 
-> Ядро правил (инварианты V3, Queue Mode, QuickJS, 3-Tier RAG, Chat-First, UI-First, безопасность, запреты) — единый источник истины:
+> Core rules (V3 invariants, Queue Mode, QuickJS, 3-Tier RAG, Chat-First, UI-First, security, prohibitions) — single source of truth:
 @.agents/rules/elsync-core.md
 
-> Подробные правила по задаче (читать при необходимости): `.agents/rules/elsync-architecture.md`, `.agents/rules/elsync-agents.md`, `.agents/rules/elsync-conventions.md`.
+> Detailed task-specific rules (read as needed): `.agents/rules/elsync-architecture.md`, `.agents/rules/elsync-agents.md`, `.agents/rules/elsync-conventions.md`.
 
-> Документация проекта (читать точечно нужный раздел через `rg -n`, не целиком; активный тикет — в `.ai/tasks.md`; логи — только `tail -n 50` / `rg -n "ERROR"`, dev-серверы — `pnpm dev:bg` / `dev:stop` / `dev:status` (`scripts/dev.sh`), логи в `/tmp/elsync-*.log`):
-> - Спецификация V3 (контракты `INodeExecutionData`, узлы, Queue Mode, песочница, RAG, БД, API, UI): `docs/spec.md`
-> - План рефакторинга V3 (тикеты `V3-00`…`V3-31`, ревизия Git, карта V2 → V3): `docs/v3-refactor-plan.md`
-> - Архив V2 (спека, план `U01`–`U09`; операционные детали CLI/превью/deploy нормативны отсюда): `docs/archive/`
+> Project documentation (read only the relevant section via `rg -n`, not in full; active ticket is in `.ai/tasks.md`; logs — only `tail -n 50` / `rg -n "ERROR"`, dev servers — `pnpm dev:bg` / `dev:stop` / `dev:status` (`scripts/dev.sh`), logs in `/tmp/elsync-*.log`):
+> - V3 specification (contracts `INodeExecutionData`, nodes, Queue Mode, sandbox, RAG, DB, API, UI): `docs/spec.md`
+> - V3 refactoring plan (tickets `V3-00`…`V3-31`, Git revision, V2 → V3 map): `docs/v3-refactor-plan.md`
+> - V2 archive (spec, plan `U01`–`U09`; operational CLI/preview/deploy details are normative from here): `docs/archive/`
 
-## Проект в одном абзаце
-**elsync** — персональный домашний сервер с ядром в стиле n8n: сценарии-DAG (`Workflow`: `Triggers → Actions → Destinations`, батчи `INodeExecutionData[]`, Queue Mode main/worker, песочница QuickJS), Chat-First пульт управления (голос/текст, Read-Only Front-Agent), 3-уровневая память (Transit → Raw Archive → сжатый RAG в Qdrant), агентская кодогенерация в `git worktree` и парк устройств. Tenant по умолчанию — `owner`.
-Монорепо pnpm: `apps/web` (Angular 22 + Standalone/Signals + Tailwind + Material MDC + `@foblex/flow` + `@ngx-translate` RU/EN), `apps/server` (NestJS + Prisma/PostgreSQL + Redis/BullMQ + Socket.IO + Qdrant + AES-256-GCM + MCP-шлюз), `apps/ai-worker` (Python 3.12 FastAPI + Faster-Whisper STT + multilingual-e5-base ONNX), `packages/shared` (Zod + TypeScript `@elsync/shared`).
+## Project in one paragraph
+**elsync** — a personal home server with an n8n-style core: DAG workflows (`Workflow`: `Triggers → Actions → Destinations`, batches `INodeExecutionData[]`, Queue Mode main/worker, QuickJS sandbox), Chat-First control panel (voice/text, Read-Only Front-Agent), 3-tier memory (Transit → Raw Archive → compressed RAG in Qdrant), agentic code generation in `git worktree`, and device fleet. Default tenant is `owner`.
+pnpm monorepo: `apps/web` (Angular 22 + Standalone/Signals + Tailwind + Material MDC + `@foblex/flow` + `@ngx-translate` RU/EN), `apps/server` (NestJS + Prisma/PostgreSQL + Redis/BullMQ + Socket.IO + Qdrant + AES-256-GCM + MCP gateway), `apps/ai-worker` (Python 3.12 FastAPI + Faster-Whisper STT + multilingual-e5-base ONNX), `packages/shared` (Zod + TypeScript `@elsync/shared`).
 
-## Команды
-| Задача | Команда |
+## Commands
+| Task | Command |
 |---|---|
-| Установка | `pnpm install --frozen-lockfile` |
-| Полный тихий гейт | `pnpm gate` (`--int`, `--e2e`, `--e2e-full`, `--ci`) → лог `/tmp/elsync-gate.log` |
-| Статический сторож / тикет | `pnpm guard`, `pnpm guard:fat`, `pnpm ticket V3-NN` |
-| Сборка / типы / тесты | `pnpm build`, `pnpm typecheck`, `pnpm test` (итеративно — один spec: `pnpm --filter <pkg> test -- <file>`) |
-| Тесты ai-worker отдельно | `pnpm --filter ai-worker test` |
-| Интеграционные тесты | `pnpm test:int` — реальные PostgreSQL/Redis/Qdrant (`ELSYNC_TEST_*`; стек `elsync-dev`, порты 15432/16379/16333) |
-| E2E web | `pnpm test:e2e` (моки) / `pnpm test:e2e:full` (реальный стек + превью) |
-| Линт и формат | `pnpm lint`, `pnpm lint:sh`, `pnpm format` / `pnpm format:check` |
-| Инфраструктура dev | `docker compose --env-file .env -f docker/docker-compose.yml up -d postgres redis qdrant` |
-| Миграции / секреты | `pnpm --filter server prisma:migrate` (`prisma:deploy`), `pnpm --filter server secrets:rotate` |
-| Dev-серверы | `pnpm dev:bg` / `pnpm dev:status` / `pnpm dev:stop` (`scripts/dev.sh`) |
+| Install | `pnpm install --frozen-lockfile` |
+| Full silent gate | `pnpm gate` (`--int`, `--e2e`, `--e2e-full`, `--ci`) → log `/tmp/elsync-gate.log` |
+| Static guard / ticket | `pnpm guard`, `pnpm guard:fat`, `pnpm ticket V3-NN` |
+| Build / types / tests | `pnpm build`, `pnpm typecheck`, `pnpm test` (iteratively — single spec: `pnpm --filter <pkg> test -- <file>`) |
+| ai-worker tests separately | `pnpm --filter ai-worker test` |
+| Integration tests | `pnpm test:int` — real PostgreSQL/Redis/Qdrant (`ELSYNC_TEST_*`; stack `elsync-dev`, ports 15432/16379/16333) |
+| E2E web | `pnpm test:e2e` (mocks) / `pnpm test:e2e:full` (real stack + preview) |
+| Lint and format | `pnpm lint`, `pnpm lint:sh`, `pnpm format` / `pnpm format:check` |
+| Dev infrastructure | `docker compose --env-file .env -f docker/docker-compose.yml up -d postgres redis qdrant` |
+| Migrations / secrets | `pnpm --filter server prisma:migrate` (`prisma:deploy`), `pnpm --filter server secrets:rotate` |
+| Dev servers | `pnpm dev:bg` / `pnpm dev:status` / `pnpm dev:stop` (`scripts/dev.sh`) |
 
-Команд, которых нет в `package.json`, не выдумывать: сначала проверять `scripts`. Для прогона тяжёлых проверок в изолированном контексте доступен субагент `.claude/agents/gate-bot.md`.
+Do not invent commands that are not in `package.json`: check `scripts` first. Subagent `.claude/agents/gate-bot.md` is available to run heavy checks in an isolated context.
 
-## Регламент работы (SDD + Audit-Verified Refactoring + UI-First)
-1. **НЕ сносить рабочее ядро:** рефакторинг V3 — эволюционный (`RENAME`-миграции и временные алиасы, криптография/OAuth/тесты сохраняются).
-2. **Одна задача = одна ветка** `feat/v3-<phase>-<slug>` от свежего `main` (`pnpm ticket V3-NN` для загрузки среза задачи).
-3. **UI-First:** видимый результат (`pnpm dev:ui` / `pnpm dev` на `127.0.0.1:4200` или `/lab`); скриншоты `pnpm ui:snap` → `reports/ui/<ticket>/`; в отчёте строка «Что увидеть».
-4. **После каждого тикета/задачи:** зелёный `pnpm gate` (+ `--int` / `--e2e` при изменении БД/API/UI), коммит `feat(scope): V3-NN — ...`, отметка `[x]` в `docs/v3-refactor-plan.md` и **автоматический локальный `git merge --no-ff` в `main` без подтверждения** (`git push`, `--force`, удаление веток — только по подтверждению).
-5. Красный тест не «чинить» удалением проверки. Миграции с 🔒 — только после подтверждения.
+## Workflow (SDD + Audit-Verified Refactoring + UI-First)
+1. **DO NOT tear down the working core:** V3 refactoring is evolutionary (`RENAME` migrations and temporary aliases; cryptography/OAuth/tests are preserved).
+2. **One task = one branch** `feat/v3-<phase>-<slug>` from fresh `main` (`pnpm ticket V3-NN` to load the task slice).
+3. **UI-First:** visible result (`pnpm dev:ui` / `pnpm dev` on `127.0.0.1:4200` or `/lab`); screenshots `pnpm ui:snap` → `reports/ui/<ticket>/`; include a "What to see" line in the report.
+4. **After each ticket/task:** green `pnpm gate` (+ `--int` / `--e2e` when DB/API/UI changes), commit `feat(scope): V3-NN — ...`, mark `[x]` in `docs/v3-refactor-plan.md`, and **automatic local `git merge --no-ff` to `main` without confirmation** (`git push`, `--force`, branch deletion — only with confirmation).
+5. Do not "fix" a failing test by deleting the assertion. Migrations with 🔒 — only after confirmation.
 
-## Формат отчёта
-Компактно, без дампов кода. Итог: ветка + коммит, изменения (файл — суть), отклонения и причины, точные числа проверок/тестов.
+## Report format
+Compact, without code dumps. Summary: branch + commit, changes (file — essence), deviations and reasons, exact check/test counts.
 
 ## Shared Constitution & Queue Bridge (Servel Standard)
 - Read `AGENTS.md` for shared constraints (`Zero-Seed`, `Action-First`, Smoke-Only UI, peer-to-peer handoff, routing matrix, mandatory worker availability banner).
